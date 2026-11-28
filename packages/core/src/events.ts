@@ -1,6 +1,48 @@
 import { CALL_EVENT_KINDS, ORG_EVENT_KINDS, type CallEventKind, type OrgEventKind, type OrgQuery } from "./types";
 
 /**
+ * O valor como o banco consegue guardar: em todo texto (valores e chaves), sai o `U+0000` e o
+ * surrogate sozinho vira `U+FFFD`. O `jsonb` não aceita nenhum dos dois, e a coluna `text` não
+ * aceita o `U+0000`. Nada mais muda: outro caractere de controle, emoji, acento e o texto literal
+ * `\u0000` (seis caracteres) passam como vieram. Objeto com `toJSON` (a data) passa pelo `toJSON`,
+ * como no `JSON.stringify`. O valor com ciclo volta como veio: ele nem serializa, e quem grava
+ * decide o que fazer com isso.
+ */
+export function storableJson<T>(value: T): T {
+  try {
+    return clean(value, new Set()) as T;
+  } catch (cause) {
+    if (cause === CYCLE) return value;
+    throw cause;
+  }
+}
+
+const CYCLE = Symbol("cycle");
+
+/** O surrogate sem o par: o alto sem o baixo depois, o baixo sem o alto antes (o mesmo do `toWellFormed`). */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+function cleanText(text: string): string {
+  return text.replaceAll("\u0000", "").replace(LONE_SURROGATE, "\uFFFD");
+}
+
+function clean(value: unknown, open: Set<object>): unknown {
+  if (typeof value === "string") return cleanText(value);
+  if (value === null || typeof value !== "object") return value;
+  if (open.has(value)) throw CYCLE;
+  open.add(value);
+  try {
+    if (typeof (value as { toJSON?: unknown }).toJSON === "function") return clean((value as { toJSON: () => unknown }).toJSON(), open);
+    if (Array.isArray(value)) return value.map((item) => clean(item, open));
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) out[cleanText(key)] = clean(item, open);
+    return out;
+  } finally {
+    open.delete(value);
+  }
+}
+
+/**
  * Grava um evento na linha do tempo da chamada. O gatilho do banco avisa o canal `call_events`
  * com `organization_id:call_id:id` quando a transação confirma.
  */
@@ -18,7 +60,7 @@ export async function recordEventWithId(q: OrgQuery, callId: string, kind: CallE
   // evento nunca fica numa organização diferente da chamada.
   const inserted = await q.one<{ id: string }>(
     "insert into call_events (organization_id, call_id, at, kind, payload) select organization_id, id, $2, $3, $4 from calls where id = $1 returning id::text",
-    [callId, at, kind, JSON.stringify(payload)],
+    [callId, at, kind, JSON.stringify(storableJson(payload))],
   );
   if (!inserted) throw new Error(`Call ${callId} not found in this organization: event ${kind} was not recorded`);
   return inserted.id;
@@ -32,7 +74,7 @@ export async function recordOrgEvent(q: OrgQuery, kind: OrgEventKind, payload: o
     at,
     kind,
     actorUserId,
-    JSON.stringify(payload),
+    JSON.stringify(storableJson(payload)),
   ]);
 }
 

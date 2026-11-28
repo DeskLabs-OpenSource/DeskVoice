@@ -3,7 +3,7 @@ import { createCall, createOrganization, openTestDbs, waitFor } from "../test/he
 import { purgedCallAnalysisSchema, type CallAnalysis } from "./analysis";
 import { createAccount } from "./accounts";
 import { listen } from "./db";
-import { purgeTranscripts, recordEvent, recordOrgEvent } from "./events";
+import { purgeTranscripts, recordEvent, recordOrgEvent, storableJson } from "./events";
 import type { CallEventKind, OrgEventKind } from "./types";
 import { withOrg, withSystem } from "./with-org";
 
@@ -112,6 +112,34 @@ describe("recordOrgEvent", () => {
     // A ação da chave estrangeira roda como dona da tabela: apagar a pessoa limpa o autor e mantém o registro.
     expect(await withOrg(app, audited, (q) => q.exec("delete from users where id = $1", [author]))).toBe(1);
     expect(await recorded()).toEqual([{ actor_user_id: null, payload: { phone: "+5531999998888", calls: 1, events: 2, doNotCall: false } }]);
+  });
+});
+
+describe("o texto que o banco não guarda", () => {
+  // O `U+0000` e o surrogate sozinho fazem o jsonb recusar o evento inteiro. Os outros textos passam como vieram.
+  const dirty = { "a\u0000k": "x\u0000y", n: ["\ud800", "\udc00"], c: "\u0001", e: "😀", acento: "manhã", lit: "\\u0000" };
+  const stored = { ak: "xy", n: ["\ufffd", "\ufffd"], c: "\u0001", e: "😀", acento: "manhã", lit: "\\u0000" };
+
+  it("recordEvent grava o evento sem o U+0000 e com o surrogate sozinho trocado, e o resto intacto", async () => {
+    const call = await createCall(app, org, at);
+    await withOrg(app, org, (q) => recordEvent(q, call, "tool_called", { name: "eco", args: dirty }, at));
+    expect((await eventsOf(call)).map((row) => row.payload)).toEqual([{ name: "eco", args: stored }]);
+  });
+
+  it("recordOrgEvent faz o mesmo", async () => {
+    const audited = await createOrganization(app, "events storable");
+    await withOrg(app, audited, (q) => recordOrgEvent(q, "transcript_retention_changed", dirty, at));
+    const rows = (await owner.pool.query("select payload from organization_events where organization_id = $1", [audited])).rows;
+    expect(rows).toEqual([{ payload: stored }]);
+  });
+
+  it("storableJson não mexe no que já é guardável, e devolve como veio o valor com ciclo", () => {
+    const clean = { a: [1, true, null, "texto"], b: { c: "😀 manhã \u0001" } };
+    expect(storableJson(clean)).toEqual(clean);
+    expect(storableJson({ at })).toEqual({ at: at.toISOString() });
+    const circular: Record<string, unknown> = { x: "a\u0000" };
+    circular.self = circular;
+    expect(storableJson(circular)).toBe(circular);
   });
 });
 
