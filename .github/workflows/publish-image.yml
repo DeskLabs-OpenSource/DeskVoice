@@ -423,7 +423,7 @@ jobs:
           pnpm exec tsx scripts/release.ts notes "${VERSION}" > "${RUNNER_TEMP}/notes.md"
           title="v${VERSION}"
           # "Exige ação do operador" é um campo à parte do número: aparece no título da release.
-          if grep -q '^### Requer atenção' "${RUNNER_TEMP}/notes.md"; then title="v${VERSION} (requer atenção antes de atualizar)"; fi
+          if grep -q '^### Requer atenção' "${RUNNER_TEMP}/notes.md"; then title="v${VERSION} (requer atenção)"; fi
           prerelease=""
           case "${VERSION}" in *-*) prerelease="--prerelease" ;; esac
           # shellcheck disable=SC2086
