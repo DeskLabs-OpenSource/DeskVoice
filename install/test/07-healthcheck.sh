@@ -376,11 +376,29 @@ out="$(bash "$H" 2>&1)"; equal "unit desligada e cadeia vazia: código 2" 2 "$?"
 contains "unit desligada, cadeia vazia: é falha" "$(line 'Firewall')" "falha"
 contains "unit desligada, cadeia vazia: diz que aceitam de fora" "$(line 'Firewall')" "aceitam de fora"
 lacks "unit desligada, cadeia vazia: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+# A unit gravada e desligada, com só a regra antiga na cadeia: a porta está fechada, o áudio de retorno
+# morre. A frase diz que a regra é a antiga, e não que a porta aceita de fora.
+printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit desligada e só --dport: código 2" 2 "$?"
+contains "unit desligada, só --dport: é falha" "$(line 'Firewall')" "falha"
+contains "unit desligada, só --dport: diz que está gravada e desligada" "$(line 'Firewall')" "está gravada mas desligada"
+contains "unit desligada, só --dport: diz que a regra é a antiga" "$(line 'Firewall')" "só a regra antiga com --dport"
+contains "unit desligada, só --dport: manda o apply trocar" "$(line 'Firewall')" "docker-user.sh apply"
+lacks "unit desligada, só --dport: não diz que a porta aceita de fora" "$(line 'Firewall')" "aceitam de fora"
 rm -f "$FW_UNIT"; printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
 out="$(bash "$H" 2>&1)"; equal "unit apagada e regra na cadeia: zero" 0 "$?"
 contains "unit apagada: fechadas agora, não no boot" "$(line 'Firewall')" "mas não voltam no boot: a unit deskvoice-docker-user.service não existe"
 contains "unit apagada: manda o apply, que grava a unit" "$(line 'Firewall')" "docker-user.sh apply"
 lacks "unit apagada: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+# Sem unit e com só a regra antiga: aviso, porque a instalação nunca gravou a unit. A frase diz que a
+# regra é a antiga, e não que as portas não são fechadas.
+printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "sem unit e só --dport: zero" 0 "$?"
+contains "sem unit, só --dport: é aviso" "$(line 'Firewall')" "aviso"
+contains "sem unit, só --dport: diz que a regra é a antiga" "$(line 'Firewall')" "não têm regra do kit, têm só a regra antiga com --dport"
+contains "sem unit, só --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz chega só de um lado"
+contains "sem unit, só --dport: manda o apply trocar" "$(line 'Firewall')" "docker-user.sh apply"
+lacks "sem unit, só --dport: não diz que não são fechadas" "$(line 'Firewall')" "não são fechadas"
 # Sem root, e o iptables fora do PATH (no Debian ele mora em /usr/sbin): não é "não há iptables", é
 # "rode com sudo". Como root, sem o comando, aí sim não há. O id de mentira escolhe quem roda.
 NOIPT="$SANDBOX/noipt"; mkdir -p "$NOIPT"; REAL_ID="$(command -v id)"
