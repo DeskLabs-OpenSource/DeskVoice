@@ -351,6 +351,50 @@ out="$(bash "$H" 2>&1)"; equal "unit ligada e regra na cadeia: zero" 0 "$?"
 contains "regra na cadeia: ok conta a regra" "$(line 'Firewall')" "1 regra do kit"
 contains "regra na cadeia: diz que a unit repõe no boot" "$(line 'Firewall')" "repõe no boot"
 contains "json: firewall não é essencial" "$(bash "$H" --json 2>&1)" '{"id":"firewall","name":"Firewall","essential":false,"status":"ok"'
+# A cadeia sem a regra do kit, mas com a antiga de --dport: a porta está fechada, e o áudio de retorno
+# morre. A frase não pode dizer que a porta aceita de fora; diz que a regra é a antiga e manda trocar.
+printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit ligada e só --dport: código 2" 2 "$?"
+contains "só --dport: é falha" "$(line 'Firewall')" "falha"
+contains "só --dport: diz que a regra é a antiga" "$(line 'Firewall')" "só a regra antiga com --dport"
+contains "só --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz chega só de um lado"
+contains "só --dport: manda o apply trocar" "$(line 'Firewall')" "docker-user.sh apply"
+lacks "só --dport: não diz que a porta aceita de fora" "$(line 'Firewall')" "aceitar de fora"
+# A unit desligada ou apagada, com a regra ainda na cadeia: fechadas agora, abertas depois do boot.
+# Com o arquivo da unit no lugar, a linha nunca diz que a instalação não fecha as portas.
+FW_UNIT="$DESKVOICE_SYSTEMD_DIR/deskvoice-docker-user.service"
+rm -f "$FAKE_DIR/docker_user_unit"
+printf '%s\n' '[Service]' 'ExecStart=/bin/bash /opt/deskvoice/install/docker-user.sh apply 5060/udp' > "$FW_UNIT"
+printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit desligada e regra na cadeia: zero" 0 "$?"
+contains "unit desligada: é aviso" "$(line 'Firewall')" "aviso"
+contains "unit desligada: fechadas agora, não no boot" "$(line 'Firewall')" "fechadas agora (1 regra do kit), mas não voltam no boot"
+contains "unit desligada: manda religar a unit" "$(line 'Firewall')" "sudo systemctl enable --now deskvoice-docker-user.service"
+lacks "unit desligada: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+: > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit desligada e cadeia vazia: código 2" 2 "$?"
+contains "unit desligada, cadeia vazia: é falha" "$(line 'Firewall')" "falha"
+contains "unit desligada, cadeia vazia: diz que aceitam de fora" "$(line 'Firewall')" "aceitam de fora"
+lacks "unit desligada, cadeia vazia: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+rm -f "$FW_UNIT"; printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit apagada e regra na cadeia: zero" 0 "$?"
+contains "unit apagada: fechadas agora, não no boot" "$(line 'Firewall')" "mas não voltam no boot: a unit deskvoice-docker-user.service não existe"
+contains "unit apagada: manda o apply, que grava a unit" "$(line 'Firewall')" "docker-user.sh apply"
+lacks "unit apagada: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+# Sem root, e o iptables fora do PATH (no Debian ele mora em /usr/sbin): não é "não há iptables", é
+# "rode com sudo". Como root, sem o comando, aí sim não há. O id de mentira escolhe quem roda.
+NOIPT="$SANDBOX/noipt"; mkdir -p "$NOIPT"; REAL_ID="$(command -v id)"
+for f in "$TEST_DIR"/fake/*; do [ "${f##*/}" = iptables ] || ln -sf "$f" "$NOIPT/"; done
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = -u ]; then echo "$FAKE_UID"; else exec %s "$@"; fi\n' "$REAL_ID" > "$NOIPT/id"; chmod +x "$NOIPT/id"
+NOIPT_PATH="$NOIPT"; IFS=: read -ra fw_dirs <<< "$PATH"
+for d in "${fw_dirs[@]}"; do [ "$d" = "$TEST_DIR/fake" ] || [ -x "$d/iptables" ] || NOIPT_PATH="$NOIPT_PATH:$d"; done
+out="$(FAKE_UID=1000 PATH="$NOIPT_PATH" bash "$H" 2>&1)"
+contains "sem root e sem iptables no PATH: aviso" "$(line 'Firewall')" "aviso"
+contains "sem root e sem iptables no PATH: pede sudo" "$(line 'Firewall')" "rode sudo bash install/healthcheck.sh"
+contains "sem root e sem iptables no PATH: aponta /usr/sbin" "$(line 'Firewall')" "/usr/sbin/iptables"
+lacks "sem root e sem iptables no PATH: não diz que não há iptables" "$(line 'Firewall')" "não há iptables"
+out="$(FAKE_UID=0 PATH="$NOIPT_PATH" bash "$H" 2>&1)"
+contains "root sem iptables: não há iptables" "$(line 'Firewall')" "não há iptables nesta máquina"
 rm -f "$FAKE_DIR/docker_user_unit"; : > "$FAKE_DIR/iptables_DOCKER-USER"
 
 rm "$DESKVOICE_DEPLOY_DIR/app.env"

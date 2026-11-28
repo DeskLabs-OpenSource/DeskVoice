@@ -117,6 +117,24 @@ equal "cópias da regra à mão: o kit não soma uma terceira" 4 "$(rules)"
 out="$(tool show)"; equal "show: sai com zero" 0 "$?"
 contains "show: mostra a porta" "$out" "--ctorigdstport 5060"
 contains "show: diz o que o boot repõe" "$out" "no boot, o serviço repõe: 5060/udp"
+lacks "show sem regra antiga: não avisa de --dport" "$out" "regra antiga com --dport"
+# A regra com --dport, de antes do #426, convive com a nova e corta o áudio de retorno: o show a lista
+# e avisa, com ou sem interface, e não troca nem apaga nenhuma delas.
+saved="$(cat "$STATE")"
+iptables -w 5 -I DOCKER-USER 1 -p udp -m udp --dport 10000:10200 -j DROP >/dev/null 2>&1
+iptables -w 5 -I DOCKER-USER 1 -i eth0 -p udp -m udp --dport 5060 -j DROP >/dev/null 2>&1
+iptables -w 5 -I DOCKER-USER 1 -s 203.0.113.7/32 -p udp -m udp --dport 5060 -j ACCEPT >/dev/null 2>&1
+before="$(cat "$STATE")"
+out="$(tool show)"; equal "show com --dport: sai com zero" 0 "$?"
+contains "show com --dport: lista a sem interface" "$out" "  -p udp -m udp --dport 10000:10200 -j DROP"
+contains "show com --dport: lista a com -i eth0" "$out" "  -i eth0 -p udp -m udp --dport 5060 -j DROP"
+lacks "show com --dport: a que aceita o provedor não é aviso" "$out" "-j ACCEPT"
+contains "show com --dport: avisa que corta o áudio" "$out" "a voz pode chegar só de um lado"
+contains "show com --dport: a sem interface sai pelo apply" "$out" "bash install/docker-user.sh apply"
+contains "show com --dport: a com interface sai à mão" "$out" "iptables -D DOCKER-USER"
+contains "show com --dport: continua listando a nova" "$out" "--ctorigdstport 5060"
+equal "show com --dport: não troca nem apaga nada" "$before" "$(cat "$STATE")"
+printf '%s\n' "$saved" > "$STATE"
 
 # ── Simulação: diz o que faria e não altera nada ──
 before="$(cat "$STATE")"; : > "$FAKE_DIR/calls.log"
