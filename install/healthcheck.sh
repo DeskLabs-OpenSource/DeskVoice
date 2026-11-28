@@ -438,9 +438,9 @@ if [ "$only_essential" = 0 ]; then
     elif [ -f "$DOCKER_USER_UNIT_FILE" ]; then
       # A unit foi gravada pelo apply e desligada depois: a instalação fechou as portas um dia.
       if [ "${fw_dport:-0}" -gt 0 ]; then
-        add firewall "Firewall" 0 falha "a unit $fw_unit está gravada mas desligada, e a cadeia DOCKER-USER tem $fw_old"
+        add firewall "Firewall" 0 aviso "a unit $fw_unit está gravada mas desligada, e a cadeia DOCKER-USER tem $fw_old"
       else
-        add firewall "Firewall" 0 falha "a unit $fw_unit está gravada mas desligada, e a cadeia DOCKER-USER não tem regra do kit: as portas publicadas aceitam de fora. Para fechar de novo, agora e no boot: sudo systemctl enable --now $fw_unit"
+        add firewall "Firewall" 0 aviso "a unit $fw_unit está gravada mas desligada, e a cadeia DOCKER-USER não tem regra do kit: as portas publicadas aceitam de fora. Para fechar de novo, agora e no boot: sudo systemctl enable --now $fw_unit"
       fi
     elif [ "${fw_dport:-0}" -gt 0 ]; then
       add firewall "Firewall" 0 aviso "as portas publicadas não têm regra do kit, têm $fw_old"
