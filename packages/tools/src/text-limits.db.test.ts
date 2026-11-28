@@ -6,6 +6,7 @@ import { createFixture, eventsOf, notificationsOf, type FakeContext } from "../t
 import { runTool, toolCalledArgs } from "./run-tool";
 import { TEXT_MAX, TOOL_CALLED_ARGS_MAX } from "./text-limits";
 import createTask from "./tools/create_task";
+import endCall from "./tools/end_call";
 import notifyHuman from "./tools/notify_human";
 import requestApproval from "./tools/request_approval";
 import transferToHuman from "./tools/transfer_to_human";
@@ -23,8 +24,8 @@ const long = (n: number, char = "a"): string => char.repeat(n);
  * Os limites do contrato, escritos como números: o teste não lê o limite da constante. Se alguém
  * muda a constante, a comparação abaixo cai, e os casos de N e N+1 também.
  */
-const CONTRACT = { notifyMessage: 1000, approvalQuestion: 300, approvalContext: 1000, taskDetails: 2000, transferReason: 300 };
-const ARGS_MAX = 4000;
+const CONTRACT = { notifyMessage: 1000, approvalQuestion: 300, approvalContext: 1000, taskDetails: 2000, transferReason: 300, transferSummary: 2000, endCallReason: 300 };
+const ARGS_MAX = 16000;
 
 const approvalExpires = async (_approvalId: string, ctx: FakeContext) => {
   ctx.advance(45_000);
@@ -68,6 +69,26 @@ const cases = [
     args: (text: string) => ({ reason: text, summary: "Ana quer falar com o financeiro." }),
     effect: async (ctx: FakeContext) => (await eventsOf(app, ctx.callId)).find((event) => event.kind === "transfer_started")?.payload.reason,
   },
+  {
+    tool: transferToHuman,
+    field: "summary",
+    max: CONTRACT.transferSummary,
+    args: (text: string) => ({ reason: "Quer falar com o financeiro.", summary: text }),
+    effect: async (ctx: FakeContext) => {
+      const summary = (await eventsOf(app, ctx.callId)).find((event) => event.kind === "transfer_started")?.payload.summary;
+      // O aviso de painel leva o mesmo resumo, inteiro.
+      expect((await notificationsOf(app, ctx.organizationId))[0]?.body).toContain(String(summary));
+      return summary;
+    },
+  },
+  {
+    tool: endCall,
+    field: "reason",
+    max: CONTRACT.endCallReason,
+    args: (text: string) => ({ reason: text }),
+    // O motivo do encerramento só fica no registro da chamada da ferramenta.
+    effect: async (ctx: FakeContext) => ((await eventsOf(app, ctx.callId)).find((event) => event.kind === "tool_called")?.payload as { args?: { reason?: string } } | undefined)?.args?.reason,
+  },
 ] as const;
 
 const fixture = (label: string) => createFixture(app, label, { transferTo: "+5531999998888", onWait: approvalExpires });
@@ -87,6 +108,7 @@ describe("o teto de tamanho dos textos das ferramentas", () => {
       expect(result.message).toContain(`${field}: texto longo demais, o máximo é ${max} caracteres`);
       expect(await notificationsOf(app, ctx.organizationId)).toEqual([]);
       expect(ctx.transfers).toEqual([]);
+      expect(ctx.hangups).toBe(0);
       expect(ctx.waits).toEqual([]);
       expect((await eventsOf(app, ctx.callId)).map((event) => event.kind)).toEqual(["tool_called", "tool_result"]);
     });
@@ -130,12 +152,20 @@ describe("o teto do registro dos argumentos em tool_called", () => {
     expect(leaked?.n).toBe(0);
   });
 
-  it("o maior argumento válido do request_approval, todo de aspas (o pior escape), é gravado inteiro", async () => {
-    const ctx = await fixture("tool_called pior escape");
-    const args = { question: long(CONTRACT.approvalQuestion, '"'), context: long(CONTRACT.approvalContext, '"') };
-    expect((await runTool(requestApproval, args, ctx)).ok).toBe(true);
-    expect(await calledArgs(ctx.callId)).toEqual(args);
-  });
+  /** O maior argumento válido de cada ferramenta com todo texto limitado, no pior escape do JSON (`\u0001` vira 6 caracteres). */
+  const worst = (n: number) => long(n, "\u0001");
+  const largestValid = [
+    { tool: transferToHuman, args: { reason: worst(CONTRACT.transferReason), summary: worst(CONTRACT.transferSummary) } },
+    { tool: requestApproval, args: { question: worst(CONTRACT.approvalQuestion), context: worst(CONTRACT.approvalContext) } },
+    { tool: endCall, args: { reason: worst(CONTRACT.endCallReason) } },
+  ];
+  for (const { tool, args } of largestValid) {
+    it(`o maior argumento válido do ${tool.name}, todo de caractere de controle (o pior escape), é gravado inteiro`, async () => {
+      const ctx = await fixture(`tool_called pior escape ${tool.name}`);
+      expect((await runTool(tool, args, ctx)).ok).toBe(true);
+      expect(await calledArgs(ctx.callId)).toEqual(args);
+    });
+  }
 
   it(`argumento com o JSON de exatamente ${ARGS_MAX} caracteres é gravado inteiro; com ${ARGS_MAX + 1}, vira a marca`, async () => {
     const wrapper = JSON.stringify({ x: "" }).length;

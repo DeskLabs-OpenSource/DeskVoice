@@ -248,7 +248,7 @@ describe("motor sem chave ao atender (Review Focus 2)", { timeout: 120_000 }, ()
       args: { omitted: "too_long", chars: JSON.stringify({ message }).length },
     });
     const leaked = await withSystem(app, (q) =>
-      q.one<{ n: number }>("select count(*)::int as n from call_events where call_id = $1 and position(repeat('a', 4001) in payload::text) > 0", [made.callId]),
+      q.one<{ n: number }>("select count(*)::int as n from call_events where call_id = $1 and position(repeat('a', 16001) in payload::text) > 0", [made.callId]),
     );
     expect(leaked?.n).toBe(0);
     made.transport.callerHangup();
