@@ -416,12 +416,19 @@ if [ "$only_essential" = 0 ]; then
   else
     fw_rules="$(printf '%s\n' "$fw_chain" | grep -c -- '--ctorigdstport' || true)"
     # A forma de antes do #426 (--dport, sem conntrack) fecha a porta, mas barra também a resposta de
-    # áudio de uma ligação que o Asterisk abriu: o apply a troca pela nova (ver docker-user.sh).
-    fw_dport="$(printf '%s\n' "$fw_chain" | grep -- '--dport' | grep -cE -- '-j (DROP|REJECT)' || true)"
-    fw_old="só a regra antiga com --dport, que fecha a porta mas barra também a resposta de áudio das ligações (a voz chega só de um lado). Para trocá-la pela nova: $fw_apply"
+    # áudio de uma ligação que o Asterisk abriu. O apply troca só a forma exata que a documentação
+    # ensinava; a que tem interface ou outro filtro (como -i eth0) o show mostra e manda tirar à mão.
+    fw_dport="$(printf '%s\n' "$fw_chain" | grep -- '--dport' | grep -v -- '--ctorigdstport' | grep -cE -- '-j (DROP|REJECT)' || true)"
+    fw_fix="o apply ($fw_apply) troca pela nova só a forma exata sem interface (-p udp -m udp --dport <porta> -j DROP); para ver a regra e o que fazer com as outras: bash install/docker-user.sh show"
+    fw_old="só a regra antiga com --dport, que fecha a porta mas barra também a resposta de áudio das ligações (a voz chega só de um lado): $fw_fix"
+    # Ao lado da regra do kit, a antiga continua descartando a resposta de áudio: a porta está fechada,
+    # mas não está certa. Medido no #653 numa instalação viva, com a voz chegando só de um lado.
+    fw_also=""; [ "${fw_dport:-0}" -gt 0 ] && fw_also=". A cadeia tem também a regra antiga com --dport, que barra a resposta de áudio das ligações (a voz chega só de um lado): $fw_fix"
     if [ "${fw_rules:-0}" -eq 1 ]; then fw_word=regra; else fw_word=regras; fi
     if systemctl is-enabled "$fw_unit" >/dev/null 2>&1; then
-      if [ "${fw_rules:-0}" -gt 0 ]; then
+      if [ "${fw_rules:-0}" -gt 0 ] && [ "${fw_dport:-0}" -gt 0 ]; then
+        add firewall "Firewall" 0 aviso "portas publicadas fechadas: $fw_rules $fw_word do kit, e a unit $fw_unit as repõe no boot$fw_also"
+      elif [ "${fw_rules:-0}" -gt 0 ]; then
         add firewall "Firewall" 0 ok "portas publicadas fechadas: $fw_rules $fw_word do kit, e a unit $fw_unit as repõe no boot"
       elif [ "${fw_dport:-0}" -gt 0 ]; then
         add firewall "Firewall" 0 falha "a unit $fw_unit está ligada mas a cadeia DOCKER-USER não tem a regra do kit, tem $fw_old"
@@ -431,9 +438,9 @@ if [ "$only_essential" = 0 ]; then
     elif [ "${fw_rules:-0}" -gt 0 ]; then
       # A regra ainda está na cadeia, e some no próximo boot: até lá, a porta está fechada.
       if [ -f "$DOCKER_USER_UNIT_FILE" ]; then
-        add firewall "Firewall" 0 aviso "portas publicadas fechadas agora ($fw_rules $fw_word do kit), mas não voltam no boot: a unit $fw_unit está desligada. Para que voltem: sudo systemctl enable --now $fw_unit"
+        add firewall "Firewall" 0 aviso "portas publicadas fechadas agora ($fw_rules $fw_word do kit), mas não voltam no boot: a unit $fw_unit está desligada. Para que voltem: sudo systemctl enable --now $fw_unit$fw_also"
       else
-        add firewall "Firewall" 0 aviso "portas publicadas fechadas agora ($fw_rules $fw_word do kit), mas não voltam no boot: a unit $fw_unit não existe. Para gravá-la: $fw_apply"
+        add firewall "Firewall" 0 aviso "portas publicadas fechadas agora ($fw_rules $fw_word do kit), mas não voltam no boot: a unit $fw_unit não existe. Para gravá-la: $fw_apply$fw_also"
       fi
     elif [ -f "$DOCKER_USER_UNIT_FILE" ]; then
       # A unit foi gravada pelo apply e desligada depois: a instalação fechou as portas um dia.

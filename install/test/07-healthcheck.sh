@@ -351,6 +351,18 @@ out="$(bash "$H" 2>&1)"; equal "unit ligada e regra na cadeia: zero" 0 "$?"
 contains "regra na cadeia: ok conta a regra" "$(line 'Firewall')" "1 regra do kit"
 contains "regra na cadeia: diz que a unit repõe no boot" "$(line 'Firewall')" "repõe no boot"
 contains "json: firewall não é essencial" "$(bash "$H" --json 2>&1)" '{"id":"firewall","name":"Firewall","essential":false,"status":"ok"'
+# A regra do kit ao lado de uma antiga com --dport (a com interface, que o apply não troca): a porta
+# está fechada, mas a antiga continua barrando a resposta de áudio. O estado que o #653 mediu ao vivo,
+# com a voz chegando só de um lado: a linha não pode ficar em ok calada.
+printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' '-A DOCKER-USER -i eth0 -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit ligada, kit e --dport: zero" 0 "$?"
+contains "kit e --dport: é aviso" "$(line 'Firewall')" "aviso"
+contains "kit e --dport: conta a regra do kit" "$(line 'Firewall')" "1 regra do kit"
+contains "kit e --dport: cita a regra antiga" "$(line 'Firewall')" "tem também a regra antiga com --dport"
+contains "kit e --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz chega só de um lado"
+contains "kit e --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
+contains "kit e --dport: diz que o apply troca só a forma exata" "$(line 'Firewall')" "só a forma exata"
+contains "json: kit e --dport é aviso" "$(bash "$H" --json 2>&1)" '{"id":"firewall","name":"Firewall","essential":false,"status":"aviso"'
 # A cadeia sem a regra do kit, mas com a antiga de --dport: a porta está fechada, e o áudio de retorno
 # morre. A frase não pode dizer que a porta aceita de fora; diz que a regra é a antiga e manda trocar.
 printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
@@ -359,6 +371,8 @@ contains "só --dport: é falha" "$(line 'Firewall')" "falha"
 contains "só --dport: diz que a regra é a antiga" "$(line 'Firewall')" "só a regra antiga com --dport"
 contains "só --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz chega só de um lado"
 contains "só --dport: manda o apply trocar" "$(line 'Firewall')" "docker-user.sh apply"
+contains "só --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
+contains "só --dport: diz que o apply troca só a forma exata" "$(line 'Firewall')" "só a forma exata"
 lacks "só --dport: não diz que a porta aceita de fora" "$(line 'Firewall')" "aceitar de fora"
 # A unit desligada ou apagada, com a regra ainda na cadeia: fechadas agora, abertas depois do boot.
 # Com o arquivo da unit no lugar, a linha nunca diz que a instalação não fecha as portas.
@@ -371,6 +385,11 @@ contains "unit desligada: é aviso" "$(line 'Firewall')" "aviso"
 contains "unit desligada: fechadas agora, não no boot" "$(line 'Firewall')" "fechadas agora (1 regra do kit), mas não voltam no boot"
 contains "unit desligada: manda religar a unit" "$(line 'Firewall')" "sudo systemctl enable --now deskvoice-docker-user.service"
 lacks "unit desligada: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' '-A DOCKER-USER -i eth0 -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit desligada, kit e --dport: zero" 0 "$?"
+contains "unit desligada, kit e --dport: fechadas agora, não no boot" "$(line 'Firewall')" "mas não voltam no boot"
+contains "unit desligada, kit e --dport: cita a regra antiga" "$(line 'Firewall')" "tem também a regra antiga com --dport"
+contains "unit desligada, kit e --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
 : > "$FAKE_DIR/iptables_DOCKER-USER"
 out="$(bash "$H" 2>&1)"; equal "unit desligada e cadeia vazia: zero, como na main" 0 "$?"
 contains "unit desligada, cadeia vazia: é aviso" "$(line 'Firewall')" "aviso"
@@ -384,6 +403,8 @@ contains "unit desligada, só --dport: é aviso" "$(line 'Firewall')" "aviso"
 contains "unit desligada, só --dport: diz que está gravada e desligada" "$(line 'Firewall')" "está gravada mas desligada"
 contains "unit desligada, só --dport: diz que a regra é a antiga" "$(line 'Firewall')" "só a regra antiga com --dport"
 contains "unit desligada, só --dport: manda o apply trocar" "$(line 'Firewall')" "docker-user.sh apply"
+contains "unit desligada, só --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
+contains "unit desligada, só --dport: diz que o apply troca só a forma exata" "$(line 'Firewall')" "só a forma exata"
 lacks "unit desligada, só --dport: não diz que a porta aceita de fora" "$(line 'Firewall')" "aceitam de fora"
 rm -f "$FW_UNIT"; printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
 out="$(bash "$H" 2>&1)"; equal "unit apagada e regra na cadeia: zero" 0 "$?"
@@ -398,6 +419,8 @@ contains "sem unit, só --dport: é aviso" "$(line 'Firewall')" "aviso"
 contains "sem unit, só --dport: diz que a regra é a antiga" "$(line 'Firewall')" "não têm regra do kit, têm só a regra antiga com --dport"
 contains "sem unit, só --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz chega só de um lado"
 contains "sem unit, só --dport: manda o apply trocar" "$(line 'Firewall')" "docker-user.sh apply"
+contains "sem unit, só --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
+contains "sem unit, só --dport: diz que o apply troca só a forma exata" "$(line 'Firewall')" "só a forma exata"
 lacks "sem unit, só --dport: não diz que não são fechadas" "$(line 'Firewall')" "não são fechadas"
 # Sem root, e o iptables fora do PATH (no Debian ele mora em /usr/sbin): não é "não há iptables", é
 # "rode com sudo". Como root, sem o comando, aí sim não há. O id de mentira escolhe quem roda.
