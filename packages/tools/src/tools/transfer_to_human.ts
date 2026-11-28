@@ -13,7 +13,10 @@ export default defineTool({
     summary: z
       .string()
       .min(1)
-      .describe("Resumo para o humano que vai atender: quem é a pessoa, o que ela quer e o que já foi feito ou combinado. Ele não ouviu a conversa."),
+      .max(TEXT_MAX.transferSummary, tooLong(TEXT_MAX.transferSummary))
+      .describe(
+        `Resumo para o humano que vai atender: quem é a pessoa, o que ela quer e o que já foi feito ou combinado. Ele não ouviu a conversa. Até ${TEXT_MAX.transferSummary} caracteres.`,
+      ),
   }),
   async run(input, ctx) {
     // Sem `transfer_started`: registrar uma transferência que não aconteceu seria falso.
