@@ -5,7 +5,7 @@
 #   bash install/docker-user.sh apply 5060/udp        fecha a porta 5060/udp e deixa a regra de pé
 #   bash install/docker-user.sh apply 5060/udp 10000:10200/udp
 #   bash install/docker-user.sh apply                 tira as regras e a persistência, sem fechar nada
-#   bash install/docker-user.sh show                  lista as regras desta máquina na DOCKER-USER
+#   bash install/docker-user.sh show                  lista as regras da DOCKER-USER, e avisa das antigas com --dport
 #   --dry-run                                         mostra o que faria, sem alterar nada
 #
 # A forma da porta é a mesma do ufw: `porta` ou `min:max`, seguida de `/tcp` ou `/udp`.
@@ -95,6 +95,9 @@ rule_args() {  # rule_args <spec> <ponte>
 current_rules() {  # as regras desta máquina na DOCKER-USER, uma por linha
   $SUDO iptables -w 5 -S DOCKER-USER 2>/dev/null | grep -- '--ctorigdstport' || true
 }
+dport_rules() {  # as que fecham a porta pela forma de antes do #426 (--dport), com ou sem interface
+  $SUDO iptables -w 5 -S DOCKER-USER 2>/dev/null | grep -- '--dport' | grep -v -- '--ctorigdstport' | grep -E -- '-j (DROP|REJECT)' || true
+}
 delete_all() {  # delete_all <regra...>: todas as cópias; a criada à mão pode ter mais de uma
   while ipt -C DOCKER-USER "$@" >/dev/null 2>&1; do
     ipt -D DOCKER-USER "$@" >/dev/null || break
@@ -183,6 +186,15 @@ install_unit() {  # install_unit <portas...>: o serviço que repõe a regra depo
 case "$VERB" in
   show)
     current_rules | sed 's/^-A DOCKER-USER //' | sed 's/^/  /'
+    # A regra com --dport fica de pé ao lado da nova, e é ela que corta o áudio: o show a mostra e
+    # avisa, mas não a troca nem apaga. O apply troca só a forma exata que a documentação ensinava.
+    old_rules="$(dport_rules)"
+    if [ -n "$old_rules" ]; then
+      printf '%s\n' "$old_rules" | sed 's/^-A DOCKER-USER //' | sed 's/^/  /'
+      warn "A cadeia tem regra antiga com --dport (acima). Ela barra todo pacote de entrada na porta, inclusive a resposta de áudio de uma ligação que o Asterisk abriu: a ligação completa, mas a voz pode chegar só de um lado, ou não chegar."
+      info "O apply troca pela nova a regra sem interface (-p udp -m udp --dport <porta> -j DROP): bash install/docker-user.sh apply <portas>"
+      info "A que tem interface ou outro filtro (como -i eth0) ele não reconhece: tire à mão, uma por uma, com ${SUDO:+$SUDO }iptables -D DOCKER-USER <a regra como aparece acima>"
+    fi
     if [ -f "$UNIT_FILE" ]; then info "no boot, o serviço repõe: $(docker_user_unit_specs)"; fi
     ;;
   apply)
