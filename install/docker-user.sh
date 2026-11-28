@@ -85,6 +85,12 @@ rule_args() {  # rule_args <spec> <ponte>
   local proto="${1#*/}" port="${1%/*}"
   RULE=(-o "$2" -p "$proto" -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport "$port" --ctdir ORIGINAL -j DROP)
   LEGACY=(-p "$proto" -m conntrack --ctorigdstport "$port" --ctdir ORIGINAL -j DROP)
+  # A forma que a documentação ensinava antes do #426: sem conntrack, com --dport. Medida numa
+  # instalação viva em 28/11/2026, escrita pela unit à mão de 15/11. Ela barra TODO UDP de entrada
+  # na porta, inclusive a resposta de mídia de uma conexão que o contêiner abriu. Convivendo com a
+  # nova, anula o --ctdir ORIGINAL: o primeiro pacote cai na nova, os seguintes caem nesta — e a
+  # mídia de retorno morre. Por isso ela sai pelo mesmo caminho da outra (swap_legacy).
+  LEGACY_DPORT=(-p "$proto" -m "$proto" --dport "$port" -j DROP)
 }
 current_rules() {  # as regras desta máquina na DOCKER-USER, uma por linha
   $SUDO iptables -w 5 -S DOCKER-USER 2>/dev/null | grep -- '--ctorigdstport' || true
@@ -94,10 +100,21 @@ delete_all() {  # delete_all <regra...>: todas as cópias; a criada à mão pode
     ipt -D DOCKER-USER "$@" >/dev/null || break
   done
 }
-remove_rule() {  # remove_rule <spec>: as regras da porta, e a da forma antiga
+remove_rule() {  # remove_rule <spec>: as regras da porta, e as das formas antigas
   local bridge
   for bridge in $BRIDGES; do rule_args "$1" "$bridge"; delete_all "${RULE[@]}"; done
   delete_all "${LEGACY[@]}"
+  delete_all "${LEGACY_DPORT[@]}"
+}
+swap_legacy() {  # swap_legacy <spec> <porquê> <regra...>: a forma antiga sai, e a troca é dita
+  local spec="$1" why="$2"; shift 2
+  ipt -C DOCKER-USER "$@" >/dev/null 2>&1 || return 0
+  if [ "$DRY_RUN_RULE" = 1 ]; then
+    info "[simulação] faria: trocar a regra antiga de $spec ($*) pela nova"
+  else
+    delete_all "$@"
+    warn "Troquei a regra antiga de $spec ($*) pela nova. $why"
+  fi
 }
 apply_rule() {  # apply_rule <spec>: fecha a porta, uma regra por ponte
   local bridge missing=0
@@ -112,14 +129,11 @@ apply_rule() {  # apply_rule <spec>: fecha a porta, uma regra por ponte
   elif [ "$DRY_RUN_RULE" != 1 ]; then ok "porta fechada: $1"; fi
   # A forma antiga sai depois de a nova estar escrita: a porta não fica aberta entre as duas. Ela
   # pode ter sido escrita à mão (a documentação ensinava essa), e a nova não barra tudo o que ela
-  # barrava: por isso a troca é dita, nunca calada.
-  ipt -C DOCKER-USER "${LEGACY[@]}" >/dev/null 2>&1 || return 0
-  if [ "$DRY_RUN_RULE" = 1 ]; then
-    info "[simulação] faria: trocar a regra antiga de $1 (${LEGACY[*]}) pela nova"
-  else
-    delete_all "${LEGACY[@]}"
-    warn "Troquei a regra antiga de $1 (${LEGACY[*]}) pela nova. A antiga também barrava a conexão que um contêiner abre para fora com destino a essa porta e o tráfego entre contêineres da mesma rede; a nova só barra o que é roteado para dentro de uma ponte do Docker (docker0, br-*)."
-  fi
+  # barrava: por isso a troca é dita, nunca calada. São duas formas antigas, e as duas convivem com
+  # a nova em vez de substituí-la: a de 15/11 (sem as interfaces) e a que a documentação de então
+  # ensinava (--dport, sem conntrack), que ainda barra a mídia de retorno — ver rule_args.
+  swap_legacy "$1" "A antiga também barrava a conexão que um contêiner abre para fora com destino a essa porta e o tráfego entre contêineres da mesma rede; a nova só barra o que é roteado para dentro de uma ponte do Docker (docker0, br-*)." "${LEGACY[@]}"
+  swap_legacy "$1" "A antiga, sem conntrack, barrava todo UDP de entrada na porta, inclusive a resposta de áudio de uma ligação que o Asterisk abriu: convivendo com a nova, ela anulava o --ctdir ORIGINAL (o primeiro pacote caía na nova, os seguintes nela) e a voz chegava só de um lado." "${LEGACY_DPORT[@]}"
 }
 
 remove_unit() {

@@ -175,6 +175,44 @@ equal "formato antigo: nenhuma cópia antiga fica" 0 "$(legacy)"
 equal "formato antigo: ficam as duas novas" 2 "$(rules)"
 contains "formato antigo: diz que trocou" "$out" "Troquei a regra antiga de 5060/udp"
 
+# ── A forma que a documentação ensinava antes do #426 (--dport, sem conntrack): também sai, e é dita ──
+# Medida numa instalação viva em 28/11/2026, escrita por uma unit feita à mão em 15/11: ela barra TODO
+# UDP de entrada na porta e, convivendo com a nova, anula o --ctdir ORIGINAL (o primeiro pacote cai na
+# nova, os seguintes caem nela) — a resposta de áudio da ligação morre. O kit só trocava a forma com
+# --ctorigdstport, então esta ficava para sempre ao lado da nova.
+dport_count() { grep -c -- '--dport' "$STATE" || true; }
+DPORT_RULE="-p udp -m udp --dport 5060 -j DROP"
+DPORT_RANGE="-p udp -m udp --dport 10000:10200 -j DROP"
+rm -f "$STATE"
+# shellcheck disable=SC2086  # a regra é uma lista de argumentos, de propósito
+{ iptables -w 5 -I DOCKER-USER 1 $DPORT_RULE; iptables -w 5 -I DOCKER-USER 1 $DPORT_RULE; } >/dev/null 2>&1
+equal "--dport: duas cópias" 2 "$(dport_count)"
+before="$(cat "$STATE")"
+out="$(tool --dry-run apply 5060/udp)"; equal "--dport, simulação: sai com zero" 0 "$?"
+equal "--dport, simulação: não mexeu nas regras" "$before" "$(cat "$STATE")"
+contains "--dport, simulação: diz que trocaria" "$out" "[simulação] faria: trocar a regra antiga de 5060/udp"
+out="$(tool apply 5060/udp)"; equal "--dport: sai com zero" 0 "$?"
+equal "--dport: nenhuma cópia antiga fica" 0 "$(dport_count)"
+equal "--dport: ficam as duas novas" 2 "$(rules)"
+contains "--dport: diz que trocou" "$out" "Troquei a regra antiga de 5060/udp"
+contains "--dport: explica por que a mídia de retorno morria" "$out" "a voz chegava só de um lado"
+# A faixa também: `--dport 10000:10200` é a regra que aquela instalação gravava para o áudio.
+rm -f "$STATE"
+# shellcheck disable=SC2086
+iptables -w 5 -I DOCKER-USER 1 $DPORT_RANGE >/dev/null 2>&1
+equal "--dport na faixa: uma cópia" 1 "$(dport_count)"
+out="$(tool apply 10000:10200/udp)"; equal "--dport na faixa: sai com zero" 0 "$?"
+equal "--dport na faixa: nenhuma cópia antiga fica" 0 "$(dport_count)"
+equal "--dport na faixa: ficam as duas novas" 2 "$(rules)"
+# E some junto quando a porta sai da lista: `apply` sem portas reabre o que está gravado na unit,
+# e a forma antiga da mesma porta sai com ela.
+# shellcheck disable=SC2086
+out="$(tool apply 5060/udp)"; equal "--dport, volta a fechar: sai com zero" 0 "$?"
+iptables -w 5 -I DOCKER-USER 1 $DPORT_RULE >/dev/null 2>&1
+equal "--dport, com a unit gravada: uma cópia antiga de novo" 1 "$(dport_count)"
+out="$(tool apply)"; equal "--dport: sem portas, sai com zero" 0 "$?"
+equal "--dport: sem portas, nenhuma cópia antiga fica" 0 "$(dport_count)"
+
 # ── Tirar as portas: some a regra e some o serviço, e a do formato antigo junto ──
 out="$(tool apply 5060/udp)"; equal "volta a fechar: zero" 0 "$?"
 # shellcheck disable=SC2086
