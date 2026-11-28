@@ -1,4 +1,4 @@
-import { MAX_CALLER_NOTES_PER_CALL, recordEvent } from "@deskvoice/core";
+import { MAX_CALLER_NOTES_PER_CALL, recordEvent, storableJson } from "@deskvoice/core";
 import type { Tool, ToolContext, ToolResult } from "./types";
 import { TOOL_CALLED_ARGS_MAX } from "./text-limits";
 
@@ -117,7 +117,10 @@ export function toolCalledArgs(tool: Tool | undefined, rawArgs: unknown): unknow
  * está na linha nunca fica no silêncio por causa de uma exceção.
  */
 export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): Promise<ToolResult> {
-  await recordEvent(ctx.q, ctx.callId, "tool_called", { name: tool.name, args: toolCalledArgs(tool, rawArgs) }, ctx.clock.now());
+  // O texto que o banco não guarda sai antes de tudo: a ferramenta, o teto do registro e o
+  // `tool_called` veem o mesmo valor.
+  const args = storableJson(rawArgs);
+  await recordEvent(ctx.q, ctx.callId, "tool_called", { name: tool.name, args: toolCalledArgs(tool, args) }, ctx.clock.now());
 
   let result: ToolResult;
   let error: string | undefined;
@@ -125,7 +128,7 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
   // Na dúvida, a vaga fica gasta: só a recusa marcada com `noEffect` a devolve.
   let spent = false;
   let startedAt: number | undefined;
-  const parsed = tool.inputSchema.safeParse(rawArgs);
+  const parsed = tool.inputSchema.safeParse(args);
   if (!parsed.success) {
     const problems = parsed.error.issues.map((issue) => `${issue.path.join(".") || "argumentos"}: ${issue.message}`).join("; ");
     result = { ok: false, message: `Argumentos inválidos para ${tool.name} (${problems}). Corrija os argumentos e chame a ferramenta de novo.` };
