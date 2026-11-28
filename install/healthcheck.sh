@@ -394,12 +394,16 @@ if [ "$only_essential" = 0 ]; then
   # mão, sem a unit, recebe o comando que fecha e persiste. Não é essencial: o sistema no ar com um
   # firewall aberto é código 2, e não a volta da atualização.
   fw_unit="deskvoice-docker-user.service"
-  if [ "$(id -u 2>/dev/null || echo 0)" != 0 ]; then
-    add firewall "Firewall" 0 aviso "a regra das portas publicadas só pode ser lida como root: rode sudo bash install/healthcheck.sh"
-  elif ! command -v iptables >/dev/null 2>&1; then
+  if ! command -v iptables >/dev/null 2>&1; then
     add firewall "Firewall" 0 aviso "não há iptables nesta máquina: não deu para ler a regra das portas publicadas"
   elif ! fw_chain="$(iptables -w 5 -S DOCKER-USER 2>/dev/null)"; then
-    add firewall "Firewall" 0 aviso "a cadeia DOCKER-USER não existe (o Docker está parado?): não deu para ler a regra das portas publicadas"
+    # Quem decide se pode ler é o próprio iptables, não o uid: usuário sem permissão e cadeia
+    # ausente (Docker parado) falham no mesmo comando, e a mensagem é o que os separa.
+    if [ "$(id -u 2>/dev/null || echo 0)" != 0 ]; then
+      add firewall "Firewall" 0 aviso "não deu para ler a regra das portas publicadas sem permissão: rode sudo bash install/healthcheck.sh"
+    else
+      add firewall "Firewall" 0 aviso "a cadeia DOCKER-USER não existe (o Docker está parado?): não deu para ler a regra das portas publicadas"
+    fi
   elif systemctl is-enabled "$fw_unit" >/dev/null 2>&1; then
     fw_rules="$(printf '%s\n' "$fw_chain" | grep -c -- '--ctorigdstport' || true)"
     if [ "${fw_rules:-0}" -gt 0 ]; then
