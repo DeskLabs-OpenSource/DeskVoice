@@ -9,7 +9,7 @@
 # Estados: ok | aviso (falta configurar, não é defeito) | falha (quebrado).
 # Código de saída: 0 = nenhuma falha; 1 = falhou peça essencial (painel, banco, painel → banco,
 # login do painel, Asterisk, módulos SIP, worker de voz, controle da telefonia, rotinas); 2 = falhou outra peça (rotinas → fila,
-# linha, motor de voz, entrada única, WhatsApp, ligação pelo WhatsApp, portas, disco). O agente de atualização e o
+# linha, motor de voz, entrada única, WhatsApp, ligação pelo WhatsApp, firewall, portas, disco). O agente de atualização e o
 # log do Asterisk nunca são falha: no máximo, aviso.
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
@@ -384,6 +384,36 @@ if [ "$only_essential" = 0 ]; then
            add asterisk_log "Log do Asterisk" 0 ok "${log_mb} MB em /var/log/asterisk; o log corrente vai para a saída do contêiner, com teto${log_since:+, e guarda desde $log_since}"
          fi ;;
     esac
+  fi
+
+  # ── Firewall: a regra que decide o que entra nas portas que o Docker publica ──
+  # A cadeia DOCKER-USER nasce vazia no boot, e quem a repõe é a unit que o `docker-user.sh apply`
+  # grava. Por isso "a regra sumiu com a unit ligada" é desvio, e não "instalação sem firewall" — é
+  # exatamente o caso em que a porta volta a aceitar de fora sem ninguém notar (medido em
+  # 28/11/2026: a unit some, a regra some com o reboot, e nada reclamava). Quem fechou as portas à
+  # mão, sem a unit, recebe o comando que fecha e persiste. Não é essencial: o sistema no ar com um
+  # firewall aberto é código 2, e não a volta da atualização.
+  fw_unit="deskvoice-docker-user.service"
+  if ! command -v iptables >/dev/null 2>&1; then
+    add firewall "Firewall" 0 aviso "não há iptables nesta máquina: não deu para ler a regra das portas publicadas"
+  elif ! fw_chain="$(iptables -w 5 -S DOCKER-USER 2>/dev/null)"; then
+    # Quem decide se pode ler é o próprio iptables, não o uid: usuário sem permissão e cadeia
+    # ausente (Docker parado) falham no mesmo comando, e a mensagem é o que os separa.
+    if [ "$(id -u 2>/dev/null || echo 0)" != 0 ]; then
+      add firewall "Firewall" 0 aviso "não deu para ler a regra das portas publicadas sem permissão: rode sudo bash install/healthcheck.sh"
+    else
+      add firewall "Firewall" 0 aviso "a cadeia DOCKER-USER não existe (o Docker está parado?): não deu para ler a regra das portas publicadas"
+    fi
+  elif systemctl is-enabled "$fw_unit" >/dev/null 2>&1; then
+    fw_rules="$(printf '%s\n' "$fw_chain" | grep -c -- '--ctorigdstport' || true)"
+    if [ "${fw_rules:-0}" -gt 0 ]; then
+      if [ "$fw_rules" -eq 1 ]; then fw_word=regra; else fw_word=regras; fi
+      add firewall "Firewall" 0 ok "portas publicadas fechadas: $fw_rules $fw_word do kit, e a unit $fw_unit as repõe no boot"
+    else
+      add firewall "Firewall" 0 falha "a unit $fw_unit está ligada mas a cadeia DOCKER-USER não tem regra do kit: as portas publicadas voltaram a aceitar de fora. Rode: bash install/docker-user.sh apply 5060/udp 10000:10200/udp"
+    fi
+  else
+    add firewall "Firewall" 0 aviso "as portas publicadas não são fechadas por regra do kit. Para fechar, e continuar fechado depois de reiniciar: bash install/docker-user.sh apply 5060/udp 10000:10200/udp"
   fi
 fi
 

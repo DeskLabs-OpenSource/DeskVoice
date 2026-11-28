@@ -6,6 +6,10 @@ echo "systemctl $*" >> "$FAKE_DIR/calls.log"
 case " $* " in
   # Ligar o serviço do Docker: o daemon passa a responder, salvo $FAKE_DIR/systemctl_fail.
   *" enable --now docker "*) [ ! -f "$FAKE_DIR/systemctl_fail" ] && rm -f "$FAKE_DIR/docker_down" ;;
+  # A unit que repõe a regra do firewall tem marcador próprio: sem isto, o `is-enabled` dela seria
+  # respondido pelo timer do agente, e a peça de firewall do healthcheck leria a unit errada.
+  *" is-enabled deskvoice-docker-user.service "*)
+    [ -f "$FAKE_DIR/docker_user_unit" ] ;;
   *" is-enabled "*) [ -f "$FAKE_DIR/timer_enabled" ] ;;
   *" enable "*) [ ! -f "$FAKE_DIR/systemctl_fail" ] && touch "$FAKE_DIR/timer_enabled" ;;
 esac

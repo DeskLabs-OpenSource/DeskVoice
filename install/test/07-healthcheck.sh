@@ -7,8 +7,8 @@ line() { printf '%s\n' "$out" | grep "$1" | head -n 1; }
 
 # Instalação nova: tudo no ar, linha e motor ainda por configurar.
 out="$(bash "$H" 2>&1)"; equal "instalação nova sem linha nem chave: sai com zero" 0 "$?"
-equal "uma linha por peça (20 peças)" 20 "$(printf '%s\n' "$out" | grep -cE '^  (ok|aviso|falha) ')"
-for piece in Painel Banco "Painel → banco" "Login do painel" Asterisk "Módulos SIP" "Worker de voz" Rotinas "Rotinas → fila" "Linha telefônica" "Motor de voz" WhatsApp "Portas UDP locais" Disco "Log do Asterisk"; do contains "tem a linha de: $piece" "$out" "$piece"; done
+equal "uma linha por peça (21 peças)" 21 "$(printf '%s\n' "$out" | grep -cE '^  (ok|aviso|falha) ')"
+for piece in Painel Banco "Painel → banco" "Login do painel" Asterisk "Módulos SIP" "Worker de voz" Rotinas "Rotinas → fila" "Linha telefônica" "Motor de voz" WhatsApp "Portas UDP locais" Disco "Log do Asterisk" Firewall; do contains "tem a linha de: $piece" "$out" "$piece"; done
 contains "linha não cadastrada é aviso, não falha" "$(line 'Linha telefônica')" "aviso"
 contains "linha não cadastrada traz o detalhe" "$(line 'Linha telefônica')" "nenhuma linha cadastrada ainda"
 contains "motor sem chave é aviso, não falha" "$(line 'Motor de voz')" "aviso"
@@ -329,10 +329,29 @@ lacks "tudo certo: nenhuma falha" "$out" "falha "
 json="$(bash "$H" --json 2>&1)"
 contains "json: código de saída" "$json" '{"exit_code":0,"checks":['
 contains "json: peça com estado e detalhe" "$json" '{"id":"trunk","name":"Linha telefônica","essential":false,"status":"ok","detail":"registrado"}'
-equal "json: vinte peças" 20 "$(printf '%s' "$json" | grep -o '"id":' | wc -l | tr -d ' ')"
+equal "json: vinte e uma peças" 21 "$(printf '%s' "$json" | grep -o '"id":' | wc -l | tr -d ' ')"
 if command -v python3 >/dev/null 2>&1; then check "json: é JSON válido" python3 -c 'import json,sys; json.loads(sys.argv[1])' "$json"; fi
 printf '%s\n' 'panel|ok|diz "aspas" e \barra' 'trunk|ok|x' 'engine|ok|y' > "$FAKE_DIR/panel_health"
 if command -v python3 >/dev/null 2>&1; then check "json: escapa aspas e barra" python3 -c 'import json,sys; json.loads(sys.argv[1])' "$(bash "$H" --json 2>&1)"; fi
+
+# ── Firewall: a regra das portas publicadas — e o desvio que ninguém via ──
+# O caso que motivou a peça, medido numa instalação viva: a unit que repõe a regra some (ou fica
+# desabilitada) e a cadeia fica sem regra do kit. O reboot devolve as portas abertas e nada reclamava.
+rm -f "$FAKE_DIR/docker_user_unit"; : > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "sem a unit do firewall: zero (não é defeito do produto)" 0 "$?"
+contains "sem a unit: aviso, com o comando que fecha e persiste" "$(line 'Firewall')" "aviso"
+contains "sem a unit: manda aplicar a regra" "$(line 'Firewall')" "docker-user.sh apply"
+touch "$FAKE_DIR/docker_user_unit"
+out="$(bash "$H" 2>&1)"; equal "unit ligada e cadeia vazia: código 2" 2 "$?"
+contains "unit ligada e cadeia vazia: é falha" "$(line 'Firewall')" "falha"
+contains "unit ligada e cadeia vazia: diz que a porta aceita de fora" "$(line 'Firewall')" "voltaram a aceitar de fora"
+bash "$H" --essential >/dev/null 2>&1; equal "firewall aberto não derruba a checagem essencial" 0 "$?"
+printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit ligada e regra na cadeia: zero" 0 "$?"
+contains "regra na cadeia: ok conta a regra" "$(line 'Firewall')" "1 regra do kit"
+contains "regra na cadeia: diz que a unit repõe no boot" "$(line 'Firewall')" "repõe no boot"
+contains "json: firewall não é essencial" "$(bash "$H" --json 2>&1)" '{"id":"firewall","name":"Firewall","essential":false,"status":"ok"'
+rm -f "$FAKE_DIR/docker_user_unit"; : > "$FAKE_DIR/iptables_DOCKER-USER"
 
 rm "$DESKVOICE_DEPLOY_DIR/app.env"
 out="$(bash "$H" 2>&1)"; equal "sem instalação: sai com erro" 1 "$?"
