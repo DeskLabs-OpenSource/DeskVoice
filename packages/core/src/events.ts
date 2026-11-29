@@ -1,4 +1,4 @@
-import { storableJson } from "./storable";
+import { storableJsonText } from "./storable";
 import { CALL_EVENT_KINDS, ORG_EVENT_KINDS, type CallEventKind, type OrgEventKind, type OrgQuery } from "./types";
 
 /**
@@ -19,7 +19,7 @@ export async function recordEventWithId(q: OrgQuery, callId: string, kind: CallE
   // evento nunca fica numa organização diferente da chamada.
   const inserted = await q.one<{ id: string }>(
     "insert into call_events (organization_id, call_id, at, kind, payload) select organization_id, id, $2, $3, $4 from calls where id = $1 returning id::text",
-    [callId, at, kind, JSON.stringify(storableJson(payload))],
+    [callId, at, kind, storableJsonText(payload)],
   );
   if (!inserted) throw new Error(`Call ${callId} not found in this organization: event ${kind} was not recorded`);
   return inserted.id;
@@ -33,7 +33,7 @@ export async function recordOrgEvent(q: OrgQuery, kind: OrgEventKind, payload: o
     at,
     kind,
     actorUserId,
-    JSON.stringify(storableJson(payload)),
+    storableJsonText(payload),
   ]);
 }
 

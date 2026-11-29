@@ -1,4 +1,4 @@
-import { analystFieldsSchema, recordOrgEvent, type OrgQuery } from "@deskvoice/core";
+import { analystFieldsSchema, recordOrgEvent, storableJsonText, type OrgQuery } from "@deskvoice/core";
 import type { DecisionModel } from "@deskvoice/voice-engine";
 import { z } from "zod";
 import { ApiError, type Session } from "../../../../server/context";
@@ -79,7 +79,7 @@ export async function saveAnalyst(q: OrgQuery, session: Session, now: Date, body
   const confirmedBy = consent === "record" ? session.userId : consent === "clear" ? null : (current?.providerConfirmedBy ?? null);
   const confirmedAt = consent === "record" ? now : consent === "clear" ? null : (current?.providerConfirmedAt ?? null);
 
-  const values = [name, decisionModel, temperature, JSON.stringify(objections), confirmedBy, confirmedAt, now];
+  const values = [name, decisionModel, temperature, storableJsonText(objections), confirmedBy, confirmedAt, now];
   const saved = current
     ? await q.one<AnalystRow>(
         `update analysts set name = $1, decision_model = $2, temperature = $3, objections = $4, provider_confirmed_by = $5,

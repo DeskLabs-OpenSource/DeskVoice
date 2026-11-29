@@ -98,6 +98,26 @@ describe("teste do agente no motor simulado", { timeout: 120_000 }, () => {
     }
   });
 
+  // O teste do agente não passa pelo `runTool`: a fala e os argumentos do modelo vão direto ao `jsonb`
+  // da rodada, que não aceita o `U+0000` nem o surrogate sozinho.
+  it("U+0000 na fala e surrogate sozinho no argumento: a rodada termina e é gravada com o texto limpo", async () => {
+    const steps = liaTestScript().map((step) => {
+      if ("say" in step && step.say.startsWith("Obrigada")) return { say: "Obrigada\u0000 por ligar, Marina. Tenha um bom dia." };
+      if ("toolCall" in step && step.toolCall.name === "create_task") return { toolCall: { name: "create_task", args: { ...(step.toolCall.args as object), details: "Prefere sexta\uD83D de manhã." } } };
+      return step;
+    });
+    const lia = await liaAgent("agent-test-storable", steps);
+    const { deps, clock } = await harness();
+    const { outcome } = await run(deps, lia.organizationId, lia.testId);
+
+    expect(outcome.status).toBe("passed");
+    const [row] = await runsOf(lia.organizationId, lia.testId);
+    expect(row).toMatchObject({ status: "passed", error_code: null, finished_at: clock.now() });
+    const turns = row?.turns as { says: string; tools: { name: string; args: { details?: string } }[] }[];
+    expect(turns[1]?.says).toBe("Obrigada por ligar, Marina. Tenha um bom dia.");
+    expect(turns[0]?.tools[0]?.args.details).toBe("Prefere sexta\uFFFD de manhã.");
+  });
+
   it("trocar a ferramenta no roteiro reprova com tool_missing e tool_unexpected, com o esperado e o que veio", async () => {
     const steps = liaTestScript().map((step) => ("toolCall" in step && step.toolCall.name === "create_task" ? { toolCall: { name: "notify_human", args: { message: "Marina quer remarcar para sexta.", urgency: "normal" } } } : step));
     const lia = await liaAgent("agent-test-swap-tool", steps);

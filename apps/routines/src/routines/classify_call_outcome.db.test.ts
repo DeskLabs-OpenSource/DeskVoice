@@ -606,6 +606,34 @@ describe("classify_call_outcome: análise da ligação", () => {
     });
   });
 
+  // O `JSON.parse` da resposta transforma o escape em caractere de verdade, e a checagem contra as
+  // falas o descarta ao normalizar: a citação passa e chega ao `jsonb`, que não aceita nenhum dos dois.
+  it.each([
+    ["U+0000", "\u0000", ""],
+    ["surrogate sozinho", "\uD83D", "\uFFFD"],
+  ])("%s nas citações: a análise é gravada com o texto limpo, cobrada uma vez, e a rotina não lança (sem nova tentativa)", async (rotulo, sujo, limpo) => {
+    const { org, callId } = await comAgente(`analise com ${rotulo}`);
+    await soChave(org);
+    await liga(org, ANALYSIS_SETTING);
+    await conversa(org, callId);
+    const objecao = { ...OBJECAO, quote: `achei o preço${sujo} caro demais` };
+    const abertura = { status: "met", evidence: `Boa tarde, aqui é a Clínica${sujo} Exemplo.` };
+    const fetch = openai(completa({ objections: [objecao], criteria: { ...completa().criteria, opening: abertura }, nextStep: `Confirmar${sujo} terça.` }));
+
+    await expect(roda(org, callId, fetch)).resolves.toBeUndefined();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const linha = await analiseDe(callId);
+    expect(linha).toMatchObject({ outcome: "booked", analysis_score: NOTA, analyzed_at: t0 });
+    const analysis = callAnalysisSchema.parse(linha?.analysis);
+    expect(analysis.objections).toEqual([{ ...OBJECAO, quote: `achei o preço${limpo} caro demais` }]);
+    expect(analysis.criteria.find((criterion) => criterion.id === "opening")?.evidence).toBe(`Boa tarde, aqui é a Clínica${limpo} Exemplo.`);
+    expect(analysis.nextStep).toBe(`Confirmar${limpo} terça.`);
+    expect(await eventosDe(callId, "call_analyzed")).toHaveLength(1);
+    expect(await eventosDe(callId, "analysis_not_done")).toEqual([]);
+    expect((await custoDe(callId)).extrato).toEqual([{ engine: MOTOR, input_tokens: 1_000_000, output_tokens: 100_000, cost_cents: CUSTO, cost_microcents: CUSTO_MICRO }]);
+  });
+
   it("reprocessar não paga de novo, com uma ou com as duas chaves ligadas", async () => {
     const { org, callId } = await comAgente("analise reprocesso");
     await comChave(org);

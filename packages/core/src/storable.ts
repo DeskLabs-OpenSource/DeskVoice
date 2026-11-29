@@ -16,6 +16,16 @@ export function storableJson<T>(value: T): T {
 }
 
 /**
+ * O texto JSON que o banco consegue guardar, para o parâmetro que vai a uma coluna `jsonb` já
+ * serializado: `JSON.stringify(storableJson(value))`. A limpeza vem antes da serialização porque,
+ * depois dela, o `U+0000` e o surrogate sozinho viram escapes (`\u0000`, `\ud800`) que o
+ * `storableParam` não tem como distinguir do texto literal, e que o `jsonb` recusa.
+ */
+export function storableJsonText(value: unknown): string {
+  return JSON.stringify(storableJson(value));
+}
+
+/**
  * O parâmetro de uma consulta como o banco consegue guardar, antes de ir ao driver (`queryOf`, em
  * `with-org.ts`). O texto passa pela mesma limpeza do `storableJson`. A lista continua lista, limpa
  * item a item, porque o driver a manda como array do Postgres (`text[]`), e não como JSON. Data,

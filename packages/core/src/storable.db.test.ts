@@ -70,6 +70,13 @@ describe("o parâmetro que o banco não guarda", () => {
     expect(row).toEqual({ payload: { motivo: "fim.", chave: [1, "x"], at: at.toISOString() }, at, n: 42, b: true, nothing: null });
   });
 
+  it("o jsonb que vai já serializado (storableJsonText): sai o nulo, o surrogate sozinho vira U+FFFD e o literal \\u0000 fica", async () => {
+    const payload = { nota: "corpo\u0000 do provedor\uD83D", literal: "\\u0000", "chave\u0000": 1 };
+    const id = await withOrg(app, org, (q) => enqueueTask(q, { kind: "storable", payload, runAt: t0 }));
+    const row = (await owner.pool.query("select payload from tasks where id = $1", [id])).rows[0];
+    expect(row).toEqual({ payload: { nota: "corpo do provedor\uFFFD", literal: "\\u0000", chave: 1 } });
+  });
+
   it("o valor de where segue casando a linha certa: o texto limpo só muda onde havia o nulo", async () => {
     const id = await agentWith("Recepção da tarde", []);
     const other = await agentWith("Recepção da manhã", []);

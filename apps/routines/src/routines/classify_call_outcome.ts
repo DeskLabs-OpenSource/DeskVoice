@@ -1,4 +1,4 @@
-import { RUBRIC_VERSION, agentAnalysisBrain, callAnalysisSchema, decryptSecret, recordEvent, scoreOf, SPEND_CAP_REACHED, spendCapReached, verifyAgainstTranscript, withOrg, type OrgQuery, type TranscriptTurn } from "@deskvoice/core";
+import { RUBRIC_VERSION, agentAnalysisBrain, callAnalysisSchema, decryptSecret, recordEvent, scoreOf, SPEND_CAP_REACHED, spendCapReached, storableJsonText, verifyAgainstTranscript, withOrg, type OrgQuery, type TranscriptTurn } from "@deskvoice/core";
 import {
   ANALYSIS_SCHEMA,
   ANALYSIS_SCHEMA_GOOGLE,
@@ -488,7 +488,7 @@ const classify: Routine = {
       const score = scoreOf(analysis.criteria);
       const written = await q.exec(
         "update calls set analysis = case when erased_at is null then $2::jsonb end, analysis_score = $3, analyzed_at = $4 where id = $1 and analysis is null and analyzed_at is null",
-        [callId, JSON.stringify(analysis), score, now],
+        [callId, storableJsonText(analysis), score, now],
       );
       if (written === 0) return;
       await recordEvent(

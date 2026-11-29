@@ -4,6 +4,7 @@ import { ADMINS_EXPLICIT_KEY, FOUNDING_ORGANIZATION_KEY, recordInstallationEvent
 import { copyDefaultLimits } from "./limits";
 import { defaultLanguage, defaultTimezone } from "./organization-defaults";
 import { hashToken } from "./password";
+import { storableJsonText } from "./storable";
 import { ORG_EVENT_KINDS, type Db, type OrgEventKind, type OrgQuery } from "./types";
 import { withOrg, withSystem } from "./with-org";
 
@@ -48,7 +49,7 @@ export function previewNewOrganization(db: Db): Promise<{ explicit: boolean; gra
 async function recordOrgEventFor(q: OrgQuery, organizationId: string, kind: OrgEventKind, payload: object, at: Date): Promise<void> {
   if (!ORG_EVENT_KINDS.includes(kind)) throw new Error(`Unknown organization event kind: ${JSON.stringify(kind)}`);
   // Sem `actor_user_id`: quem fez é a administração da instalação, que não tem vínculo nesta organização.
-  await q.exec("insert into organization_events (organization_id, at, kind, actor_user_id, payload) values ($1, $2, $3, null, $4)", [organizationId, at, kind, JSON.stringify(payload)]);
+  await q.exec("insert into organization_events (organization_id, at, kind, actor_user_id, payload) values ($1, $2, $3, null, $4)", [organizationId, at, kind, storableJsonText(payload)]);
 }
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && new Set(a).size === a.length && a.every((id) => b.includes(id));

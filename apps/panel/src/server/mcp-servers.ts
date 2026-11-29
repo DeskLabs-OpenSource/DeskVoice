@@ -1,4 +1,4 @@
-import { encryptSecret, withOrg, type OrgQuery } from "@deskvoice/core";
+import { encryptSecret, storableJsonText, withOrg, type OrgQuery } from "@deskvoice/core";
 import { McpHttpError, McpProtocolError, listTools, type DiscoveredTool, type McpEndpoint, type McpToolList } from "@deskvoice/tools/mcp-client";
 import { mcpToolName } from "@deskvoice/tools/mcp-schema";
 import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, loadMcpServers, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
@@ -154,7 +154,7 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
   await q.exec(
     `insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, true, $4)
      on conflict (organization_id, key) do update set value = excluded.value, secret = excluded.secret, updated_at = excluded.updated_at`,
-    [q.organizationId, MCP_SERVERS_KEY, JSON.stringify(stored), deps.clock.now()],
+    [q.organizationId, MCP_SERVERS_KEY, storableJsonText(stored), deps.clock.now()],
   );
   await loadMcpServers(q, deps.secretKey);
 }

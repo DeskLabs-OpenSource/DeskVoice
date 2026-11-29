@@ -1,4 +1,4 @@
-import { enqueueTask, recordEvent, type ApprovalOutcome } from "@deskvoice/core";
+import { enqueueTask, recordEvent, storableJsonText, type ApprovalOutcome } from "@deskvoice/core";
 import { notifyHumans } from "./notify";
 import { readSetting } from "./settings";
 import type { ToolContext } from "./types";
@@ -42,7 +42,7 @@ export async function askApproval(ctx: ToolContext, request: ApprovalRequest): P
   const expiresAt = new Date(ctx.clock.now().getTime() + timeoutMs);
   const approval = await ctx.q.one<{ id: string }>(
     "insert into approvals (organization_id, call_id, question, context, default_on_timeout, expires_at) values ($1, $2, $3, $4, $5, $6) returning id",
-    [ctx.organizationId, ctx.callId, request.question, JSON.stringify({ text: request.context }), request.defaultOnTimeout, expiresAt],
+    [ctx.organizationId, ctx.callId, request.question, storableJsonText({ text: request.context }), request.defaultOnTimeout, expiresAt],
   );
   if (!approval) throw new Error("Approval was not created");
   // O pedido leva a própria expiração, marcada para a hora do prazo: se a chamada cair antes de a

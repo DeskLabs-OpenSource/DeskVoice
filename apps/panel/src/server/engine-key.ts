@@ -1,4 +1,4 @@
-import { decryptSecret, type OrgQuery } from "@deskvoice/core";
+import { decryptSecret, storableJsonText, type OrgQuery } from "@deskvoice/core";
 // Pelo caminho dos tipos: o índice do pacote carrega a descoberta por pasta, que não existe no pacote do Next.
 import { KEY_CHECK_RESULTS, type VoiceEngine } from "@deskvoice/voice-engine/types";
 import { z } from "zod";
@@ -42,7 +42,7 @@ export async function testEngineKey(deps: ServerDeps, org: Org, organizationId: 
       `insert into settings (organization_id, key, value, secret, updated_at)
        select $1, $2, $3, false, $4 where exists (select 1 from settings where key = $5 and value = $6::jsonb)
        on conflict (organization_id, key) do update set value = excluded.value, updated_at = excluded.updated_at`,
-      [q.organizationId, keyCheckSetting(engine.id), JSON.stringify(view), deps.clock.now(), engineKeySetting(engine.id), JSON.stringify(stored)],
+      [q.organizationId, keyCheckSetting(engine.id), storableJsonText(view), deps.clock.now(), engineKeySetting(engine.id), storableJsonText(stored)],
     ),
   );
   return view;

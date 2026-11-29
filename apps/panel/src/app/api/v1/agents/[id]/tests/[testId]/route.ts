@@ -1,3 +1,4 @@
+import { storableJsonText } from "@deskvoice/core";
 import { handle, notFound } from "../../../../../../../server/context";
 import { agentTestBody, segmentId } from "../../../../../../../server/agent-tests";
 
@@ -6,7 +7,7 @@ export const PATCH = handle({ body: agentTestBody, configure: true }, async ({ q
     segmentId(params.testId),
     params.id,
     body.name,
-    JSON.stringify(body.turns),
+    storableJsonText(body.turns),
     deps.clock.now(),
   ]);
   if (updated === 0) throw notFound();

@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { promises as dns } from "node:dns";
 import { chmod, chown, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { addressPlaces, decryptSecret, inboundFilterOn, withSystem, type Clock, type Db } from "@deskvoice/core";
+import { addressPlaces, decryptSecret, inboundFilterOn, storableJsonText, withSystem, type Clock, type Db } from "@deskvoice/core";
 import { trunkEndpointName, type AriClient } from "./ari";
 import { messageOf, type Logger } from "./log";
 import { realSchedule, type Schedule } from "./transport";
@@ -648,7 +648,7 @@ async function recordAllowed(deps: TrunksDeps, plan: TrunksPlan): Promise<void> 
       if (!sameList(stored.fromName, fromName) || !sameSeen(stored.seen, seen)) {
         await q.exec(
           "update trunks set inbound_from_name = $2, inbound_from_name_seen = $3::jsonb where id = $1 and host = $4 and auth_mode = $5",
-          [id, fromName, JSON.stringify(seen), stored.host, stored.authMode],
+          [id, fromName, storableJsonText(seen), stored.host, stored.authMode],
         );
       }
     }
