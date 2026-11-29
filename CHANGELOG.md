@@ -3,6 +3,13 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.56.1] - 2026-11-29
+
+### Corrigido
+
+- **Texto que o banco não guarda é limpo também no JSON que já vai serializado** O caractere nulo e a metade solta de um par de emoji agora são limpos também nos valores que vão ao banco já serializados como JSON: a análise da ligação, a rodada do teste do agente, as configurações, os analistas, os testes do agente salvos no painel, a escolha de peças e de quem lê a ligação no agente, o filtro de fala, as chaves e listas dos cérebros, sintetizadores e servidores MCP, a fila de tarefas, os pedidos de aprovação, a saúde das linhas e a auditoria da organização. A análise de uma ligação cuja resposta do modelo trazia um desses caracteres passa a ser gravada uma vez, com uma cobrança, e o teste do agente passa a terminar. O caractere nulo sai, a metade solta vira o sinal de substituição (�), e todo o resto, inclusive o texto literal `\u0000`, passa como veio. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+- **Texto que o banco não guarda é limpo em todo parâmetro de consulta** O caractere nulo e a metade solta de um par de emoji, que o banco de dados não guarda, agora são limpos em todo parâmetro de consulta, inclusive no objeto gravado em `jsonb`, e não só na linha do tempo da ligação e nos argumentos das ferramentas. Num texto vindo de fora (a resposta do modelo, a mensagem de erro de um serviço, um campo do painel), o caractere nulo sai, a metade solta vira o sinal de substituição (�), e todo o resto passa como veio. No login e nos convites (da tela Equipe e do primeiro dono), o e-mail com o caractere nulo é recusado como inválido, já que nenhuma conta tem esse caractere. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
 ## [0.56.0] - 2026-11-28
 
 ### Requer atenção
