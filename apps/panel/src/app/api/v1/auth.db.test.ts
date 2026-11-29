@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { addMembership, grantInstallationAdmin, hashPassword, hashToken, withSystem } from "@deskvoice/core";
+import { addMembership, createAccount, grantInstallationAdmin, hashPassword, hashToken, withOrg, withSystem } from "@deskvoice/core";
 import type * as Core from "@deskvoice/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOW, PASSWORD, call, createCall, createOrganization, createUser, openSession, startPanel } from "../../../../test/kit";
@@ -434,6 +434,82 @@ describe("the invite password and the login limit are one limit", () => {
     const held = await accept(token, PASSWORD, ip);
     expect([held.status, held.code]).toEqual([429, "too_many_attempts"]);
     expect((await accept(token, PASSWORD, "203.0.113.79")).status).toBe(200);
+  });
+});
+
+// DESA-569: a chave do limite é o e-mail que o banco compara. O `queryOf` tira o `U+0000` e troca o
+// surrogate sozinho por `U+FFFD` antes da busca, então a variante cai na mesma conta e precisa cair
+// na mesma chave; senão cada variante ganha um par novo e um teto por e-mail novo.
+describe("the limit key is the e-mail the database compares (U+0000 and the lone surrogate)", () => {
+  const withNul = (email: string, at: number): string => `${email.slice(0, at)}\u0000${email.slice(at)}`;
+  // A conta com `U+FFFD` no e-mail, que o mesmo e-mail com o surrogate sozinho acha no banco.
+  const createReplacementUser = async (): Promise<{ email: string; typed: string }> => {
+    const organizationId = await createOrganization(panel.app, "auth surrogate");
+    const tag = randomUUID();
+    const email = `owner-�-${tag}@example.test`;
+    const passwordHash = await hashPassword(PASSWORD);
+    const accountId = await withSystem(panel.app, (q) => createAccount(q, { email, passwordHash }));
+    await withOrg(panel.app, organizationId, (q) =>
+      q.many("insert into users (organization_id, account_id, email, name, role) values ($1, $2, $3, $4, 'owner')", [organizationId, accountId, email, "Test owner"]),
+    );
+    return { email, typed: `owner-\uD800-${tag}@example.test` };
+  };
+
+  it("with the pair locked, the right password with U+0000 anywhere in the e-mail is refused", async () => {
+    const ip = "198.51.100.150";
+    expect(await fail(user.email, fiveTimes(ip))).toEqual(Array<number>(5).fill(401));
+    for (const at of [0, 1, user.email.indexOf("@"), user.email.length]) {
+      const result = await signIn(withNul(user.email, at), PASSWORD, ip);
+      expect([at, result.status, result.code]).toEqual([at, 429, "too_many_attempts"]);
+    }
+    expect((await signIn(` ${withNul(user.email, 2).toUpperCase()} `, PASSWORD, ip)).status).toBe(429);
+    // De outro endereço a mesma variante entra: é a mesma conta, e só o par de quem errou está trancado.
+    expect((await signIn(withNul(user.email, 1), PASSWORD, "203.0.113.150")).status).toBe(200);
+  });
+
+  it("with the pair locked, the right password with a lone surrogate in the e-mail is refused", async () => {
+    const person = await createReplacementUser();
+    const ip = "198.51.100.151";
+    // A variante acha a conta: entra com a senha certa enquanto nada está trancado.
+    expect((await signIn(person.typed, PASSWORD, "203.0.113.151")).status).toBe(200);
+    expect(await fail(person.email, fiveTimes(ip))).toEqual(Array<number>(5).fill(401));
+    const result = await signIn(person.typed, PASSWORD, ip);
+    expect([result.status, result.code]).toEqual([429, "too_many_attempts"]);
+  });
+
+  it("120 wrong passwords with variants of one e-mail reach the password check five times, with a trusted address and without one", async () => {
+    const variant = (index: number): string => {
+      const nul = withNul(user.email, index % (user.email.length + 1));
+      return index % 3 === 0 ? nul.toUpperCase() : index % 3 === 1 ? `  ${nul} ` : nul;
+    };
+    const attempts: Array<[string, (index: number) => Promise<{ status: number }>]> = [
+      ["trusted address", (index) => signIn(variant(index), "wrong", "198.51.100.152")],
+      ["no trusted address", (index) => call(login, { method: "POST", body: { email: variant(index), password: "wrong" } })],
+    ];
+    for (const [label, attempt] of attempts) {
+      loginLimiter.clear();
+      const verifier = countingVerifier();
+      const statuses: number[] = [];
+      for (let index = 0; index < 120; index += 1) statuses.push((await attempt(index)).status);
+      verifier.restore();
+      expect([label, verifier.calls]).toEqual([label, 5]);
+      expect([label, statuses]).toEqual([label, [...Array<number>(5).fill(401), ...Array<number>(115).fill(429)]]);
+    }
+  });
+
+  it("five wrong sign-ins with U+0000 hold the invite of the clean e-mail: the invite e-mail comes from the database and lands on the same key", async () => {
+    const ownerA = await createUser(panel.app, await createOrganization(panel.app, "auth limite nulo"), "owner");
+    const person = await createUser(panel.app, await createOrganization(panel.app, "auth limite nulo B"), "operator");
+    const token = await inviteBy(ownerA.cookie, person.email);
+    const ip = "198.51.100.153";
+    const variants = [0, 1, 2, 3, 4].map((at) => withNul(person.email, at));
+    const verifier = countingVerifier();
+    for (const email of variants) expect((await signIn(email, "wrong", ip)).status).toBe(401);
+    verifier.restore();
+
+    const held = await accept(token, PASSWORD, ip);
+    expect([held.status, held.code]).toEqual([429, "too_many_attempts"]);
+    expect((await accept(token, PASSWORD, "203.0.113.153")).status).toBe(200);
   });
 });
 

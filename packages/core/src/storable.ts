@@ -35,7 +35,11 @@ const CYCLE = Symbol("cycle");
 /** O surrogate sem o par: o alto sem o baixo depois, o baixo sem o alto antes (o mesmo do `toWellFormed`). */
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-function cleanText(text: string): string {
+/**
+ * O texto como o banco o guarda e compara: sai o `U+0000` e o surrogate sozinho vira `U+FFFD`. É a
+ * limpeza de todo texto do `storableJson` e do `storableParam`.
+ */
+export function cleanText(text: string): string {
   return text.replaceAll("\u0000", "").replace(LONE_SURROGATE, "\uFFFD");
 }
 
