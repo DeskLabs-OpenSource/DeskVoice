@@ -166,6 +166,20 @@ describe("classify_call_outcome", () => {
     expect(await falhasDe(callId)).toEqual([]);
   });
 
+  it("evidência com U+0000: o desfecho é gravado sem o nulo, cobrado uma vez, e a rotina não lança (sem nova tentativa)", async () => {
+    const { org, callId } = await comAgente("desfecho com nulo");
+    await comChave(org);
+    await fala(org, callId, "Pode marcar quinta às dez, por favor.");
+    const provedor = openai({ outcome: "booked", confidence: 0.9, evidence: "Pode marcar\u0000 quinta às dez, por favor." });
+
+    await expect(roda(org, callId, provedor)).resolves.toBeUndefined();
+
+    expect(provedor).toHaveBeenCalledTimes(1);
+    expect(await desfechoDe(callId)).toMatchObject({ outcome: "booked", outcome_evidence: "Pode marcar quinta às dez, por favor." });
+    expect((await custoDe(callId)).extrato).toEqual([{ engine: MOTOR, input_tokens: 1_000_000, output_tokens: 100_000, cost_cents: CUSTO, cost_microcents: CUSTO_MICRO }]);
+    expect(await falhasDe(callId)).toEqual([]);
+  });
+
   it("provedor compatível: o endpoint, o modelo e a chave do endpoint chegam ao pedido; a do motor, nunca", async () => {
     const { org, callId } = await comAgente("desfecho provedor compatível");
     await comChave(org);

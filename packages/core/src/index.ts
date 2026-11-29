@@ -15,6 +15,7 @@ export * from "./db";
 export * from "./erasures";
 export * from "./share-links";
 export * from "./events";
+export * from "./storable";
 export * from "./follow-ups";
 export * from "./inbound-limit";
 export * from "./installation";

@@ -1,0 +1,7 @@
+---
+impact: nothing_changes
+section: fixed
+title: Texto que o banco não guarda é limpo em toda gravação
+---
+
+O caractere nulo e a metade solta de um par de emoji, que o banco de dados não guarda, agora são limpos em toda gravação, e não só na linha do tempo da ligação e nos argumentos das ferramentas. Um texto com esses caracteres vindo de fora (a resposta do modelo, a mensagem de erro de um serviço, um campo do painel) deixa de derrubar a gravação: o caractere nulo sai, a metade solta vira o sinal de substituição (�), e todo o resto passa como veio. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.

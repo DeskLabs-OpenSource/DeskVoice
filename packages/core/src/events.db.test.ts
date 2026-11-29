@@ -3,7 +3,8 @@ import { createCall, createOrganization, openTestDbs, waitFor } from "../test/he
 import { purgedCallAnalysisSchema, type CallAnalysis } from "./analysis";
 import { createAccount } from "./accounts";
 import { listen } from "./db";
-import { purgeTranscripts, recordEvent, recordOrgEvent, storableJson } from "./events";
+import { purgeTranscripts, recordEvent, recordOrgEvent } from "./events";
+import { storableJson } from "./storable";
 import type { CallEventKind, OrgEventKind } from "./types";
 import { withOrg, withSystem } from "./with-org";
 

@@ -193,6 +193,14 @@ describe("invites", () => {
     expect((await call(team, { cookie: owner.cookie })).data).toMatchObject({ invites: [] });
   });
 
+  it("accepts a name with U+0000: 2xx, and the account keeps the name without the null", async () => {
+    const { org, owner } = await newOrg("team invite null");
+    const created = await newInvite(owner.cookie);
+    const accepted = await call(acceptInvite, { method: "POST", params: { token: created.token }, body: { name: "Bia\u0000 Lima", password: "a-long-enough-password" } });
+    expect(accepted.status).toBe(200);
+    expect(await stored(org, "select name from users where email = $1", [created.email])).toEqual({ name: "Bia Lima" });
+  });
+
   it("works once: the second accept is refused, exactly like an expired, a revoked and a made-up invite", async () => {
     const { owner } = await newOrg("team single use");
     const used = await newInvite(owner.cookie);

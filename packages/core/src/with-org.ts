@@ -1,4 +1,5 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { storableParam } from "./storable";
 import type { Db, OrgQuery } from "./types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,17 +49,22 @@ async function transaction<T>(pool: Pool, organizationId: string, fn: (q: OrgQue
   }
 }
 
+/**
+ * As três formas de consultar dentro da transação. Todo parâmetro passa pelo `storableParam` antes
+ * do driver: o texto com `U+0000`, que o Postgres recusa, chega sem ele, e a escrita não cai.
+ */
 function orgQuery(client: PoolClient, organizationId: string): OrgQuery {
+  const query = <T extends QueryResultRow>(sql: string, params?: unknown[]) => client.query<T>(sql, params?.map(storableParam));
   return {
     organizationId,
     async many<T extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]): Promise<T[]> {
-      return (await client.query<T>(sql, params)).rows;
+      return (await query<T>(sql, params)).rows;
     },
     async one<T extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]): Promise<T | null> {
-      return (await client.query<T>(sql, params)).rows[0] ?? null;
+      return (await query<T>(sql, params)).rows[0] ?? null;
     },
     async exec(sql: string, params?: unknown[]): Promise<number> {
-      return (await client.query(sql, params)).rowCount ?? 0;
+      return (await query(sql, params)).rowCount ?? 0;
     },
   };
 }
