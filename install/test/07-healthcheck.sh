@@ -363,6 +363,14 @@ contains "kit e --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz ch
 contains "kit e --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
 contains "kit e --dport: diz que o apply troca só a forma exata" "$(line 'Firewall')" "só a forma exata"
 contains "json: kit e --dport é aviso" "$(bash "$H" --json 2>&1)" '{"id":"firewall","name":"Firewall","essential":false,"status":"aviso"'
+# O filtro de --ctorigdstport: a regra com conntrack é do kit mesmo quando também tem --dport, e não
+# conta como a antiga. Sem o filtro, a linha ok viraria aviso de uma regra antiga que não existe.
+printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit ligada, kit com --dport na mesma regra: zero" 0 "$?"
+contains "kit com --dport na mesma regra: é ok" "$(line 'Firewall')" "ok"
+contains "kit com --dport na mesma regra: conta a regra do kit" "$(line 'Firewall')" "1 regra do kit"
+lacks "kit com --dport na mesma regra: não a conta como antiga" "$(line 'Firewall')" "regra antiga"
+contains "json: kit com --dport na mesma regra é ok" "$(bash "$H" --json 2>&1)" '{"id":"firewall","name":"Firewall","essential":false,"status":"ok"'
 # A cadeia sem a regra do kit, mas com a antiga de --dport: a porta está fechada, e o áudio de retorno
 # morre. A frase não pode dizer que a porta aceita de fora; diz que a regra é a antiga e manda trocar.
 printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
@@ -411,6 +419,18 @@ out="$(bash "$H" 2>&1)"; equal "unit apagada e regra na cadeia: zero" 0 "$?"
 contains "unit apagada: fechadas agora, não no boot" "$(line 'Firewall')" "mas não voltam no boot: a unit deskvoice-docker-user.service não existe"
 contains "unit apagada: manda o apply, que grava a unit" "$(line 'Firewall')" "docker-user.sh apply"
 lacks "unit apagada: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
+# A unit apagada, com a regra do kit e uma antiga com --dport ao lado: fechadas agora, não no boot, e a
+# frase cita também a regra antiga que barra o áudio de retorno.
+printf '%s\n' '-A DOCKER-USER -o docker+ -p udp -m physdev ! --physdev-is-bridged -m conntrack --ctorigdstport 5060 --ctdir ORIGINAL -j DROP' '-A DOCKER-USER -i eth0 -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
+out="$(bash "$H" 2>&1)"; equal "unit apagada, kit e --dport: zero" 0 "$?"
+contains "unit apagada, kit e --dport: é aviso" "$(line 'Firewall')" "aviso"
+contains "unit apagada, kit e --dport: fechadas agora, não no boot" "$(line 'Firewall')" "fechadas agora (1 regra do kit), mas não voltam no boot: a unit deskvoice-docker-user.service não existe"
+contains "unit apagada, kit e --dport: manda o apply, que grava a unit" "$(line 'Firewall')" "Para gravá-la: bash install/docker-user.sh apply"
+contains "unit apagada, kit e --dport: cita a regra antiga" "$(line 'Firewall')" "tem também a regra antiga com --dport"
+contains "unit apagada, kit e --dport: diz o que a pessoa ouve" "$(line 'Firewall')" "a voz chega só de um lado"
+contains "unit apagada, kit e --dport: aponta o show" "$(line 'Firewall')" "bash install/docker-user.sh show"
+contains "unit apagada, kit e --dport: diz que o apply troca só a forma exata" "$(line 'Firewall')" "só a forma exata"
+lacks "unit apagada, kit e --dport: não diz que nunca fechou" "$(line 'Firewall')" "não são fechadas"
 # Sem unit e com só a regra antiga: aviso, porque a instalação nunca gravou a unit. A frase diz que a
 # regra é a antiga, e não que as portas não são fechadas.
 printf '%s\n' '-A DOCKER-USER -p udp -m udp --dport 5060 -j DROP' > "$FAKE_DIR/iptables_DOCKER-USER"
