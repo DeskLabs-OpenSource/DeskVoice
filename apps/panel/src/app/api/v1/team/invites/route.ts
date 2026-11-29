@@ -2,11 +2,11 @@ import { randomBytes } from "node:crypto";
 import { hashToken } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError, handle, type Role } from "../../../../../server/context";
-import { roleName } from "../../../../../server/shapes";
+import { roleName, typedEmail } from "../../../../../server/shapes";
 import { requireOwnerToManage } from "../../../../../server/team";
 
 const INVITE_DAYS = 7;
-const body = z.object({ email: z.string().trim().toLowerCase().max(320).pipe(z.email()), name: z.string().trim().min(1).max(120), role: roleName });
+const body = z.object({ email: typedEmail.pipe(z.email()), name: z.string().trim().min(1).max(120), role: roleName });
 
 export const POST = handle({ support: false, body, configure: true }, async ({ q, session, body, deps, url }) => {
   if (await q.one("select 1 from users where email = $1", [body.email])) throw new ApiError(400, "email_taken", "This e-mail already belongs to someone on the team.");

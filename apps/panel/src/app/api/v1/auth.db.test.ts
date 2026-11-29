@@ -513,6 +513,25 @@ describe("the e-mail variant the database folds into one account (U+0000 and the
     }
   });
 
+  it("200 wrong passwords from 40 addresses with variants of one e-mail reach the password check 50 times, the e-mail ceiling", async () => {
+    const person = await createReplacementUser();
+    // Cada endereço manda 5 (o teto do par), cada tentativa com outro surrogate sozinho: 200 textos
+    // diferentes. Só a chave do e-mail, limpa, junta as variantes e para em 50.
+    const variant = (index: number): string => {
+      const typed = person.typed(0xd800 + index * 5);
+      return index % 2 === 0 ? typed.toUpperCase() : ` ${typed}  `;
+    };
+    expect(new Set(Array.from({ length: 200 }, (_, index) => variant(index))).size).toBe(200);
+    const verifier = countingVerifier();
+    const statuses: number[] = [];
+    for (let index = 0; index < 200; index += 1) {
+      statuses.push((await signIn(variant(index), "wrong", `198.51.${Math.floor(index / 5)}.160`)).status);
+    }
+    verifier.restore();
+    expect(verifier.calls).toBe(50);
+    expect(statuses).toEqual([...Array<number>(50).fill(401), ...Array<number>(150).fill(429)]);
+  });
+
   it("120 wrong passwords with U+0000 in the e-mail never reach the password check", async () => {
     const verifier = countingVerifier();
     const statuses: number[] = [];
@@ -528,7 +547,8 @@ describe("the e-mail variant the database folds into one account (U+0000 and the
     const ownerA = await createUser(panel.app, await createOrganization(panel.app, "auth limite nulo"), "owner");
     const person = await createUser(panel.app, await createOrganization(panel.app, "auth limite nulo B"), "operator");
     const refused = await call(createInvite, { method: "POST", cookie: ownerA.cookie, body: { email: withNul(person.email, 1), name: "Nome", role: "operator" } });
-    expect([refused.status, refused.code]).toEqual([400, "validation_error"]);
+    expect([refused.status, refused.code, refused.message]).toEqual([400, "validation_error", "email: The e-mail has a character that is not allowed."]);
+    expect((await call(listTeam, { cookie: ownerA.cookie })).text).not.toContain(person.email);
 
     const token = await inviteBy(ownerA.cookie, person.email);
     const ip = "198.51.100.153";

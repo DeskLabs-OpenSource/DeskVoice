@@ -6,6 +6,18 @@ import { ApiError } from "./context";
 import { listEngines } from "./pieces";
 import { isTrunkHost } from "./trunk-host";
 
+/**
+ * O e-mail digitado (login e convites), aparado e em minúsculas. O `U+0000` é recusado aqui (400),
+ * sem chegar ao limite nem ao banco: nenhuma conta tem esse caractere, e o `queryOf` o tiraria antes
+ * da busca, juntando a variante à conta limpa. A recusa vem antes da regra de cada rota, com a razão
+ * dela.
+ */
+export const typedEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(320)
+  .refine((text) => !text.includes("\u0000"), "The e-mail has a character that is not allowed.");
 /** Telefone digitado livremente; sai em E.164 ou reprova a validação. */
 export const phone = z.string().transform((value, ctx) => {
   const e164 = toE164(value);

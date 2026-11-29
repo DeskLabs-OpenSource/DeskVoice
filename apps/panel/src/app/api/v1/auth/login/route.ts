@@ -2,11 +2,11 @@ import { findLoginAccount, withOrg } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError, Reply, createSession, handlePublic, sessionCookie } from "../../../../../server/context";
 import { decoyHash, reservePasswordAttempt } from "../../../../../server/login-limit";
+import { typedEmail } from "../../../../../server/shapes";
 
-// O e-mail com `U+0000` é recusado aqui (400), sem chegar ao limite nem ao banco: nenhuma conta tem
-// esse caractere, e o banco o tiraria antes da busca. O limite também segue a limpeza do banco
-// (`server/login-limit.ts`), para o que não é recusado aqui.
-const email = z.string().trim().toLowerCase().min(3).max(320).refine((text) => !text.includes("\u0000"), "The e-mail has a character that is not allowed.");
+// O e-mail com `U+0000` é recusado na validação (`typedEmail`). O limite também segue a limpeza do
+// banco (`server/login-limit.ts`), para o que não é recusado aqui.
+const email = typedEmail.pipe(z.string().min(3));
 const body = z.object({ email, password: z.string().min(1).max(1000) });
 
 export const POST = handlePublic({ body }, async ({ request, body, deps }) => {
