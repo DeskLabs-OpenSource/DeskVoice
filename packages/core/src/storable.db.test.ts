@@ -2,14 +2,15 @@
 // com `U+0000`, que a coluna `text` recusa, chega sem ele, e a escrita não cai.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createOrganization, openTestDbs } from "../test/helpers";
-import { claimTask, enqueueTask, failTask } from "./queue";
+import { enqueueTask, failTask } from "./queue";
 import { withOrg, withSystem } from "./with-org";
 
 const { app, owner } = openTestDbs();
 let org: string;
 
-// A fila é uma só para o banco inteiro. Estas tarefas vivem em 2005: nenhuma tarefa de outro
-// arquivo é elegível nesse "agora", e as sobras de execuções anteriores são apagadas antes.
+// A fila é uma só para o banco inteiro, e outro arquivo deixa tarefas em anos anteriores, que o
+// `claimTask` pegaria antes desta. Por isso a tarefa daqui passa a `running` pelo id, como o
+// `claimTask` faria. Ela vive em 2005, e as sobras de execuções anteriores são apagadas antes.
 const t0 = new Date("2005-01-01T00:00:00Z");
 
 beforeAll(async () => {
@@ -31,7 +32,7 @@ const agentRow = (id: string) =>
 describe("o parâmetro que o banco não guarda", () => {
   it("a tarefa cujo erro tem U+0000 volta para queued, com o last_error sem o nulo", async () => {
     const id = await withOrg(app, org, (q) => enqueueTask(q, { kind: "storable", payload: {}, runAt: t0 }));
-    expect((await claimTask(app, t0))?.id).toBe(id);
+    await owner.pool.query("update tasks set status = 'running', attempts = attempts + 1 where id = $1 and status = 'queued'", [id]);
     expect(await failTask(app, id, "HTTP 502: corpo\u0000 do provedor", t0)).toMatchObject({ status: "queued" });
     const row = (await owner.pool.query("select status, attempts, last_error from tasks where id = $1", [id])).rows[0];
     expect(row).toEqual({ status: "queued", attempts: 1, last_error: "HTTP 502: corpo do provedor" });
