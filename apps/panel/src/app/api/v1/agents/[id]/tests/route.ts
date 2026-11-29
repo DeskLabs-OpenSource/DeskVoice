@@ -1,3 +1,4 @@
+import { storableJsonText } from "@deskvoice/core";
 import { ApiError, handle } from "../../../../../../server/context";
 import { AGENT_TESTS_PER_AGENT, agentTestBody, agentTestState, listAgentTests } from "../../../../../../server/agent-tests";
 import { requireAgent } from "../../../../../../server/shapes";
@@ -37,6 +38,6 @@ export const POST = handle({ body: agentTestBody, configure: true }, async ({ q,
   }
   return q.one<{ id: string }>(
     "insert into agent_tests (organization_id, agent_id, name, turns) select organization_id, id, $2, $3 from agents where id = $1 returning id",
-    [params.id, body.name, JSON.stringify(body.turns)],
+    [params.id, body.name, storableJsonText(body.turns)],
   );
 });

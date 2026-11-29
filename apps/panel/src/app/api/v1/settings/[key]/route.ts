@@ -1,3 +1,4 @@
+import { storableJsonText } from "@deskvoice/core";
 import type { VoiceEngine } from "@deskvoice/voice-engine";
 import { z } from "zod";
 import { ApiError, handle, type HandlerArgs } from "../../../../../server/context";
@@ -57,7 +58,7 @@ export const PUT = handle(
     await q.exec(
       `insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, $4, $5)
        on conflict (organization_id, key) do update set value = excluded.value, secret = excluded.secret, updated_at = excluded.updated_at`,
-      [q.organizationId, key, JSON.stringify(stored), definition.secret, deps.clock.now()],
+      [q.organizationId, key, storableJsonText(stored), definition.secret, deps.clock.now()],
     );
     const test = definition.engine && typeof stored === "string" ? { engine: definition.engine, stored } : undefined;
     return { key, value: definition.view(stored), ...(test && { test }) };

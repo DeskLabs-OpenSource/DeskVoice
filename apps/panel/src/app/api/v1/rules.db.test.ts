@@ -504,6 +504,12 @@ describe("settings", () => {
     expect(await stored("select key from settings where key = $1", [params.key])).toBeNull();
   });
 
+  it("saves a text with U+0000 and a lone surrogate (the jsonb refuses both), without them", async () => {
+    const write = await call(putSetting, { method: "PUT", cookie: owner, params: { key: "recording_notice.text" }, body: { value: "Esta ligação\u0000 é gravada\uD83D." } });
+    expect(write.status).toBe(200);
+    expect(await stored("select value from settings where key = 'recording_notice.text'")).toEqual({ value: "Esta ligação é gravada\uFFFD." });
+  });
+
   it("validates each known key with its own schema", async () => {
     const put = (key: string, value: unknown) => call(putSetting, { method: "PUT", cookie: owner, params: { key }, body: { value } });
     expect((await put("network.public_ip", "not an ip")).code).toBe("validation_error");

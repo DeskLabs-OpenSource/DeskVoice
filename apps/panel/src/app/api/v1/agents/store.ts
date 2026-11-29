@@ -1,4 +1,4 @@
-import type { OrgQuery } from "@deskvoice/core";
+import { storableJsonText, type OrgQuery } from "@deskvoice/core";
 import { requireBelowLimit } from "../../../../server/limits";
 import { AGENT_COLUMNS, type AgentValues } from "../../../../server/shapes";
 
@@ -22,10 +22,10 @@ const values = (agent: AgentValues): unknown[] => [
   agent.dropFollowUp,
   agent.dropFollowUpMessage,
   agent.analystId,
-  agent.analysisBrain === null ? null : JSON.stringify(agent.analysisBrain),
+  agent.analysisBrain === null ? null : storableJsonText(agent.analysisBrain),
   agent.transferReturnsToAgent,
   agent.callerIdleGuard,
-  agent.pipeline === null ? null : JSON.stringify(agent.pipeline),
+  agent.pipeline === null ? null : storableJsonText(agent.pipeline),
 ];
 
 /** Todo agente novo entra por aqui, e daqui nunca sem conferir o limite da organização (seção 3.4 do R8). */

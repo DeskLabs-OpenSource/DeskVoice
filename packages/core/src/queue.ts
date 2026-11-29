@@ -1,4 +1,5 @@
 import { countListeners, listen } from "./db";
+import { storableJsonText } from "./storable";
 import type { ClaimedTask, Db, OrgQuery } from "./types";
 import { withSystem } from "./with-org";
 
@@ -12,7 +13,7 @@ const RETRY_FACTOR = 4;
 export async function enqueueTask(q: OrgQuery, task: { kind: string; payload: object; callId?: string; runAt?: Date }): Promise<string> {
   const row = await q.one<{ id: string }>(
     "insert into tasks (organization_id, call_id, kind, payload, run_at) values ($1, $2, $3, $4, coalesce($5::timestamptz, now())) returning id",
-    [q.organizationId, task.callId ?? null, task.kind, JSON.stringify(task.payload), task.runAt ?? null],
+    [q.organizationId, task.callId ?? null, task.kind, storableJsonText(task.payload), task.runAt ?? null],
   );
   if (!row) throw new Error(`Task ${task.kind} was not enqueued`);
   return row.id;

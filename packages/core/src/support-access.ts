@@ -1,5 +1,6 @@
 import { administersInstallationSql, openSupportAccessesOf } from "./accounts";
 import { recordInstallationEvent } from "./installation";
+import { storableJsonText } from "./storable";
 import { ORG_EVENT_KINDS, type Db, type OrgEventKind, type OrgQuery } from "./types";
 import { withOrg, withSystem } from "./with-org";
 
@@ -77,7 +78,7 @@ async function recordOrgEventIn(q: OrgQuery, organizationId: string, kind: OrgEv
     at,
     kind,
     actorUserId,
-    JSON.stringify(payload),
+    storableJsonText(payload),
   ]);
 }
 

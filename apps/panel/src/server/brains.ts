@@ -1,4 +1,4 @@
-import { decryptSecret, encryptSecret, type OrgQuery } from "@deskvoice/core";
+import { decryptSecret, encryptSecret, storableJsonText, type OrgQuery } from "@deskvoice/core";
 // Pelo caminho dos tipos: o índice do pacote carrega a descoberta por pasta, que não existe no pacote do Next.
 import type { Brain, BrainFailure, BrainModel } from "@deskvoice/voice-engine/brain";
 import { z } from "zod";
@@ -89,7 +89,7 @@ export async function saveBrainKey(q: OrgQuery, deps: ServerDeps, brain: Brain, 
   await q.exec(
     `insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, true, $4)
      on conflict (organization_id, key) do update set value = excluded.value, secret = true, updated_at = excluded.updated_at`,
-    [q.organizationId, brainKeySetting(brain.id), JSON.stringify(stored), deps.clock.now()],
+    [q.organizationId, brainKeySetting(brain.id), storableJsonText(stored), deps.clock.now()],
   );
   return stored;
 }
@@ -137,13 +137,13 @@ export async function testBrainKey(deps: ServerDeps, org: Org, organizationId: s
   const saved = await org(async (q) => {
     // Só grava se a chave testada ainda é a que está salva, e trava a linha até o fim: uma troca durante
     // o teste não herda o resultado, nem a lista de outra chave.
-    const same = await q.one("select 1 from settings where key = $1 and value = $2::jsonb for update", [brainKeySetting(brain.id), JSON.stringify(stored)]);
+    const same = await q.one("select 1 from settings where key = $1 and value = $2::jsonb for update", [brainKeySetting(brain.id), storableJsonText(stored)]);
     if (!same) return false;
     const write = (key: string, value: unknown) =>
       q.exec(
         `insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, false, $4)
          on conflict (organization_id, key) do update set value = excluded.value, secret = false, updated_at = excluded.updated_at`,
-        [q.organizationId, key, JSON.stringify(value), now],
+        [q.organizationId, key, storableJsonText(value), now],
       );
     await write(brainKeyCheckSetting(brain.id), check);
     // Falha não apaga a lista guardada: ela continua sendo da mesma chave, e a tela a mostra como velha.

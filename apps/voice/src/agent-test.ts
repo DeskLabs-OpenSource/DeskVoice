@@ -14,6 +14,7 @@ import {
   judgeTurn,
   SPEND_CAP_REACHED,
   spendCapReached,
+  storableJsonText,
   withOrg,
   type AgentTestTurn,
   type Clock,
@@ -269,7 +270,7 @@ export async function startAgentTest(
           runId,
           outcome.status,
           outcome.errorCode,
-          JSON.stringify(outcome.turns),
+          storableJsonText(outcome.turns),
           clock.now(),
         ]),
       );

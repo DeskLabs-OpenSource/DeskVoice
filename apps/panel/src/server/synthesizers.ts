@@ -1,4 +1,4 @@
-import { decryptSecret, encryptSecret, recordOrgEvent, type OrgQuery } from "@deskvoice/core";
+import { decryptSecret, encryptSecret, recordOrgEvent, storableJsonText, type OrgQuery } from "@deskvoice/core";
 // Pelo caminho dos tipos: o índice do pacote carrega a descoberta por pasta, que não existe no pacote do Next.
 import type { SpeechSynthesizer, SynthesizerVoice } from "@deskvoice/voice-engine/types";
 import { z } from "zod";
@@ -105,7 +105,7 @@ async function upsert(q: OrgQuery, key: string, value: unknown, secret: boolean,
   await q.exec(
     `insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, $4, $5)
      on conflict (organization_id, key) do update set value = excluded.value, secret = excluded.secret, updated_at = excluded.updated_at`,
-    [q.organizationId, key, JSON.stringify(value), secret, now],
+    [q.organizationId, key, storableJsonText(value), secret, now],
   );
 }
 
@@ -175,7 +175,7 @@ export async function testSynthesizerKey(deps: ServerDeps, org: Org, organizatio
       `insert into settings (organization_id, key, value, secret, updated_at)
        select $1, $2, $3, false, $4 where exists (select 1 from settings where key = $5 and value = $6::jsonb)
        on conflict (organization_id, key) do update set value = excluded.value, updated_at = excluded.updated_at`,
-      [q.organizationId, synthesizerKeyCheckSetting(synthesizer.id), JSON.stringify(view), deps.clock.now(), synthesizerKeySetting(synthesizer.id), JSON.stringify(stored)],
+      [q.organizationId, synthesizerKeyCheckSetting(synthesizer.id), storableJsonText(view), deps.clock.now(), synthesizerKeySetting(synthesizer.id), storableJsonText(stored)],
     ),
   );
   return view;
