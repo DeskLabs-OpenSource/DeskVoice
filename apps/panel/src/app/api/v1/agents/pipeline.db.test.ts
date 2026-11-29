@@ -125,6 +125,18 @@ describe("agents.pipeline: a escolha das peças pela API (fatia 5a)", () => {
     expect((await read(cookie, agent.id)).engine).toBe("simulated");
   });
 
+  it("o texto que o banco não guarda na escolha é limpo, no POST e no PATCH: sai o nulo, o surrogate sozinho vira U+FFFD", async () => {
+    panel.deps.simulatedPieces = true;
+    const { org, cookie } = await setup("pipeline texto limpo");
+    const created = await create(cookie, { pipeline: { ...CHOICE, voiceId: "v-\u0000ze\uD800" } });
+    expect(created.status).toBe(200);
+    const agent = created.data as Agent;
+    expect((await stored(org, agent.id))?.pipeline).toEqual({ ...CHOICE, voiceId: "v-ze\uFFFD" });
+
+    expect((await patch(cookie, agent.id, { pipeline: { ...CHOICE, voiceId: "v-\uDC00bia\u0000" } })).status).toBe(200);
+    expect((await stored(org, agent.id))?.pipeline).toEqual({ ...CHOICE, voiceId: "v-\uFFFDbia" });
+  });
+
   it("salvar outro campo não regrava a escolha, nem a fora da forma gravada à mão", async () => {
     panel.deps.simulatedPieces = true;
     const { org, cookie } = await setup("pipeline outro campo");
