@@ -104,22 +104,43 @@ function check(root: string, env: NodeJS.ProcessEnv): Result {
   return { tag, maxStamp, violations };
 }
 
-/** Repositório git temporário: cada passo grava as migrations, faz um commit e, se pedir, põe a tag. */
+/**
+ * Repositório git temporário: cada passo grava as migrations, faz um commit e, se pedir, põe a tag.
+ *
+ * O histórico inteiro sai de um `git fast-import` só, e não de um `add`/`commit`/`tag` por passo:
+ * são dois processos git por repositório em vez de 1 + 3 por passo. Medido em 29/11 (DESA-566): no
+ * run 46203098197 do `verify` (tentativa 1) o runner estava dezenas de vezes mais lento que o normal
+ * em todas as cercas, e o caso de três passos, que chamava o git 12 vezes, levou 5861 ms e estourou
+ * os 5000 ms; nos 38 runs anteriores, este arquivo inteiro levou de 175 a 692 ms.
+ * As migrations commitadas também vão para o disco, como ficariam depois de um checkout: a cerca lê a
+ * árvore pelo sistema de arquivos e as tags pelo git.
+ */
 function tempRepo(steps: { add: string[]; tag?: string }[], uncommitted: string[] = []): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deskvoice-fence-migrations-after-release-"));
   onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
-  const run = (...args: string[]): string => git(root, ["-c", "user.name=cerca", "-c", "user.email=cerca@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args]);
   const write = (name: string): void => {
     fs.mkdirSync(path.join(root, "db/migrations"), { recursive: true });
     fs.writeFileSync(path.join(root, "db/migrations", name), "select 1;\n");
   };
-  run("init", "--quiet");
-  for (const step of steps) {
+  const content = "select 1;\n";
+  const stream: string[] = [];
+  steps.forEach((step, i) => {
+    const message = "passo\n";
+    stream.push(
+      "commit refs/heads/main",
+      `mark :${i + 1}`,
+      `committer cerca <cerca@example.invalid> ${1_700_000_000 + i} +0000`,
+      `data ${Buffer.byteLength(message)}`,
+      message,
+    );
+    if (i > 0) stream.push(`from :${i}`);
+    for (const name of step.add) stream.push(`M 100644 inline db/migrations/${name}`, `data ${Buffer.byteLength(content)}`, content);
+    // Tag leve, como a do `git tag` sem `-a`.
+    if (step.tag) stream.push(`reset refs/tags/${step.tag}`, `from :${i + 1}`, "");
     for (const name of step.add) write(name);
-    run("add", "--all");
-    run("commit", "--quiet", "--allow-empty", "-m", "passo");
-    if (step.tag) run("tag", step.tag);
-  }
+  });
+  git(root, ["init", "--quiet"]);
+  execFileSync("git", ["fast-import", "--quiet", "--done"], { cwd: root, input: `${stream.join("\n")}\ndone\n`, stdio: ["pipe", "pipe", "pipe"] });
   for (const name of uncommitted) write(name);
   return root;
 }
