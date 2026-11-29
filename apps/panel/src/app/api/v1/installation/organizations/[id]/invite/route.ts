@@ -1,9 +1,10 @@
 import { createFirstOwnerInvite } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError, notFound } from "../../../../../../../server/context";
+import { typedEmail } from "../../../../../../../server/shapes";
 import { handleInstallation } from "../../../handle";
 
-const body = z.object({ email: z.string().trim().toLowerCase().max(320).pipe(z.email()), name: z.string().trim().min(1).max(120) });
+const body = z.object({ email: typedEmail.pipe(z.email()), name: z.string().trim().min(1).max(120) });
 
 /**
  * O convite do primeiro dono de uma organização ainda sem ninguém. É o convite da tela Equipe, aceito

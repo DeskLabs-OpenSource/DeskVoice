@@ -96,6 +96,10 @@ describe("the installation area", () => {
     // Renomear e o convite do primeiro dono.
     expect((await call(renameOrganization, { method: "PATCH", cookie: ownerOne.cookie, params: { id: organizationId }, body: { name: "Cliente Novo" } })).data).toEqual({ id: organizationId, name: "Cliente Novo" });
     expect(refusal(await call(renameOrganization, { method: "PATCH", cookie: ownerOne.cookie, params: { id: "00000000-0000-4000-8000-000000000000" }, body: { name: "X" } }))).toEqual([404, "not_found"]);
+    // O e-mail com `U+0000` é recusado na validação, com a razão dele, e não gera convite (os eventos
+    // abaixo não ganham um a mais).
+    const withNul = await call(inviteOwner, { method: "POST", cookie: ownerOne.cookie, params: { id: organizationId }, body: { email: "Dona.Nova@Exa\u0000mple.test", name: "Dona" } });
+    expect([withNul.status, withNul.code, withNul.message]).toEqual([400, "validation_error", "email: The e-mail has a character that is not allowed."]);
     const invite = await call(inviteOwner, { method: "POST", cookie: ownerOne.cookie, params: { id: organizationId }, body: { email: "Dona.Nova@Example.test", name: "Dona" } });
     expect(invite.status).toBe(200);
     expect((invite.data as { link: string }).link).toMatch(/^https:\/\/panel\.test\/invite\/[A-Za-z0-9_-]{43}$/);

@@ -1,4 +1,4 @@
-import { hashPassword } from "@deskvoice/core";
+import { cleanText, hashPassword } from "@deskvoice/core";
 import { UNKNOWN_IP, addressBucket, clientIp } from "./client-ip";
 import { ApiError, type ServerDeps } from "./context";
 import { loginLimiter } from "./rate-limit";
@@ -35,7 +35,9 @@ export interface PasswordAttempt {
  */
 export function reservePasswordAttempt(email: string, request: Request, deps: ServerDeps): PasswordAttempt {
   const now = deps.clock.now();
-  const address = email.trim().toLowerCase();
+  // A chave segue a limpeza do `queryOf` (`packages/core/src/storable.ts`), para a variante que o
+  // banco junta numa conta não ganhar chave nova.
+  const address = cleanText(email).trim().toLowerCase();
   // O endereço como o limite o conta: IPv6 pelo /64, para quem tem um bloco inteiro não ganhar um
   // "endereço" novo a cada tentativa.
   const ip = addressBucket(clientIp(request.headers.get("x-forwarded-for"), deps.trustedProxyHops));
