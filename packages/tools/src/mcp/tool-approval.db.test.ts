@@ -278,6 +278,32 @@ describe("o teto de pedidos de aprovação das MCP (decisão B de 29/11)", () =>
     expect(calls(fake)).toBe(0);
   });
 
+  // A entrada em memória de uma ligação parada é esquecida quando outra ligação reserva um pedido. A
+  // que volta a pedir conta pelo banco, e não do zero: a sondagem do Verificador 2 (DESA-578).
+  async function forgotten(label: string) {
+    const x = await setup(`${label} x`, humanDecides("denied"));
+    for (let i = 0; i < MAX_MCP_APPROVALS_PER_CALL - 1; i += 1) await runTool(x.get("erp__abrir_chamado"), { pedido: String(i) }, x.ctx);
+    const y = await setup(`${label} y`, humanDecides("denied"));
+    y.ctx.advance(10 * 60_000);
+    await runTool(y.get("erp__abrir_chamado"), { pedido: "y" }, y.ctx);
+    x.ctx.advance(10 * 60_000);
+    return x;
+  }
+
+  it("a ligação esquecida na memória volta contando pelo banco: só cabe 1 pedido", async () => {
+    const { ctx, get } = await forgotten("mcp teto esquecida");
+    expect(await runTool(get("erp__abrir_chamado"), { pedido: "8" }, ctx)).toMatchObject({ noEffect: true, data: { outcome: "denied" } });
+    expect((await runTool(get("erp__abrir_chamado"), { pedido: "9" }, ctx)).message).toContain(MCP_APPROVAL_CAP_LINES["pt-BR"]);
+    expect(ctx.waits).toHaveLength(MAX_MCP_APPROVALS_PER_CALL);
+  });
+
+  it("a ligação esquecida na memória, com 2 pedidos em paralelo: só 1 pergunta", async () => {
+    const { ctx, get } = await forgotten("mcp teto esquecida paralelo");
+    const results = await Promise.all([8, 9].map((i) => runTool(get("erp__abrir_chamado"), { pedido: String(i) }, ctx)));
+    expect(ctx.waits).toHaveLength(MAX_MCP_APPROVALS_PER_CALL);
+    expect(results.filter((result) => result.message.includes(MCP_APPROVAL_CAP_LINES["pt-BR"]))).toHaveLength(1);
+  });
+
   it("à parte do request_approval: 3 pedidos dele não tiram vaga das MCP, nem as MCP tiram a dele", async () => {
     const { ctx, get } = await setup("mcp teto request_approval", humanDecides("denied"));
     for (let i = 0; i < MAX_MCP_APPROVALS_PER_CALL; i += 1) await runTool(get("erp__abrir_chamado"), { pedido: String(i) }, ctx);

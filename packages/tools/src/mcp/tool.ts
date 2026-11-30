@@ -56,33 +56,43 @@ const FORGET_AFTER_MS = 60_000;
 interface CallApprovals {
   tail: Promise<unknown>;
   queued: number;
-  /** Pedidos que este processo já reservou na ligação, inclusive os que ainda não gravaram o `approval_requested`. */
-  asked: number;
+  /**
+   * Pedidos da ligação, lidos do banco uma vez quando a entrada nasce e somados na memória depois,
+   * como o `takeSlot` do `runTool`. `null` até a primeira reserva ler o banco.
+   */
+  asked: number | null;
   lastAt: number;
 }
 const approvalsByCall = new Map<string, CallApprovals>();
 
 /**
  * Reserva uma vaga de pedido, uma reserva de cada vez por ligação: o modelo pode chamar várias
- * ferramentas em paralelo, e "contar, pedir" sem fila deixaria todas passarem pelo mesmo limite. Só a
- * reserva entra na fila, e não a espera de até 2 minutos pela resposta. Por isso o banco sozinho não
- * basta: o `approval_requested` do pedido que acabou de reservar ainda não foi gravado quando o
- * seguinte conta, e é o `asked` que o cobre. A vaga reservada fica gasta, aprovada, negada ou vencida.
+ * ferramentas em paralelo, e a primeira reserva de uma entrada lê o banco, com `await` no meio. Sem a
+ * fila, duas reservas leriam a mesma contagem e passariam juntas. Só a reserva entra na fila, e não a
+ * espera de até 2 minutos pela resposta.
+ *
+ * Depois da leitura, a conta é só da memória: o `approval_requested` de quem acabou de reservar ainda
+ * não está no banco quando a reserva seguinte conta. A entrada só é esquecida parada há um minuto
+ * desde a última reserva, e o `askApproval` grava o pedido antes de esperar a resposta: aí o banco já
+ * tem todos os pedidos dela. A vaga reservada fica gasta, aprovada, negada ou vencida.
  */
 function reserveApproval(ctx: ToolContext): Promise<boolean> {
   const now = ctx.clock.now().getTime();
   for (const [callId, entry] of approvalsByCall) {
     if (callId !== ctx.callId && entry.queued === 0 && now - entry.lastAt >= FORGET_AFTER_MS) approvalsByCall.delete(callId);
   }
-  const entry = approvalsByCall.get(ctx.callId) ?? { tail: Promise.resolve(), queued: 0, asked: 0, lastAt: now };
+  const entry = approvalsByCall.get(ctx.callId) ?? { tail: Promise.resolve(), queued: 0, asked: null, lastAt: now };
   approvalsByCall.set(ctx.callId, entry);
   entry.queued += 1;
   const result = entry.tail.then(async () => {
-    const recorded = await ctx.q.one<{ count: string }>(
-      "select count(*) as count from call_events where call_id = $1 and kind = 'approval_requested' and payload->>'budget' = $2",
-      [ctx.callId, MCP_APPROVAL_BUDGET],
-    );
-    if (Math.max(Number(recorded?.count ?? 0), entry.asked) >= MAX_MCP_APPROVALS_PER_CALL) return false;
+    if (entry.asked === null) {
+      const recorded = await ctx.q.one<{ count: string }>(
+        "select count(*) as count from call_events where call_id = $1 and kind = 'approval_requested' and payload->>'budget' = $2",
+        [ctx.callId, MCP_APPROVAL_BUDGET],
+      );
+      entry.asked = Number(recorded?.count ?? 0);
+    }
+    if (entry.asked >= MAX_MCP_APPROVALS_PER_CALL) return false;
     entry.asked += 1;
     return true;
   });
