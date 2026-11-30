@@ -14,8 +14,16 @@ import type { Schedule } from "./transport";
 
 /** Sem texto novo de quem ligou e sem resposta do agente, depois do último texto. */
 export const AFTER_WORDS_MS = 2500;
-/** Houve início de fala, mas nenhum texto e nenhuma resposta (o OpenAI só transcreve depois do fim do turno). */
+/**
+ * Houve início de fala, sem texto e sem resposta, e a detecção de fala do provedor já viu o fim dela
+ * (o OpenAI só transcreve depois do fim do turno). Contado do primeiro sinal do turno.
+ */
 export const WITHOUT_WORDS_MS = 8000;
+/**
+ * Houve início de fala, sem texto, e a detecção de fala do provedor ainda não viu o fim dela. É o
+ * teto do ruído contínuo, contado do primeiro sinal do turno: o início de fala repetido não o adia.
+ */
+export const WHILE_SPEAKING_MS = 20000;
 /** O turno foi fechado à força e o agente continua calado. */
 export const AFTER_CLOSE_MS = 4000;
 // Os prazos acima são o ponto de partida do desenho, sem medida: a fatia 5 mede e ajusta.
@@ -58,6 +66,8 @@ export interface SilenceGuardDeps {
 export interface SilenceGuard {
   /** Quem ligou dá sinal de fala (`callerActivity` do motor). */
   callerActivity(signal: { words: boolean }): void;
+  /** A detecção de fala do provedor viu o fim da fala de quem ligou (OpenAI: `speech_stopped`). */
+  callerSpeechStopped(): void;
   /**
    * Chegou áudio do agente: ele respondeu. `durationMs` é quanto o pedaço leva para tocar. Até o
    * último pedaço terminar de tocar, sinal de quem ligou é ignorado: o modelo gera mais rápido que o
@@ -102,6 +112,8 @@ export function createSilenceGuard(deps: SilenceGuardDeps): SilenceGuard {
   let turnWords = false;
   /** Desde quando quem ligou espera (ver `waitedMs`). */
   let since = 0;
+  /** Quando vence o prazo armado em `listening`. */
+  let deadline = 0;
   /** Até quando o áudio do agente que já chegou ainda está tocando. */
   let agentSpeakingUntil = 0;
   let cancel: () => void = () => undefined;
@@ -120,6 +132,7 @@ export function createSilenceGuard(deps: SilenceGuardDeps): SilenceGuard {
 
   function listen(delayMs: number): void {
     phase = { kind: "listening" };
+    deadline = now() + delayMs;
     arm(delayMs, () => {
       phase = { kind: "closed" };
       deps.closeCallerTurn();
@@ -143,22 +156,38 @@ export function createSilenceGuard(deps: SilenceGuardDeps): SilenceGuard {
     });
   }
 
+  /** Rearma para o instante `at` (nunca antes de agora), na fase `listening`. */
+  const listenUntil = (at: number): void => listen(Math.max(0, at - now()));
+  const ignoring = (): boolean => stopped || toolsRunning > 0 || now() < agentSpeakingUntil;
+
   return {
     callerActivity({ words }) {
-      if (stopped || toolsRunning > 0 || now() < agentSpeakingUntil) return;
+      if (ignoring()) return;
       if (phase.kind === "idle") {
         turnWords = words;
         since = now();
-        listen(words ? AFTER_WORDS_MS : WITHOUT_WORDS_MS);
+        listen(words ? AFTER_WORDS_MS : WHILE_SPEAKING_MS);
         return;
       }
-      // Detecção de início de fala sem texto não adia o prazo: com ruído contínuo ela nunca pararia.
-      if (!words) return;
+      // Detecção de início de fala sem texto não adia o teto, contado de `since`: com ruído contínuo
+      // ela nunca pararia, e o ruído que oscila (início, fim, início) adiaria o fechamento para
+      // sempre. Ela só desfaz o prazo curto do fim de fala visto, de volta ao teto (DESA-586).
+      if (!words) {
+        if (phase.kind === "listening" && !turnWords && deadline < since + WHILE_SPEAKING_MS) listenUntil(since + WHILE_SPEAKING_MS);
+        return;
+      }
       // Texto novo: quem ligou ainda fala. O prazo recomeça, e a guarda não fala por cima. Depois do
       // fechamento à força, é a pessoa que seguiu falando: um turno novo começa.
       turnWords = true;
       since = now();
       listen(AFTER_WORDS_MS);
+    },
+    callerSpeechStopped() {
+      // Com texto no turno, quem governa é o prazo do texto.
+      if (ignoring() || phase.kind !== "listening" || turnWords) return;
+      // A fala acabou e o provedor deve responder sozinho: espera o prazo do texto depois do fim, ao
+      // menos WITHOUT_WORDS_MS do primeiro sinal, e nunca além do teto (DESA-586).
+      listenUntil(Math.min(since + WHILE_SPEAKING_MS, Math.max(since + WITHOUT_WORDS_MS, now() + AFTER_WORDS_MS)));
     },
     agentAudio(durationMs) {
       disarm();

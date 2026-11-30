@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VoiceEngine, VoiceSession, VoiceSessionConfig, VoiceSessionEvents } from "../../packages/voice-engine/src/types";
-import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WITHOUT_WORDS_MS } from "../../apps/voice/src/silence-guard";
+import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WHILE_SPEAKING_MS } from "../../apps/voice/src/silence-guard";
 import {
   FALA_DO_AGENTE,
   JANELA_S,
@@ -352,11 +352,12 @@ describe("medirFraseLonga", () => {
     const sessao = new SessaoFalsa();
     const escuta = escutar(sessao, motorFalso, relogio, true);
     relogio.agendar(() => sessao.emitir("callerActivity", { words: false }), 1200);
-    const r = await medirFraseLonga(sessao, escuta, relogio, longa);
+    // Sem o fim da fala visto pelo provedor, a guarda espera o teto (DESA-586): a frase passa dele.
+    const r = await medirFraseLonga(sessao, escuta, relogio, frase(1000, 23000, 43000));
 
     expect(r.guardaAntesDoFim).toBe(true);
-    expect(r.guardaEmMs).toBe(200 + WITHOUT_WORDS_MS);
-    expect(r.duracaoDaFalaMs).toBe(12000);
+    expect(r.guardaEmMs).toBe(200 + WHILE_SPEAKING_MS);
+    expect(r.duracaoDaFalaMs).toBe(22000);
   });
 
   it("não acusa a guarda que espera: com texto novo a cada segundo, ela só age depois do fim", async () => {
@@ -434,7 +435,7 @@ const planoPequeno: Plano = {
   nFrases: 1,
   frases: [frase(200, 800, 1000)],
   porBaixo: [{ caso: "uhum", snrDb: null, pcm8k: Buffer.alloc(JANELA_S * 1000 * BYTES_POR_MS) }],
-  longas: [frase(200, 12200, 13000)],
+  longas: [frase(200, 22200, 23000)],
 };
 
 function rodadaFalsa(motores: MotorDeHoje[], ambiente: NodeJS.ProcessEnv) {
@@ -515,9 +516,10 @@ describe("bancadaContraOProvedor", () => {
     const texto = r.saida.join("\n");
 
     expect(openai.sessoes).toHaveLength(2);
-    // Início de fala sem texto junto do início da fala (200 ms); a guarda fecha o turno 8 s depois, antes do fim (12,2 s).
-    expect(texto).toContain(`| normal | obra | 5 | 12.0 | **sim** | ${WITHOUT_WORDS_MS} |`);
-    expect(texto).toContain(`| noisy | obra | 5 | 12.0 | **sim** | ${WITHOUT_WORDS_MS} |`);
+    // Início de fala sem texto junto do início da fala (200 ms), sem fim de fala visto: a guarda fecha
+    // o turno no teto, 20 s depois, antes do fim da frase (22,2 s).
+    expect(texto).toContain(`| normal | obra | 5 | 22.0 | **sim** | ${WHILE_SPEAKING_MS} |`);
+    expect(texto).toContain(`| noisy | obra | 5 | 22.0 | **sim** | ${WHILE_SPEAKING_MS} |`);
   });
 
   it("a sessão noisy que não abre fica anotada, e o normal é medido", async () => {

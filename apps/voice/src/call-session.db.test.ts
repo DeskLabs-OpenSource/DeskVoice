@@ -41,7 +41,7 @@ import {
 } from "./testing/db";
 import { waitFor } from "./testing/helpers";
 import { IDLE_ASK, IDLE_ASK_AGAIN, IDLE_END_MS, IDLE_FAREWELL, IDLE_FIRST_MS, IDLE_SECOND_MS } from "./caller-idle";
-import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WITHOUT_WORDS_MS } from "./silence-guard";
+import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WHILE_SPEAKING_MS, WITHOUT_WORDS_MS } from "./silence-guard";
 import { failureTone } from "./transport";
 
 const { app, owner } = openTestDbs();
@@ -628,9 +628,9 @@ describe("guarda contra o silêncio (antipadrão 15)", { timeout: 120_000 }, () 
 
     // O agente responde: a guarda desarma e nada mais acontece.
     manual.emit("callerActivity", { words: false });
-    expect(harness.timers.held()).toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
     manual.emit("audio", Buffer.alloc(320));
-    expect(harness.timers.held()).not.toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).not.toContain(WHILE_SPEAKING_MS);
 
     // Este `callerActivity` cai dentro da janela do áudio de 20 ms logo acima, então a guarda não
     // arma: estas linhas conferem só que desligar encerra a sessão sem prazo pendurado e sem fechar
@@ -641,6 +641,51 @@ describe("guarda contra o silêncio (antipadrão 15)", { timeout: 120_000 }, () 
     expect(await session.done).toMatchObject({ status: "completed", endReason: "caller_hangup" });
     expect(harness.timers.held()).toEqual([]);
     expect(manual.callerTurnsClosed).toBe(1);
+  });
+});
+
+describe("guarda contra o silêncio: o fim da fala visto pelo VAD (DESA-586)", { timeout: 120_000 }, () => {
+  it("T7, a ligação passa o fim da fala do VAD à guarda: fecha 2,5 s depois dele, e o fim por transcrição não muda nada", async () => {
+    const manual = manualEngine({ keyless: true });
+    const { callId, transport, start, harness } = await scene("silence-guard-vad-stopped", { engine: "manual" }, manual);
+    const session = start();
+    await waitFor(async () => (await kindsOf(app, callId)).includes("call_answered"), "the call to be answered");
+
+    // Fala longa, sem texto: o teto do ruído arma; aos 10 s o VAD vê o fim da fala.
+    manual.emit("callerActivity", { words: false });
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
+    harness.clock.advance(10_000);
+    manual.emit("callerTurnEnded", { source: "vad" });
+    expect(harness.timers.held()).not.toContain(WHILE_SPEAKING_MS);
+    expect(harness.timers.held()).toContain(AFTER_WORDS_MS);
+    harness.clock.advance(AFTER_WORDS_MS);
+    expect(harness.timers.fire(AFTER_WORDS_MS)).toBe(1);
+    expect(manual.callerTurnsClosed).toBe(1);
+    await waitFor(async () => (await kindsOf(app, callId)).includes("caller_unanswered"), "the guard event");
+    // O agente responde: a guarda desarma.
+    manual.emit("audio", Buffer.alloc(320));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // O mesmo turno com o fim por transcrição (Gemini): o teto segue armado e fecha aos 20 s.
+    harness.clock.advance(1000);
+    manual.emit("callerActivity", { words: false });
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
+    harness.clock.advance(10_000);
+    manual.emit("callerTurnEnded", { source: "transcript" });
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
+    expect(harness.timers.held()).not.toContain(AFTER_WORDS_MS);
+    harness.clock.advance(WHILE_SPEAKING_MS - 10_000);
+    expect(harness.timers.fire(WHILE_SPEAKING_MS)).toBe(1);
+    expect(manual.callerTurnsClosed).toBe(2);
+    await waitFor(async () => (await kindsOf(app, callId)).filter((kind) => kind === "caller_unanswered").length === 2, "the second guard event");
+    const guardEvents = (await eventsOf(app, callId)).filter((event) => event.kind === "caller_unanswered");
+    expect(guardEvents.map((event) => event.payload)).toEqual([
+      { action: "turn_closed", waitedMs: 10_000 + AFTER_WORDS_MS, words: false },
+      { action: "turn_closed", waitedMs: WHILE_SPEAKING_MS, words: false },
+    ]);
+
+    transport.callerHangup();
+    expect(await session.done).toMatchObject({ status: "completed", endReason: "caller_hangup" });
   });
 });
 
@@ -686,6 +731,7 @@ describe("guarda contra o silêncio: ferramenta e despedida", { timeout: 120_000
     manual.emit("callerActivity", { words: false });
     expect(harness.timers.held()).not.toContain(AFTER_WORDS_MS);
     expect(harness.timers.held()).not.toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).not.toContain(WHILE_SPEAKING_MS);
     expect(manual.callerTurnsClosed).toBe(0);
     expect(manual.said).toEqual([]);
 
@@ -866,7 +912,7 @@ describe("guarda contra o silêncio: a janela do áudio e o desligar", { timeout
     manual.emit("interrupted");
     manual.emit("callerActivity", { words: false });
     expect(transport.cleared).toBe(1);
-    expect(harness.timers.held()).toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
 
     transport.callerHangup();
     await session.done;
@@ -1295,7 +1341,7 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
     // inversa, a janela ainda aberta engoliria o sinal.
     fake.send({ type: "input_audio_buffer.speech_started" });
     await waitFor(() => transport.cleared === 1, "the interruption");
-    expect(harness.timers.held()).toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
 
     transport.callerHangup();
     await session.done;
@@ -1319,19 +1365,19 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
   };
   /**
    * Um turno de barulho: o servidor vê o início da fala e nunca o fim (sem `speech_stopped`, sem item
-   * fechado). A guarda fecha a vez aos 8 s, e o motor age: manda o `commit` e pede a resposta.
+   * fechado). A guarda fecha a vez aos 20 s (`WHILE_SPEAKING_MS`), e o motor age: manda o `commit` e pede a resposta.
    * `stoppedAfter`: o servidor manda o `speech_stopped` depois do `commit` manual.
    */
   const noiseClosed = async (harness: SessionHarness, stoppedAfter: boolean): Promise<void> => {
     fake.send({ type: "input_audio_buffer.speech_started" });
-    await waitFor(() => harness.timers.held().includes(WITHOUT_WORDS_MS), "the guard to arm on the noise");
-    harness.clock.advance(WITHOUT_WORDS_MS);
-    expect(harness.timers.fire(WITHOUT_WORDS_MS)).toBe(1);
+    await waitFor(() => harness.timers.held().includes(WHILE_SPEAKING_MS), "the guard to arm on the noise");
+    harness.clock.advance(WHILE_SPEAKING_MS);
+    expect(harness.timers.fire(WHILE_SPEAKING_MS)).toBe(1);
     await fake.waitFor((message) => message.type === "input_audio_buffer.commit");
     if (stoppedAfter) fake.send({ type: "input_audio_buffer.speech_stopped" });
     harness.clock.advance(1000);
   };
-  const noiseUnanswered = [{ action: "turn_closed", waitedMs: WITHOUT_WORDS_MS, words: false }];
+  const noiseUnanswered = [{ action: "turn_closed", waitedMs: WHILE_SPEAKING_MS, words: false }];
 
   it("L3a: o servidor fecha o item e responde em 3000 ms: a guarda fecha a vez sem o motor agir, e o turno lento entra na conta", async () => {
     const { callId, transport, session, harness } = await openaiCall("latency-openai-slow");
