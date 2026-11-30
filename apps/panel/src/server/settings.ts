@@ -19,6 +19,7 @@ import { WEBHOOK_DEFAULT_TIMEOUT_SECONDS, WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_M
 import type { VoiceEngine } from "@deskvoice/voice-engine";
 import { ANALYSIS_SETTING, AUTO_TRANSCRIPTION_SETTING, OUTCOME_SETTING, TRANSCRIPTION_SETTING, classifyBaseUrlOf, classifyModelOf, engineClassifyTargetSetting, storedClassifyTargetOf } from "@deskvoice/voice-engine/types";
 import { checkAnalysisBrain } from "./brains";
+import { webhookNamesOf } from "./shapes";
 import { ApiError } from "./context";
 import { engineKeySetting, listEngines } from "./pieces";
 
@@ -46,6 +47,8 @@ export interface Setting {
   engine?: VoiceEngine;
   /** Confere a entrada contra o que já está no banco (lança `ApiError`), antes de `store`. */
   check?(input: unknown, q: OrgQuery): Promise<void>;
+  /** Na mesma transação, depois de gravar (`stored`) ou apagar (`null`) a configuração. */
+  saved?(q: OrgQuery, previous: unknown, stored: unknown): Promise<void>;
 }
 
 const setting = <T>(definition: SettingDefinition<T>): Setting => ({
@@ -227,6 +230,20 @@ const webhooks = setting<Array<{ name: string; url: string; token?: string; time
   },
 });
 
+// A integração que sai da central sai da lista de todo agente da organização, na mesma gravação.
+// Recriar o mesmo nome não devolve o acesso a ninguém, e renomear é sair e entrar: o agente fica sem
+// a integração até alguém marcá-la de novo na aba Ferramentas dele.
+async function dropRemovedWebhooks(q: OrgQuery, previous: unknown, stored: unknown): Promise<void> {
+  const kept = new Set(webhookNamesOf(stored));
+  const removed = webhookNamesOf(previous).filter((name) => !kept.has(name));
+  if (removed.length === 0) return;
+  await q.exec(
+    `update agents set allowed_webhooks = array(select name from unnest(allowed_webhooks) with ordinality as entry (name, position) where name <> all ($2::text[]) order by position)
+      where organization_id = $1 and allowed_webhooks && $2::text[]`,
+    [q.organizationId, removed],
+  );
+}
+
 // Quem lê a ligação (desfecho e análise): um cérebro e um modelo da lista guardada dele. Ausente é o
 // motor do agente, como antes. Modelo sem preço conhecido só com `acceptUnmeasured: true`, que a tela
 // manda depois do aviso: o custo da leitura não vai ser medido, e ela só roda em agente com teto.
@@ -257,7 +274,7 @@ export async function settingDefinition(key: string): Promise<Setting | undefine
     "whatsapp.trust_caller_id": plain(z.boolean()),
     // Ausente vale `false`: o aviso de fim de ligação pelo WhatsApp nasce desligado.
     "whatsapp.notify_owner_on_call_end": plain(z.boolean()),
-    "webhooks.allowed": webhooks,
+    "webhooks.allowed": { ...webhooks, saved: dropRemovedWebhooks },
     // O que vale quando ninguém responde a um pedido de aprovação. Ausente vale `denied`: é escolha
     // do operador, não do modelo de IA.
     "approvals.default_on_timeout": plain(z.enum(["denied", "approved"])),

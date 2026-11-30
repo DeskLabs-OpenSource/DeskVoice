@@ -50,7 +50,7 @@ export const AGENT_COLUMNS = `id, name, role_label as "roleLabel", instructions,
   enabled, max_call_seconds as "maxCallSeconds", cost_ceiling_cents as "costCeilingCents", transfer_to_e164 as "transferTo", transfer_returns_to_agent as "transferReturnsToAgent", caller_idle_guard as "callerIdleGuard",
   follow_up_owner_user_id as "followUpOwnerUserId", vocabulary, listening_environment as "listeningEnvironment",
   agent_handoff_targets as "agentHandoffTargets", drop_follow_up as "dropFollowUp",
-  drop_follow_up_message as "dropFollowUpMessage", analyst_id as "analystId", analysis_brain as "analysisBrain", pipeline, created_at as "createdAt", updated_at as "updatedAt"`;
+  drop_follow_up_message as "dropFollowUpMessage", analyst_id as "analystId", analysis_brain as "analysisBrain", pipeline, allowed_webhooks as "allowedWebhooks", created_at as "createdAt", updated_at as "updatedAt"`;
 
 const agentFields = z.object({
   name: z.string().trim().min(1).max(80),
@@ -99,6 +99,12 @@ const agentFields = z.object({
   // As peças do motor pipeline (R5, fatia 5a): a mesma forma que a sessão lê na abertura. Nula, o
   // agente abre o motor de `engine`, como sempre. A rota confere cada peça (`requirePipeline`).
   pipeline: pipelineChoice.nullable(),
+  // As integrações da central (`webhooks.allowed`) marcadas para o agente, pelo nome. A rota confere
+  // que cada uma existe na central desta organização (`requireAllowedWebhooks`).
+  allowedWebhooks: z
+    .array(z.string().min(1))
+    .max(50)
+    .refine((names) => new Set(names).size === names.length, "allowed webhook names must be unique"),
 });
 export type AgentValues = z.output<typeof agentFields>;
 // `acceptUnmeasured` vale só para este pedido, como em `calls.analysis_brain`: não é gravado.
@@ -127,6 +133,7 @@ export const AGENT_DEFAULTS: Omit<AgentValues, "name" | "engine"> = {
   analystId: null,
   analysisBrain: null,
   pipeline: null,
+  allowedWebhooks: [],
 };
 
 export const TRUNK_COLUMNS = `id, name, host, username, auth_mode as "authMode", caller_id_e164 as "callerId",
@@ -237,6 +244,26 @@ export async function requireAnalysisBrain(q: OrgQuery, choice: AgentAnalysisBra
  * A organização da sessão não está suspensa: a suspensa não atende nem pelo navegador nem pela
  * simulada (seção 3.3 do desenho do R8). Quem mostra a tela de organização suspensa é a fatia 4b.
  */
+/** Os nomes das integrações na central da organização, na ordem dela. Gravação fora da forma vale nenhuma. */
+export function webhookNamesOf(stored: unknown): string[] {
+  if (!Array.isArray(stored)) return [];
+  return stored.flatMap((hook: unknown) => (typeof hook === "object" && hook !== null && "name" in hook && typeof hook.name === "string" && hook.name.length > 0 ? [hook.name] : []));
+}
+
+/**
+ * Cada integração marcada para o agente existe na central desta organização. A recusa não diz quais
+ * existem. A central fica travada até o fim da escrita: tirada no meio, a limpeza dela esperaria esta
+ * gravação, e o nome não ficaria para trás.
+ */
+export async function requireAllowedWebhooks(q: OrgQuery, names: readonly string[] | undefined): Promise<void> {
+  if (!names || names.length === 0) return;
+  const row = await q.one<{ value: unknown }>("select value from settings where organization_id = $1 and key = 'webhooks.allowed' for share", [q.organizationId]);
+  const known = new Set(webhookNamesOf(row?.value));
+  if (names.some((name) => !known.has(name))) {
+    throw new ApiError(400, "validation_error", "allowedWebhooks: every name must be an integration of this organization (Settings → Integrations).");
+  }
+}
+
 export async function requireActiveOrganization(q: OrgQuery): Promise<void> {
   if (await organizationSuspended(q)) throw new ApiError(409, ORGANIZATION_SUSPENDED, "This organization is suspended: it does not take calls.");
 }

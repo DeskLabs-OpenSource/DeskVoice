@@ -1,6 +1,6 @@
 import type { OrgQuery } from "@deskvoice/core";
 import { ApiError, handle, notFound } from "../../../../../server/context";
-import { AGENT_COLUMNS, agentPatch, requireActiveOwner, requireDropFollowUpMode, requireAnalysisBrain, requireAnalyst, requireHandoffTargets, type AgentValues } from "../../../../../server/shapes";
+import { AGENT_COLUMNS, agentPatch, requireActiveOwner, requireDropFollowUpMode, requireAnalysisBrain, requireAllowedWebhooks, requireAnalyst, requireHandoffTargets, type AgentValues } from "../../../../../server/shapes";
 import { requirePipeline } from "../../../../../server/pipeline";
 import { updateAgent } from "../store";
 
@@ -17,10 +17,11 @@ export const PATCH = handle({ support: false, body: agentPatch, configure: true 
   await requireHandoffTargets(q, params.id ?? null, body.agentHandoffTargets);
   await requireDropFollowUpMode(q, body.dropFollowUp);
   await requireAnalyst(q, body.analystId);
+  await requireAllowedWebhooks(q, body.allowedWebhooks);
   const { acceptUnmeasured, ...fields } = body;
   await requireAnalysisBrain(q, fields.analysisBrain, acceptUnmeasured);
   await requirePipeline(q, deps, fields.pipeline);
-  return updateAgent(q, params.id ?? "", { ...current, ...fields }, deps.clock.now(), { analysisBrain: fields.analysisBrain !== undefined, pipeline: fields.pipeline !== undefined });
+  return updateAgent(q, params.id ?? "", { ...current, ...fields }, deps.clock.now(), { analysisBrain: fields.analysisBrain !== undefined, pipeline: fields.pipeline !== undefined, allowedWebhooks: fields.allowedWebhooks !== undefined });
 });
 
 // O agente que é a ação de uma tecla do menu por teclas não sai (a chave é `on delete restrict`): o
