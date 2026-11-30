@@ -69,6 +69,7 @@ const line = {
   overlapSave: "Salvar mesmo assim",
   overlapBack: "Voltar",
   overlapTooMany: "Muitas tentativas. Espere um minuto e tente de novo.",
+  overlapDailyLimit: "Esta organização chegou ao limite de 60 conferências de faixa no dia. Nada foi salvo. Tente de novo no dia seguinte (UTC).",
   lineHasNumbers: "Esta linha ainda tem números ligados a ela: {n}. Remova esses números antes de remover a linha.",
   editNumber: "Corrigir o número {number}",
   saveNumber: "Salvar número",
