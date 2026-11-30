@@ -54,8 +54,8 @@ describe("resolveInboundRoute", () => {
     const numberA = await createNumber(a.org, a.trunk, SHARED, a.agent);
     const numberB = await createNumber(b.org, b.trunk, SHARED, b.agent);
 
-    expect(await resolveInboundRoute(app, a.trunk, SHARED)).toEqual({ organizationId: a.org, trunkId: a.trunk, phoneNumberId: numberA, agentId: a.agent });
-    expect(await resolveInboundRoute(app, b.trunk, SHARED)).toEqual({ organizationId: b.org, trunkId: b.trunk, phoneNumberId: numberB, agentId: b.agent });
+    expect(await resolveInboundRoute(app, a.trunk, SHARED)).toEqual({ organizationId: a.org, trunkId: a.trunk, authMode: "register", phoneNumberId: numberA, agentId: a.agent });
+    expect(await resolveInboundRoute(app, b.trunk, SHARED)).toEqual({ organizationId: b.org, trunkId: b.trunk, authMode: "register", phoneNumberId: numberB, agentId: b.agent });
   });
 
   it("returns null for a trunk that does not exist or an id that is not a uuid", async () => {
@@ -66,48 +66,48 @@ describe("resolveInboundRoute", () => {
 
   it("never finds a number that only exists in another organization", async () => {
     await createNumber(b.org, b.trunk, ONLY_IN_B, b.agent);
-    expect(await resolveInboundRoute(app, a.trunk, ONLY_IN_B)).toEqual({ organizationId: a.org, trunkId: a.trunk, phoneNumberId: null, agentId: null });
+    expect(await resolveInboundRoute(app, a.trunk, ONLY_IN_B)).toEqual({ organizationId: a.org, trunkId: a.trunk, authMode: "register", phoneNumberId: null, agentId: null });
   });
 
   it("returns the route without agent for a number nobody registered", async () => {
-    expect(await resolveInboundRoute(app, a.trunk, "+5531900000000")).toEqual({ organizationId: a.org, trunkId: a.trunk, phoneNumberId: null, agentId: null });
+    expect(await resolveInboundRoute(app, a.trunk, "+5531900000000")).toEqual({ organizationId: a.org, trunkId: a.trunk, authMode: "register", phoneNumberId: null, agentId: null });
   });
 
   it("returns the number with a null agent when the number has no agent", async () => {
     const number = await createNumber(a.org, a.trunk, "+5531988880000", null);
-    expect(await resolveInboundRoute(app, a.trunk, "+5531988880000")).toEqual({ organizationId: a.org, trunkId: a.trunk, phoneNumberId: number, agentId: null });
+    expect(await resolveInboundRoute(app, a.trunk, "+5531988880000")).toEqual({ organizationId: a.org, trunkId: a.trunk, authMode: "register", phoneNumberId: number, agentId: null });
   });
 
   it("finds a number of the same organization registered on another trunk", async () => {
     const otherTrunk = await createTrunk(a.org);
     const number = await createNumber(a.org, otherTrunk, "+5531977770000", a.agent);
-    expect(await resolveInboundRoute(app, a.trunk, "+5531977770000")).toEqual({ organizationId: a.org, trunkId: a.trunk, phoneNumberId: number, agentId: a.agent });
+    expect(await resolveInboundRoute(app, a.trunk, "+5531977770000")).toEqual({ organizationId: a.org, trunkId: a.trunk, authMode: "register", phoneNumberId: number, agentId: a.agent });
   });
 
   describe("without a dialed number", () => {
     it("uses the only number of a single-number trunk", async () => {
       const trunk = await createTrunk(a.org);
       const number = await createNumber(a.org, trunk, "+5531966660001", a.agent);
-      expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, phoneNumberId: number, agentId: a.agent });
+      expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, authMode: "register", phoneNumberId: number, agentId: a.agent });
     });
 
     it("fails closed when the trunk has no number", async () => {
       const trunk = await createTrunk(a.org);
-      expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, phoneNumberId: null, agentId: null });
+      expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, authMode: "register", phoneNumberId: null, agentId: null });
     });
 
     it("fails closed when the trunk has more than one number", async () => {
       const trunk = await createTrunk(a.org);
       await createNumber(a.org, trunk, "+5531966660002", a.agent);
       await createNumber(a.org, trunk, "+5531966660003", a.agent);
-      expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, phoneNumberId: null, agentId: null });
+      expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, authMode: "register", phoneNumberId: null, agentId: null });
     });
 
     it("does not count numbers of other trunks", async () => {
       const single = await createTrunk(b.org);
       const number = await createNumber(b.org, single, "+5531966660004", b.agent);
       // b.trunk já tem outros números; eles não tornam este tronco ambíguo.
-      expect(await resolveInboundRoute(app, single, null)).toEqual({ organizationId: b.org, trunkId: single, phoneNumberId: number, agentId: b.agent });
+      expect(await resolveInboundRoute(app, single, null)).toEqual({ organizationId: b.org, trunkId: single, authMode: "register", phoneNumberId: number, agentId: b.agent });
     });
   });
 

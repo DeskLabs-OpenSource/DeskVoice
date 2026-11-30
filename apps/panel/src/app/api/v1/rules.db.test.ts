@@ -820,26 +820,28 @@ describe("removing and correcting lines and numbers", () => {
     expect([invalid.status, invalid.code]).toEqual([400, "validation_error"]);
   });
 
-  it("the allowed addresses are zeroed only when the host or the mode changes, in the same write; changing only the extras keeps them (R14, contract 7)", async () => {
+  it("the allowed addresses and where the calls came from are zeroed only when the host or the mode changes, in the same write; changing only the extras or the filter keeps them (R14, contract 7; T5)", async () => {
     const register = { name: "Por nome", host: "sip.zera.example.test", username: "5532", password: "senha-longa", authMode: "register" };
     const created = await call(createTrunk, { method: "POST", cookie: owner, body: register });
     expect(created.status).toBe(200);
     const id = (created.data as { id: string }).id;
+    // O que o processo de voz teria gravado das ligações recebidas pela linha.
+    const CALLS_SEEN = { "203.0.113.7": { at: "2026-11-29T12:00:00.000Z", calls: 41 } };
     const columns = () =>
       withOrg(panel.app, org, (q) =>
-        q.one<{ inbound_from_name: string[]; seen: object; inbound_allowed: string[]; resolved: boolean }>(
-          "select inbound_from_name, inbound_from_name_seen as seen, inbound_allowed, inbound_resolved_at is not null as resolved from trunks where id = $1",
+        q.one<{ inbound_from_name: string[]; seen: object; inbound_allowed: string[]; resolved: boolean; calls_seen: object }>(
+          "select inbound_from_name, inbound_from_name_seen as seen, inbound_allowed, inbound_resolved_at is not null as resolved, inbound_seen as calls_seen from trunks where id = $1",
           [id],
         ),
       );
     // O que o processo de voz teria gravado depois de resolver o nome.
     const resolved = async (): Promise<void> => {
       await withOrg(panel.app, org, (q) =>
-        q.exec("update trunks set inbound_from_name = '{203.0.113.7}', inbound_from_name_seen = '{\"203.0.113.7\": \"2026-11-16T12:00:00.000Z\"}', inbound_allowed = '{203.0.113.7,198.51.100.1}', inbound_resolved_at = now() where id = $1", [id]),
+        q.exec("update trunks set inbound_from_name = '{203.0.113.7}', inbound_from_name_seen = '{\"203.0.113.7\": \"2026-11-16T12:00:00.000Z\"}', inbound_allowed = '{203.0.113.7,198.51.100.1}', inbound_resolved_at = now(), inbound_seen = $2::jsonb where id = $1", [id, JSON.stringify(CALLS_SEEN)]),
       );
     };
-    const kept = { inbound_from_name: ["203.0.113.7"], seen: { "203.0.113.7": "2026-11-16T12:00:00.000Z" }, inbound_allowed: ["203.0.113.7", "198.51.100.1"], resolved: true };
-    const zeroed = { inbound_from_name: [], seen: {}, inbound_allowed: [], resolved: false };
+    const kept = { inbound_from_name: ["203.0.113.7"], seen: { "203.0.113.7": "2026-11-16T12:00:00.000Z" }, inbound_allowed: ["203.0.113.7", "198.51.100.1"], resolved: true, calls_seen: CALLS_SEEN };
+    const zeroed = { inbound_from_name: [], seen: {}, inbound_allowed: [], resolved: false, calls_seen: {} };
     await resolved();
     const patch = (body: object) => call(patchTrunk, { method: "PATCH", cookie: owner, params: { id }, body });
 
@@ -850,10 +852,17 @@ describe("removing and correcting lines and numbers", () => {
     // O mesmo host, regravado igual, também não zera.
     expect((await patch({ host: register.host })).status).toBe(200);
     expect(await columns()).toEqual(kept);
+    // Desligar e ligar o filtro também não.
+    for (const enabled of [false, true]) {
+      const switched = await call(switchTrunkFilter, { method: "PATCH", cookie: owner, params: { id }, body: { enabled } });
+      expect(switched.status).toBe(200);
+      expect(switched.data).toMatchObject({ inboundSeen: CALLS_SEEN });
+      expect(await columns()).toEqual(kept);
+    }
 
     const moved = await patch({ host: "sip.outra.example.test", password: "senha-longa" });
     expect(moved.status).toBe(200);
-    expect(moved.data).toMatchObject({ inboundAllowed: [], inboundResolvedAt: null });
+    expect(moved.data).toMatchObject({ inboundAllowed: [], inboundResolvedAt: null, inboundSeen: {} });
     expect(await columns()).toEqual(zeroed);
 
     await resolved();
