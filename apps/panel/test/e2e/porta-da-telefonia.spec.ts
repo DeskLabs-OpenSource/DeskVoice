@@ -277,7 +277,14 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
   const probe = await SipProbe.open(host);
   const registrar = await SipProbe.open(bridgeAddress());
   const trunks: string[] = [];
+  const numbers: string[] = [];
   const pending: InviteAnswer[] = [];
+  // O número, guardado para sair antes da linha: a linha com número não se apaga (409).
+  const addNumber = async (trunkId: string, number: string, agentId: string): Promise<void> => {
+    const added = await page.request.post("/api/v1/phone-numbers", { data: { trunkId, number, agentId } });
+    expect(added.status()).toBe(200);
+    numbers.push(((await added.json()) as { data: { id: string } }).data.id);
+  };
   await signIn(page);
   const callsFrom = async (from: string): Promise<CallRow[]> =>
     ((await (await page.request.get("/api/v1/calls")).json()) as { data: CallRow[] }).data.filter((call) => call.from === from);
@@ -312,12 +319,12 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
       expect(process.env.CI, "in CI, the telephony server's dialplan must be readable through Docker").toBeFalsy();
       test.info().annotations.push({ type: "dialplan", description: "não lido: esta máquina não alcança o Docker da instalação" });
     } else {
-      expect(abc).toEqual(["_[a-zA-Z*#]."]);
-      expect(fromTrunkMatches("*123")).toEqual(["_[a-zA-Z*#]."]);
-      expect(fromTrunkMatches("+553133334444")).toEqual(["_+X."]);
-      expect(fromTrunkMatches("553133334444")).toEqual(["_X."]);
-      expect(fromTrunkMatches("s")).toEqual(["s"]);
-      for (const special of ["h", "i", "t", "T", "e", "a", "o"]) expect(fromTrunkMatches(special), special).toEqual([]);
+      expect.soft(abc).toEqual(["_[a-zA-Z*#]."]);
+      expect.soft(fromTrunkMatches("*123")).toEqual(["_[a-zA-Z*#]."]);
+      expect.soft(fromTrunkMatches("+553133334444")).toEqual(["_+X."]);
+      expect.soft(fromTrunkMatches("553133334444")).toEqual(["_X."]);
+      expect.soft(fromTrunkMatches("s")).toEqual(["s"]);
+      for (const special of ["h", "i", "t", "T", "e", "a", "o"]) expect.soft(fromTrunkMatches(special), special).toEqual([]);
     }
 
     const agent = await page.request.post("/api/v1/agents", { data: { name: `${name} agente`, engine: "simulated" } });
@@ -345,7 +352,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     const singleId = ((await single.json()) as { data: { id: string } }).data.id;
     trunks.push(singleId);
     const singleNumber = mobile();
-    expect((await page.request.post("/api/v1/phone-numbers", { data: { trunkId: singleId, number: singleNumber, agentId } })).status()).toBe(200);
+    await addNumber(singleId, singleNumber, agentId);
     const lineToken = (): string | undefined => registrar.seen.filter((request) => request.method === "REGISTER" && request.line !== undefined).at(-1)?.line;
     await expect.poll(lineToken, { timeout: 60_000 }).toBeDefined();
     expect((await page.request.patch(`/api/v1/trunks/${singleId}/inbound-filter`, { data: { enabled: false } })).status()).toBe(200);
@@ -358,7 +365,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     // T3: a chamada atendida desliga, e nenhuma outra nasce dela.
     await answered.answer.hangup();
     await settle();
-    expect(await callsFrom(answered.caller)).toHaveLength(1);
+    expect.soft(await callsFrom(answered.caller)).toHaveLength(1);
 
     // T5: o número da linha, com "+", continua igual: atendido pelo mesmo agente, no mesmo número.
     const numeric = await dial(probe, singleNumber, lineToken, (answer) => answer.status === 200);
@@ -367,7 +374,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     expect(numeric.calls).toMatchObject([{ direction: "inbound", agentId, to: singleNumber }]);
     await numeric.answer.hangup();
     await settle();
-    expect(await callsFrom(numeric.caller)).toHaveLength(1);
+    expect.soft(await callsFrom(numeric.caller)).toHaveLength(1);
 
     // T2: a linha por IP de dois números, os dois com agente. "abc" não diz qual: recusa
     // `no_agent`, e o aviso no painel mostra o destino que veio.
@@ -375,7 +382,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     expect(double.status()).toBe(200);
     const doubleId = ((await double.json()) as { data: { id: string } }).data.id;
     trunks.push(doubleId);
-    for (const number of [mobile(), mobile()]) expect((await page.request.post("/api/v1/phone-numbers", { data: { trunkId: doubleId, number, agentId } })).status()).toBe(200);
+    for (const number of [mobile(), mobile()]) await addNumber(doubleId, number, agentId);
     const refused = await dial(probe, "abc", () => undefined, (_answer, calls) => calls.length > 0);
     measured("T2 linha de dois números, destino abc", refused.answer);
     expect(refused.calls, "the call to 'abc' on a two-number line never reached the voice process").toMatchObject([{ status: "refused", endReason: "no_agent", to: null }]);
@@ -387,11 +394,15 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     expect(notices[0]?.body).not.toMatch(/null|undefined/);
     // T3 também na recusa: o canal desligado dentro do `[from-trunk]` não entra de novo na Stasis.
     await settle();
-    expect(await callsFrom(refused.caller)).toHaveLength(1);
+    expect.soft(await callsFrom(refused.caller)).toHaveLength(1);
   } finally {
     for (const answer of pending) await answer.hangup().catch(() => undefined);
     await probe.close();
     await registrar.close();
-    for (const id of trunks) await page.request.delete(`/api/v1/trunks/${id}`);
+    // Linha esquecida aqui fica "com falha" na saúde do sistema, e o teste da saúde vem depois.
+    const left: string[] = [];
+    for (const id of numbers) if ((await page.request.delete(`/api/v1/phone-numbers/${id}`)).status() !== 200) left.push(`number ${id}`);
+    for (const id of trunks) if ((await page.request.delete(`/api/v1/trunks/${id}`)).status() !== 200) left.push(`line ${id}`);
+    expect(left, "what this test created must be removed").toEqual([]);
   }
 });
