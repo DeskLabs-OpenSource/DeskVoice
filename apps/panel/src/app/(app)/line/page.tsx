@@ -16,7 +16,7 @@ import { ActionStatus, ReadOnlyNotice, useAction, useErrorText } from "../../../
 import { formatDateTime, formatPhone } from "../../../ui/format";
 import { Badge, Button, Field, Notice, PageHeader, Panel, Select, Skeleton, TextArea, TextInput, type Tone } from "../../../ui/kit";
 import { useCanConfigure } from "../../../ui/me";
-import { allowedView, trunkFailure } from "../../../ui/trunk-status";
+import { allowedView, seenView, trunkFailure } from "../../../ui/trunk-status";
 import type { Agent, IvrMenu, PhoneNumber, Setting, Trunk } from "../../../ui/types";
 import { WhatsAppCallsPanel } from "../settings/whatsapp-calls-panel";
 import { IvrMenusPanel, NumberAnswer } from "./ivr-menus";
@@ -52,7 +52,9 @@ function hostName(host: string): string | null {
  * conjunto que vira o filtro da linha na central. Linha ativa com nome que ainda não resolveu fica
  * sem filtro, e a tela diz isso em vez de dizer que recusa o resto. Na linha por registro, o filtro
  * se liga e se desliga aqui (contrato 11): a que já existia antes do filtro começa desligada, com o
- * aviso, que não muda o estado da linha. A linha por IP filtra sempre e não tem botão.
+ * aviso, que não muda o estado da linha. A linha por IP filtra sempre e não tem botão. A linha por
+ * registro mostra também de onde vieram as ligações dela (`seenView`), para o filtro ser ligado sem
+ * adivinhar. Nenhum botão inclui endereço: quem confirma o endereço é o operador, com a operadora.
  */
 function AllowedAddresses({ trunk, t, onSaved }: { trunk: Trunk; t: LineDictionary; onSaved(): void }) {
   const locale = useLocale();
@@ -64,6 +66,7 @@ function AllowedAddresses({ trunk, t, onSaved }: { trunk: Trunk; t: LineDictiona
   // O filtro efetivo (contrato 11): a linha por IP filtra sempre, seja qual for a coluna.
   const switchedOff = !inboundFilterOn(trunk);
   const view = allowedView(trunk, name !== null);
+  const seen = seenView(trunk, new Date());
   const setFilter = (enabled: boolean): void => {
     void toggle.run(() => api(`/trunks/${trunk.id}/inbound-filter`, { method: "PATCH", body: { enabled } })).then((ok) => ok && onSaved());
   };
@@ -76,6 +79,29 @@ function AllowedAddresses({ trunk, t, onSaved }: { trunk: Trunk; t: LineDictiona
       {name !== null && trunk.inboundResolvedAt ? <p className="text-[0.87rem] text-muted">{fill(t.allowedResolvedAt, { name, when: formatDateTime(trunk.inboundResolvedAt, locale) })}</p> : null}
       <p className="text-[0.87rem] text-muted">{t.allowedHint}</p>
       {view.warning ? <p className="text-[0.87rem] font-bold">{t[view.warning]}</p> : null}
+      {seen && (seen.rows.length > 0 || seen.conclusion) ? (
+        <div className="grid gap-1.5">
+          <p className="font-bold">{t.seenTitle}</p>
+          {seen.rows.length > 0 ? (
+            <ul className="grid gap-1 text-[0.87rem]">
+              {seen.rows.map((row) => (
+                <li key={row.address} className="flex flex-wrap items-center gap-2">
+                  <span className="data">{row.address}</span>
+                  <span>{fill(row.calls === 1 ? t.seenCallsOne : t.seenCallsMany, { calls: row.calls, when: formatDateTime(row.at, locale) })}</span>
+                  <Badge tone={row.inList ? "ok" : "warn"}>{row.inList ? t.seenInList : t.seenOutside}</Badge>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {seen.conclusion ? (
+            <p className="text-[0.87rem]">
+              {seen.conclusion.kind === "seenSomeOutside"
+                ? fill(seen.conclusion.addresses.length === 1 ? t.seenSomeOutsideOne : t.seenSomeOutsideMany, { addresses: seen.conclusion.addresses.join(", ") })
+                : t[seen.conclusion.kind]}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {byRegistration && canConfigure ? (
         <div className="flex flex-wrap items-center gap-3">
           <Button busy={toggle.busy} variant={switchedOff ? "primary" : undefined} onClick={() => setFilter(switchedOff)}>

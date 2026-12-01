@@ -27,6 +27,7 @@ import type { AriChannel, AriClient } from "./ari";
 import type { AsteriskCalls } from "./asterisk-transport";
 import { messageOf, type Logger } from "./log";
 import type { IvrJob } from "./ivr-session";
+import { recordInboundSeen } from "./inbound-seen";
 import { panelNotice } from "./panel-notice";
 import type { UnavailableJob } from "./unavailable";
 import { BEFORE_MESSAGE_MS, type VoicemailJob, type VoicemailReason } from "./voicemail";
@@ -37,6 +38,11 @@ export interface InboundDeps {
   clock: Clock;
   calls: AsteriskCalls;
   log: Logger;
+  /**
+   * Recebe a gravação de onde a ligação veio (`inbound-seen.ts`), que corre por fora da ligação e
+   * nunca lança. O teste a usa para esperar a gravação terminar; em produção ninguém espera.
+   */
+  background?: (task: Promise<void>) => void;
 }
 
 // O canal chega como `PJSIP/trunk-<uuid do tronco>-<sufixo>`: `trunks.ts` cria o endpoint com esse nome.
@@ -159,6 +165,14 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     log("error", "inbound call from a channel that is not a known trunk; refusing", { channel: channel.name, exten });
     await ari.hangup(channel.id);
     return;
+  }
+
+  // Na linha por registro, de onde a ligação veio (B1, B2): sem `await`, para não atrasar nem
+  // derrubar a ligação. Começa já, antes da recusa desligar o canal, porque a ligação recusada
+  // também conta: o que importa é a central ter aceitado de lá.
+  if (route.authMode === "register") {
+    const seen = recordInboundSeen(deps, route, channel.id);
+    deps.background?.(seen);
   }
 
   const outcome = await withOrg(db, route.organizationId, async (q) => {
