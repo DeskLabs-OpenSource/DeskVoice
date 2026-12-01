@@ -1,5 +1,5 @@
 import { handle } from "../../../../server/context";
-import { AGENT_COLUMNS, AGENT_DEFAULTS, agentCreate, requireActiveOwner, requireDropFollowUpMode, requireAnalysisBrain, requireAnalyst, requireHandoffTargets } from "../../../../server/shapes";
+import { AGENT_COLUMNS, AGENT_DEFAULTS, agentCreate, requireActiveOwner, requireDropFollowUpMode, requireAnalysisBrain, requireAllowedWebhooks, requireAnalyst, requireHandoffTargets } from "../../../../server/shapes";
 import { requirePipeline } from "../../../../server/pipeline";
 import { insertAgent } from "./store";
 
@@ -10,6 +10,7 @@ export const POST = handle({ support: false, body: agentCreate, configure: true 
   await requireHandoffTargets(q, null, body.agentHandoffTargets);
   await requireDropFollowUpMode(q, body.dropFollowUp);
   await requireAnalyst(q, body.analystId);
+  await requireAllowedWebhooks(q, body.allowedWebhooks);
   const { acceptUnmeasured, ...fields } = body;
   await requireAnalysisBrain(q, fields.analysisBrain, acceptUnmeasured);
   await requirePipeline(q, deps, fields.pipeline);
