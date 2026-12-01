@@ -5,10 +5,10 @@
 //
 // Este arquivo não roda ferramenta e não importa quem roda (`runTool`): o executor do teste o
 // importa, e a cerca `fences/agent-test-runs-no-tool.test.ts` confere o executor.
-import { rememberedBlock, type RememberedItem } from "@deskvoice/core";
-import { mcpToolFingerprint, mcpTools, TRANSFER_TO_AGENT, toSpec, type HandoffTarget, type RegisteredMcpServer, type Tool } from "@deskvoice/tools";
+import { rememberedBlock, type OrgQuery, type RememberedItem } from "@deskvoice/core";
+import { loadMcpServers, MCP_SERVERS_KEY, mcpToolFingerprint, mcpTools, TRANSFER_TO_AGENT, toSpec, type HandoffTarget, type RegisteredMcpServer, type Tool } from "@deskvoice/tools";
 import { SIMULATED_PREFIX, type VoiceSessionConfig } from "@deskvoice/voice-engine";
-import type { Logger } from "./log";
+import { messageOf, type Logger } from "./log";
 
 /** A chave do motor na tabela `settings` da organização. */
 export const engineKeySetting = (engineId: string): string => `engine.${engineId}.api_key`;
@@ -133,6 +133,28 @@ function markedMcpTools(servers: readonly RegisteredMcpServer[], log: Logger): M
     for (const tool of mcpTools({ ...server, tools: unchanged })) tools.set(tool.name, tool);
   }
   return tools;
+}
+
+/**
+ * Os servidores MCP da organização de `q`, para o `mcpServers` do `enabledToolsFor` (seção 5.4 de
+ * docs/specs/2026-11-22-ferramentas-de-fora-mcp.md). Quem monta a sessão lê uma vez por trecho, na
+ * abertura dele, e nada guarda: a chamada da ferramenta não lê de novo, e a ligação seguinte lê o que
+ * o operador deixou marcado. A ligação e o teste do agente leem por aqui.
+ *
+ * A leitura que falha (lista gravada fora da forma, segredo que não abre) não derruba o trecho: ele
+ * abre só com as ferramentas da pasta, e o erro vai ao log.
+ */
+export async function sessionMcpServers(q: OrgQuery, secretKey: Buffer | undefined, log: Logger): Promise<RegisteredMcpServer[]> {
+  try {
+    if (secretKey) return await loadMcpServers(q, secretKey);
+    // Sem a chave, nenhum segredo abre. Sem servidor cadastrado, não há o que abrir.
+    const stored = await q.one<{ value: unknown }>("select value from settings where organization_id = $1 and key = $2", [q.organizationId, MCP_SERVERS_KEY]);
+    if (stored === null || stored.value === null) return [];
+    throw new Error("no secret key to open the MCP servers");
+  } catch (error) {
+    log("error", "could not read the MCP servers; the session opens without MCP tools", { error: messageOf(error) });
+    return [];
+  }
 }
 
 /** As ferramentas que o motor recebe para o agente. */
