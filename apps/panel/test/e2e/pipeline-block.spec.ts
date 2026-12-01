@@ -231,3 +231,53 @@ test("pipeline (abas): salvar de outra aba com uma peça faltando abre a aba Age
   await expect(page.getByText(agents.pipelineMissingPiece.voice, { exact: true })).toBeVisible();
   expect(patches).toBe(0);
 });
+
+test("pipeline (DESA-589): a voz marcada no bloco com outro motor avisa na hora, fica na tela depois do salvar, e o botão só troca o campo Motor", async ({ page }) => {
+  await signIn(page);
+  await interceptAssembled(page);
+  const agentId = await createAgent(page, { engine: "gemini-live" });
+  await page.goto(`/agents/${agentId}`);
+  await expect(engineField(page)).toHaveValue("gemini-live");
+  const engineLabel = (await engineField(page).locator("option:checked").textContent()) ?? "";
+  const notice = pipelineBlock(page).getByText(fill(agents.pipelineVoiceOffPipeline, { voice: VOICE, provider: "ElevenLabs", engine: engineLabel }), { exact: true });
+  const usePipeline = pipelineBlock(page).getByRole("button", { name: agents.pipelineVoiceUsePipeline, exact: true });
+  const radio = pipelineBlock(page).getByRole("radio", { name: fill(agents.pipelineVoiceUse, { voice: VOICE }), exact: true });
+
+  // Sem mexer no bloco, nenhum aviso.
+  await expect(radio).toBeVisible();
+  await expect(notice).toHaveCount(0);
+
+  // Marcar a voz avisa na hora, antes do salvar.
+  await radio.check();
+  await expect(notice).toBeVisible();
+  await expect(usePipeline).toBeVisible();
+
+  // O salvar grava os outros campos, sem `pipeline`; a voz continua marcada, o aviso fica e a aba diz que há mudança.
+  const patch = agentPatch(page);
+  await page.getByRole("button", { name: common.actions.save, exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: common.actions.saved })).toHaveText(common.actions.saved);
+  expect(Object.keys((await patch).postDataJSON() as Record<string, unknown>)).not.toContain("pipeline");
+  await expect(radio).toBeChecked();
+  await expect(notice).toBeVisible();
+  await page.getByRole("tab", { name: agents.tabs.testes, exact: true }).click();
+  await expect(page.getByText(agents.unsavedChanges)).toBeVisible();
+  await page.getByRole("tab", { name: agents.tabs.agente, exact: true }).click();
+
+  // O botão troca o campo Motor e não manda nada: quem grava é o Salvar.
+  let patches = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && /\/api\/v1\/agents\/[^/]+$/.test(request.url())) patches += 1;
+  });
+  await usePipeline.click();
+  await expect(engineField(page)).toHaveValue("pipeline");
+  await expect(notice).toHaveCount(0);
+  await expect(radio).toBeChecked();
+  expect(patches).toBe(0);
+  const stored = (await (await page.request.get(`/api/v1/agents/${agentId}`)).json()) as { data: { engine: string; pipeline: unknown } };
+  expect([stored.data.engine, stored.data.pipeline]).toEqual(["gemini-live", null]);
+
+  // O Salvar leva as peças (o servidor do CI recusa o cérebro sem preço, como no teste da 6b).
+  const second = agentPatch(page);
+  await page.getByRole("button", { name: common.actions.save, exact: true }).click();
+  expect((await second).postDataJSON()).toEqual(expect.objectContaining({ engine: "gemini-live", pipeline: CHOICE }));
+});
