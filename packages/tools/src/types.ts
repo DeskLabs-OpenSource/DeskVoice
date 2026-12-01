@@ -85,6 +85,13 @@ export interface ToolResult {
    * é falha: a `message` manda o modelo não repetir sem confirmar. A linha do tempo grava o desfecho.
    */
   outcome?: "unknown";
+  /**
+   * Por que a ferramenta recusou, só para o operador: o `runTool` grava no `tool_result` e tira do que
+   * devolve, e o modelo nunca o recebe. `call_webhook` usa para separar o nome que não existe na central
+   * (`unknown_name`) do que existe mas está fora da lista do agente (`not_allowed_for_agent`), recusas
+   * que para o modelo têm a mesma resposta.
+   */
+  reason?: "unknown_name" | "not_allowed_for_agent";
 }
 
 export interface Tool<Input = unknown> {

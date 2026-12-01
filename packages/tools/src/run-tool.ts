@@ -166,6 +166,7 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
         name: tool.name,
         ok: result.ok,
         ...(result.outcome !== undefined && { outcome: result.outcome }),
+        ...(result.reason !== undefined && { reason: result.reason }),
         message: result.message,
         ...(error !== undefined && { error }),
         ...(release !== undefined && spent && { spent: true }),
@@ -179,5 +180,7 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
     // Se a gravação falhar, a vaga gasta conta assim mesmo: o efeito pode ter saído, e só a memória sabe.
     release?.(spent);
   }
-  return result;
+  // O motivo é do operador: o modelo recebe a mesma resposta para recusas que o evento separa.
+  const { reason: _reason, ...toModel } = result;
+  return toModel;
 }

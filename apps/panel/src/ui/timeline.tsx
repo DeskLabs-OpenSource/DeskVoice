@@ -263,6 +263,7 @@ export function Timeline({
           body: (
             <Card tone={failed ? "fail" : undefined} title={<>{e.tool} <span className="font-medium">{t.names[text(p.name)] ?? text(p.name)}</span></>}>
               <p className={failed ? "text-fail" : "text-muted"}>{outcome ? text(outcome.payload.message) : e.tool_running}</p>
+              {outcome?.payload.reason === "not_allowed_for_agent" ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: {e.tool_not_allowed_for_agent}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
               {omitted ? <p className="text-[0.87rem] text-muted">{e.tool_args_omitted}</p> : null}
               {p.erased === true || outcome?.payload.erased === true ? <Erased>{e.erased}</Erased> : null}

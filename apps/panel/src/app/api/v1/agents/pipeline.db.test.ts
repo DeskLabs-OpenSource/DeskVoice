@@ -313,11 +313,14 @@ describe("o agente sem pipeline fica como era", () => {
         "analystId",
         "analysisBrain",
         "pipeline",
+        // A lista de integrações do agente veio depois da 5a, com o seu próprio teste
+        // (`allowed-webhooks.db.test.ts`).
+        "allowedWebhooks",
         "createdAt",
         "updatedAt",
       ].sort(),
     );
-    expect(after).toMatchObject({ name: "Vendas", engine: "simulated", maxCallSeconds: 300, instructions: "Atenda bem.", pipeline: null });
+    expect(after).toMatchObject({ name: "Vendas", engine: "simulated", maxCallSeconds: 300, instructions: "Atenda bem.", pipeline: null, allowedWebhooks: [] });
   });
 });
 
