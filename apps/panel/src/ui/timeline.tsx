@@ -715,6 +715,12 @@ export function Timeline({
         const seconds = (Number(p.silentMs) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
         return { ...base, tone: "neutral", icon: ClockCountdown, body: <Quiet>{fill(said, { seconds })}</Quiet> };
       }
+      case "caller_audio_missing": {
+        // A ligação pelo WhatsApp ficou conectada sem nenhum som de quem ligou. É aviso, e não falha:
+        // quem ligou e ficou calado também chega aqui, porque o WhatsApp manda silêncio exato.
+        const seconds = Number(p.connectedSeconds).toLocaleString(locale, { maximumFractionDigits: 1 });
+        return { ...base, tone: "neutral", icon: ClockCountdown, body: <Quiet>{fill(e.caller_audio_missing, { seconds })}</Quiet> };
+      }
       case "memory_loaded":
         // Só os ids e o tamanho: o texto das notas fica na tabela delas, onde o prazo o alcança.
         return {

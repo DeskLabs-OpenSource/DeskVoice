@@ -169,9 +169,15 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
       pacer.stop();
       cancelFill?.();
       wakeMediaWaiters();
-      options.onReleased?.({ ...heard, connectedMs: connectedAt === undefined ? null : endedAt - connectedAt });
+      const outcome: CallerAudio = { ...heard, connectedMs: connectedAt === undefined ? null : endedAt - connectedAt };
       await peer.close().catch((error: unknown) => log("error", "could not close the WhatsApp peer connection", { error: messageOf(error) }));
       if (!remoteGone) await leg.end().catch((error: unknown) => log("error", "could not end the call in WaCalls", { error: messageOf(error) }));
+      // Depois de soltar a perna, e protegido: uma falha de quem recebe a contagem não deixa a perna presa.
+      try {
+        options.onReleased?.(outcome);
+      } catch (error) {
+        log("error", "could not report the caller audio of a WhatsApp call", { error: messageOf(error) });
+      }
     })());
 
   channel.stateChange.subscribe((state) => {

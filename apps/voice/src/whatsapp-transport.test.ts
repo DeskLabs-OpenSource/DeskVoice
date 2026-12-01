@@ -24,7 +24,7 @@ afterEach(async () => {
   }
 });
 
-async function connect() {
+async function connect(report?: (heard: CallerAudio, ends: string[]) => void) {
   const time = manualTime();
   let leg: FakeLeg | undefined;
   const ends: string[] = [];
@@ -40,7 +40,7 @@ async function connect() {
         ends.push("DELETE");
       },
     },
-    { schedule: time.schedule, now: time.now, log: silentLogger, peerConfig: LOOPBACK_PEER, onReleased: (heard) => void released.push(heard) },
+    { schedule: time.schedule, now: time.now, log: silentLogger, peerConfig: LOOPBACK_PEER, onReleased: (heard) => (report ? report(heard, ends) : void released.push(heard)) },
   );
   if (!leg) throw new Error("no fake leg");
   const fake = leg;
@@ -279,5 +279,20 @@ describe("ligação pelo WhatsApp: o que chegou de quem ligou, contado na mensag
     await context.transport.close();
     await context.transport.close();
     expect(context.released).toEqual([{ messages: 0, samples: 0, nonZero: 0, connectedMs: null }]);
+  });
+
+  it("a contagem sai depois de a perna ser solta no WaCalls, e uma falha de quem a recebe não prende a perna", async () => {
+    const reported = await connect((_heard, ends) => void ends.push("reported"));
+    await started(reported);
+    await reported.transport.close();
+    expect(reported.ends).toEqual(["DELETE", "reported"]);
+
+    const failing = await connect(() => {
+      throw new Error("the recorder broke");
+    });
+    await started(failing);
+    await expect(failing.transport.close()).resolves.toBeUndefined();
+    expect(failing.ends).toEqual(["DELETE"]);
+    await waitFor(() => failing.fake.channel?.readyState === "closed", "the pcm channel to close");
   });
 });
