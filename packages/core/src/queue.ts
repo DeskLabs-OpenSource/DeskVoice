@@ -42,6 +42,7 @@ export const TASK_KIND_ON_SUSPENSION = {
   end_support_access: "keeps_running",
   classify_call_outcome: "canceled",
   call_back: "canceled",
+  deliver_crm_note: "canceled",
   deliver_notification: "canceled",
   deliver_webhook: "canceled",
   follow_up: "canceled",

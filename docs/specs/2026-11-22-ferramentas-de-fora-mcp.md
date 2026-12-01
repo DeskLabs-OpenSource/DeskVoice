@@ -257,8 +257,11 @@ A resposta recomendada é **não obrigatória, opcional por ferramenta, desligad
   `packages/tools/src/approval.ts`). Serve para casos raros, não para toda consulta ou registro.
 - Quem quer pode ligar: com `needsApproval: true`, o `run` chama `askApproval` com
   `tool: "<slug>__<nome>"` antes de `callTool`. Negado ou vencido com o padrão negar, devolve
-  `noEffect: true` e a vaga volta. O padrão sem resposta é o `approvals.default_on_timeout` do
-  operador, nunca o do modelo.
+  `noEffect: true`, e a vaga de chamadas do servidor (5/20) volta, porque nada saiu. O **pedido**,
+  porém, gasta a vaga dele: são 3 pedidos de aprovação por ligação, somando todos os servidores MCP,
+  sem somar ao `request_approval` nem ao `send_whatsapp` (decisão B do dono, 29/11). O 4º pedido não
+  pergunta a ninguém, não chama o servidor e devolve `noEffect: true` com uma frase para quem está na
+  linha. O padrão sem resposta é o `approvals.default_on_timeout` do operador, nunca o do modelo.
 - **`writes` vem do operador, não do servidor.** A anotação `readOnlyHint` do MCP é dado de
   terceiro: a tela a mostra como dica, mas o valor gravado começa `true` (escreve) e só o operador o
   desmarca.
