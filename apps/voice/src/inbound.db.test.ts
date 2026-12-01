@@ -127,6 +127,33 @@ describe("chamada recebida", { timeout: 120_000 }, () => {
     expect(await callsOf(app, double.organizationId)).toMatchObject([{ status: "refused", end_reason: "no_agent", to_e164: null }]);
   });
 
+  it("destino que não é número (DESA-544): um número atende pelo agente dele; dois recusam, e o aviso mostra o destino como texto", async () => {
+    const single = await line("inbound-text-single");
+    const { ari } = await receive(channel(single.trunkId, "abc"));
+    expect(ari.log.at(-1)).toBe("continue canal-1 deskvoice-audio,s");
+    expect(await callsOf(app, single.organizationId)).toMatchObject([{ status: "ringing", to_e164: NUMBER, agent_id: single.agentId }]);
+
+    const double = await line("inbound-text-double", { numbers: [NUMBER, "+553144445555"] });
+    const refused = await receive(channel(double.trunkId, "abc"));
+    expect(refused.ari.log).toEqual(["hangup canal-1"]);
+    const calls = await callsOf(app, double.organizationId);
+    expect(calls).toMatchObject([{ status: "refused", end_reason: "no_agent", to_e164: null }]);
+    expect(await eventsOf(app, calls[0]?.id ?? "")).toEqual([{ kind: "call_refused", payload: { reason: "no_agent", from: "+5531999998888", to: null, dialed: "abc" } }]);
+    const body = (await notificationsOf(app, double.organizationId))[0]?.body ?? "";
+    expect(body).toBe("Uma ligação para “abc” foi recusada porque nenhum agente atende esse número. Escolha o agente do número em Linha telefônica.");
+
+    // O destino vai como veio, sem virar marcação, e cortado no teto de uma extensão do Asterisk.
+    const long = `<b>${"x".repeat(200)}`;
+    await receive(channel(double.trunkId, long, "canal-2"));
+    const latest = (await notificationsOf(app, double.organizationId)).map((notice) => notice.body).find((text) => text.includes("<b>")) ?? "";
+    expect(latest).toContain(`“<b>${"x".repeat(77)}”`);
+    expect(latest).not.toContain("x".repeat(78));
+
+    // O "s" continua com a frase de sempre.
+    await receive(channel(double.trunkId, "s", "canal-3"));
+    expect((await notificationsOf(app, double.organizationId)).some((notice) => notice.body.includes("um número que este tronco não informou"))).toBe(true);
+  });
+
   it("se o Asterisk não aceita o comando, o canal é desligado em vez de ficar pendurado", async () => {
     const { trunkId } = await line("inbound-ari-down");
     const ari = fakeAri();
