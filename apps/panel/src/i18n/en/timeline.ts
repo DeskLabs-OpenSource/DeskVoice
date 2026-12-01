@@ -360,6 +360,7 @@ const timeline: TimelineDictionary = {
       asked_again: "The caller was still silent {seconds} s after the agent spoke, and the agent reminded them they only need to speak.",
       ended: "The caller stayed silent for {seconds} s, and the agent said goodbye and ended the call.",
     },
+    transcript_discarded: "A transcript only repeated the agent's vocabulary ({words} words) and was discarded: it was not the caller speaking.",
     memory_loaded: "The agent received the caller's memory: {notes} notes and {followUps} follow-ups, {chars} characters.",
     drop_follow_up: {
       engine_failed: "The call dropped because the system failed.",

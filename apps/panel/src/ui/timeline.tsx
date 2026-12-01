@@ -715,6 +715,12 @@ export function Timeline({
         const seconds = (Number(p.silentMs) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
         return { ...base, tone: "neutral", icon: ClockCountdown, body: <Quiet>{fill(said, { seconds })}</Quiet> };
       }
+      case "transcript_discarded": {
+        // A transcrição só repetia o vocabulário do agente (o eco do prompt), e não virou fala de quem
+        // ligou. O payload não traz o texto do eco, só quantas palavras ele tinha.
+        const words = typeof p.words === "number" ? p.words : 0;
+        return { ...base, tone: "neutral", icon: MinusCircle, body: <Quiet>{fill(e.transcript_discarded, { words })}</Quiet> };
+      }
       case "memory_loaded":
         // Só os ids e o tamanho: o texto das notas fica na tabela delas, onde o prazo o alcança.
         return {

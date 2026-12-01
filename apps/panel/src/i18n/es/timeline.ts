@@ -360,6 +360,7 @@ const timeline: TimelineDictionary = {
       asked_again: "Quien llamó seguía callado {seconds} s después de que hablara el agente, y el agente recordó que basta con hablar.",
       ended: "Quien llamó estuvo {seconds} s callado, y el agente se despidió y terminó la llamada.",
     },
+    transcript_discarded: "Una transcripción solo repetía el vocabulario del agente ({words} palabras) y se descartó: no era quien llamó hablando.",
     memory_loaded: "El agente recibió la memoria del número: {notes} notas y {followUps} pendientes, {chars} caracteres.",
     drop_follow_up: {
       engine_failed: "La llamada se cortó porque el sistema falló.",
