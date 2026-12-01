@@ -95,6 +95,9 @@ const agents = {
   /** `{voice}` é o nome da voz. */
   pipelineVoiceListen: "Ouvir a amostra de {voice}",
   pipelineVoiceUse: "Usar {voice} no Pipeline",
+  /** A voz do bloco com o campo Motor fora do Pipeline (DESA-589): `{voice}` é a voz, `{provider}` o fornecedor e `{engine}` o motor de agora. */
+  pipelineVoiceOffPipeline: "A voz {voice} da {provider} só fala numa ligação com o Pipeline no campo Motor. O motor deste agente é {engine}: ao salvar, esta escolha não é gravada.",
+  pipelineVoiceUsePipeline: "Usar o Pipeline neste agente",
   /** A peça que falta escolher, dita ao salvar com o Motor no Pipeline (fatia 6b). */
   pipelineMissingPiece: { transcriber: "Escolha a transcrição do Pipeline antes de salvar.", brain: "Escolha o cérebro do Pipeline antes de salvar.", model: "Escolha um modelo com preço para o cérebro do Pipeline antes de salvar.", voice: "Marque a voz do Pipeline antes de salvar." },
   pipelineVoiceSampleFailed: "A amostra não tocou: o navegador recusou ou o fornecedor não respondeu.",
