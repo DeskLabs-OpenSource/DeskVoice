@@ -92,6 +92,8 @@ const agents: AgentsDictionary = {
   pipelineVoiceNoSample: "no sample",
   pipelineVoiceListen: "Listen to the sample of {voice}",
   pipelineVoiceUse: "Use {voice} in the Pipeline",
+  pipelineVoiceOffPipeline: "The {provider} voice {voice} only speaks on a call with the Pipeline in the Engine field. This agent's engine is {engine}: saving does not store this choice.",
+  pipelineVoiceUsePipeline: "Use the Pipeline on this agent",
   /** A peça que falta escolher, dita ao salvar com o Motor no Pipeline (fatia 6b). */
   pipelineMissingPiece: { transcriber: "Choose the Pipeline transcription before saving.", brain: "Choose the Pipeline brain before saving.", model: "Choose a model with a price for the Pipeline brain before saving.", voice: "Mark the Pipeline voice before saving." },
   pipelineVoiceSampleFailed: "The sample did not play: the browser refused it or the provider did not answer.",

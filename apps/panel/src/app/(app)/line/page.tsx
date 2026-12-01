@@ -239,8 +239,9 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
   const [applied, setApplied] = useState(true);
   // A API recusou com `trunk_overlap_unconfirmed`: nada foi gravado, e a tela pergunta antes.
   // "back": a pessoa voltou sem salvar, e a tela não diz "Salvo.". "limited": a API recusou com
-  // `too_many_attempts` (limite por minuto da conferência), e nada foi gravado.
-  const [overlap, setOverlap] = useState<"asking" | "back" | "limited" | null>(null);
+  // `too_many_attempts` (limite por minuto da conferência), e nada foi gravado. "dailyLimited": a
+  // API recusou com `trunk_overlap_daily_limit` (teto do dia da organização), e nada foi gravado.
+  const [overlap, setOverlap] = useState<"asking" | "back" | "limited" | "dailyLimited" | null>(null);
   // O corpo que recebeu o 409. "Salvar mesmo assim" reenvia exatamente ele, nunca o formulário do
   // momento: se o formulário muda com a caixa aberta, a caixa fecha e o corpo guardado sai.
   const [refused, setRefused] = useState<Record<string, unknown> | null>(null);
@@ -289,6 +290,10 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
         }
         if (failure instanceof ApiFailure && failure.code === "too_many_attempts") {
           setOverlap("limited");
+          return;
+        }
+        if (failure instanceof ApiFailure && failure.code === "trunk_overlap_daily_limit") {
+          setOverlap("dailyLimited");
           return;
         }
         throw failure;
@@ -398,6 +403,7 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
             ) : null}
             {overlap === null ? <ActionStatus action={save} /> : null}
             {overlap === "limited" ? <Notice tone="fail">{t.overlapTooMany}</Notice> : null}
+            {overlap === "dailyLimited" ? <Notice tone="fail">{t.overlapDailyLimit}</Notice> : null}
             {test.error ? <ActionStatus action={test} /> : null}
             {trunk?.lastCheckAt && !result ? <span className="text-[0.87rem] text-muted">{fill(t.lastCheck, { when: formatDateTime(trunk.lastCheckAt, locale) })}</span> : null}
             {trunk && !confirming ? (

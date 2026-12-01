@@ -16,7 +16,7 @@ import { formatDateTime } from "../../../../ui/format";
 import { Badge, Button, Field, Notice, Panel, Select, Skeleton } from "../../../../ui/kit";
 import type { Engine, PipelineLatency } from "../../../../ui/types";
 import { providerName } from "../../settings/voice/notice";
-import { conversationalBrains, inList, usableTranscribers, type PipelineData, type PipelinePieces } from "./pipeline-pieces";
+import { conversationalBrains, inList, sameChoice, usableTranscribers, type PipelineData, type PipelinePieces } from "./pipeline-pieces";
 import { Listen, PIPELINE_BLOCK_ID } from "./voice-field";
 
 /** A voz como `/api/v1/synthesizers` a devolve: o estado da chave e da confirmação da 9.1. */
@@ -90,6 +90,40 @@ export interface PipelinePanelProps {
    * é o agente novo, que ainda não tem ligação: sem medida.
    */
   latency?: PipelineLatency | null;
+  /**
+   * O campo Motor da tela (DESA-589). Fora do Pipeline, a voz escolhida no bloco não vai no salvar: o bloco
+   * diz isso junto da voz e oferece o Pipeline. Ausente, nenhum aviso.
+   */
+  engineField?: EngineFieldState;
+}
+
+/** O campo Motor, como o bloco precisa dele para o aviso da voz (DESA-589, C1 e C2). */
+export interface EngineFieldState {
+  pipelineOn: boolean;
+  /** O nome do motor de agora, o do campo Motor. */
+  engineLabel: string;
+  /** As peças gravadas no agente (`agents.pipeline`), ou `null` quando ele não está no Pipeline. */
+  saved: PipelinePieces | null;
+  /**
+   * Faz o mesmo que escolher o Pipeline no campo Motor, e não salva. Ausente quando o campo Motor não o
+   * deixa escolher (falta uma peça na organização): o aviso fica, sem o botão.
+   */
+  onUsePipeline?: (() => void) | undefined;
+}
+
+/**
+ * A voz do bloco que o salvar não grava (DESA-589, C1): o campo Motor fora do Pipeline, uma voz marcada, e
+ * as peças diferentes das gravadas (ou nenhuma gravada). `pieces` são as mostradas (`shownPieces`).
+ */
+export const choiceOnlyOnScreen = (pipelineOn: boolean, pieces: PipelinePieces, saved: PipelinePieces | null): boolean =>
+  !pipelineOn && pieces.voiceId !== "" && (saved === null || !sameChoice(pieces, saved));
+
+/**
+ * O rascunho depois do salvar (DESA-589, C3): o gravado, mas com as peças de antes quando a escolha do bloco
+ * ficou só na tela. Assim ela não some, e a aba continua marcada como não salva.
+ */
+export function draftAfterSave<D extends { pipelineOn: boolean; pieces: PipelinePieces }>(stored: D, before: D, shown: PipelinePieces, saved: PipelinePieces | null): D {
+  return choiceOnlyOnScreen(before.pipelineOn, shown, saved) ? { ...stored, pieces: before.pieces } : stored;
 }
 
 /**
@@ -329,8 +363,10 @@ function StoredGone({ t, options, id }: { t: AgentsDictionary; options: readonly
   );
 }
 
-function VoicePart({ t, voiceT, locale, synthesizers, voicesOf, pieces, onPieces }: PipelinePanelProps) {
+function VoicePart({ t, voiceT, locale, synthesizers, voicesOf, pieces, onPieces, engineField }: PipelinePanelProps) {
   if (synthesizers === undefined) return <Skeleton lines={3} />;
+  const offPipeline: OffPipeline | undefined =
+    engineField && choiceOnlyOnScreen(engineField.pipelineOn, pieces, engineField.saved) ? { engineLabel: engineField.engineLabel, onUsePipeline: engineField.onUsePipeline } : undefined;
   return (
     <Part title={t.pipelineVoice}>
       <p className="text-[0.87rem] text-muted">{t.pipelineVoicesNote}</p>
@@ -338,8 +374,13 @@ function VoicePart({ t, voiceT, locale, synthesizers, voicesOf, pieces, onPieces
         const provider = providerName(voiceT, synthesizer.provider);
         const confirmed = synthesizer.processingLocation.kind === "this-server" || synthesizer.consent !== null;
         // Só a voz com o envio confirmado é escolhível: sem a confirmação, o servidor recusa salvar (9.1).
+        const chosenHere = pieces.synthesizer === synthesizer.id;
         const choice = confirmed
-          ? { chosen: pieces.synthesizer === synthesizer.id ? pieces.voiceId : "", onChoose: (voiceId: string) => onPieces({ synthesizer: synthesizer.id, voiceId }) }
+          ? {
+              chosen: chosenHere ? pieces.voiceId : "",
+              onChoose: (voiceId: string) => onPieces({ synthesizer: synthesizer.id, voiceId }),
+              ...(chosenHere && offPipeline && { offPipeline }),
+            }
           : undefined;
         const status = synthesizer.consent
           ? fill(t.pipelineConfirmedBy, { who: synthesizer.consent.name ?? t.pipelineRemovedPerson, when: formatDateTime(synthesizer.consent.at, locale) })
@@ -376,6 +417,32 @@ function VoicePart({ t, voiceT, locale, synthesizers, voicesOf, pieces, onPieces
 export interface VoiceChoice {
   chosen: string;
   onChoose(voiceId: string): void;
+  /** A voz marcada não vai no salvar, porque o campo Motor está fora do Pipeline (DESA-589): o aviso dela. */
+  offPipeline?: OffPipeline;
+}
+
+/** O aviso da voz marcada com o campo Motor fora do Pipeline: o motor de agora e o botão que escolhe o Pipeline. */
+export interface OffPipeline {
+  engineLabel: string;
+  onUsePipeline?: (() => void) | undefined;
+}
+
+/** O aviso junto da voz marcada (DESA-589, C1 e C2). O botão só troca o campo Motor: quem grava é o Salvar. */
+function OffPipelineNotice({ t, voice, provider, offPipeline }: { t: AgentsDictionary; voice: string; provider: string; offPipeline: OffPipeline }) {
+  return (
+    <div data-testid="pipeline-voice-off">
+      <Notice tone="warn">
+        <p>{fill(t.pipelineVoiceOffPipeline, { voice, provider, engine: offPipeline.engineLabel })}</p>
+        {offPipeline.onUsePipeline ? (
+          <div>
+            <Button type="button" onClick={offPipeline.onUsePipeline}>
+              {t.pipelineVoiceUsePipeline}
+            </Button>
+          </div>
+        ) : null}
+      </Notice>
+    </div>
+  );
 }
 
 /**
@@ -416,6 +483,7 @@ export function VoiceRows({ t, provider, state, choice }: { t: AgentsDictionary;
           ) : (
             <span className="text-[0.87rem] text-muted">{t.pipelineVoiceNoSample}</span>
           )}
+          {choice?.offPipeline && choice.chosen === voice.id ? <OffPipelineNotice t={t} voice={voice.name} provider={provider} offPipeline={choice.offPipeline} /> : null}
         </li>
       ))}
     </ul>
@@ -465,7 +533,25 @@ export function usePipelineData(canConfigure: boolean, brain: string): PipelineD
 }
 
 /** O bloco com as leituras da página e a latência do agente, que só ele mostra. */
-export function PipelineBlock({ t, pipeline, canConfigure, agentId, data, pieces, onPieces }: { t: AgentsDictionary; pipeline: Engine; canConfigure: boolean; agentId: string | null; data: ReturnType<typeof usePipelineData>; pieces: PipelinePieces; onPieces(next: Partial<PipelinePieces>): void }) {
+export function PipelineBlock({
+  t,
+  pipeline,
+  canConfigure,
+  agentId,
+  data,
+  pieces,
+  onPieces,
+  engineField,
+}: {
+  t: AgentsDictionary;
+  pipeline: Engine;
+  canConfigure: boolean;
+  agentId: string | null;
+  data: ReturnType<typeof usePipelineData>;
+  pieces: PipelinePieces;
+  onPieces(next: Partial<PipelinePieces>): void;
+  engineField: EngineFieldState;
+}) {
   const voiceT = useDict(ptBRVoice, enVoice, esVoice);
   const locale = useLocale();
   // A latência medida do agente (fatia 5c). O agente novo não tem ligação: sem medida, sem leitura.
@@ -487,6 +573,7 @@ export function PipelineBlock({ t, pipeline, canConfigure, agentId, data, pieces
       onPieces={onPieces}
       brainModels={data.brainModels}
       latency={agentId ? latency.data : null}
+      engineField={engineField}
       {...(failed && { loadError: errorText(failed) })}
     />
   );
