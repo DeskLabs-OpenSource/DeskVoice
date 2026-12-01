@@ -92,6 +92,8 @@ const agents: AgentsDictionary = {
   pipelineVoiceNoSample: "sin muestra",
   pipelineVoiceListen: "Escuchar la muestra de {voice}",
   pipelineVoiceUse: "Usar {voice} en el Pipeline",
+  pipelineVoiceOffPipeline: "La voz {voice} de {provider} solo habla en una llamada con el Pipeline en el campo Motor. El motor de este agente es {engine}: al guardar, esta elección no se graba.",
+  pipelineVoiceUsePipeline: "Usar el Pipeline en este agente",
   /** A peça que falta escolher, dita ao salvar com o Motor no Pipeline (fatia 6b). */
   pipelineMissingPiece: { transcriber: "Elige la transcripción del Pipeline antes de guardar.", brain: "Elige el cerebro del Pipeline antes de guardar.", model: "Elige un modelo con precio para el cerebro del Pipeline antes de guardar.", voice: "Marca la voz del Pipeline antes de guardar." },
   pipelineVoiceSampleFailed: "La muestra no sonó: el navegador la rechazó o el proveedor no respondió.",

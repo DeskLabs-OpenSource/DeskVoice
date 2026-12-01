@@ -211,6 +211,10 @@ export const decideApproval = (app: Db, approvalId: string, decision: "approved"
 export interface FakeAri extends AriClient {
   /** Cada chamada REST feita, como `verbo argumento...`. */
   log: string[];
+  /** Cada variável lida do canal, como `canal nome`. */
+  reads: string[];
+  /** O que `getVariable` devolve, por nome; ausente vem vazio. */
+  variables: Record<string, string>;
   originated: OriginateParams[];
   emit(event: AriEvent): void;
   connect(): void;
@@ -229,11 +233,19 @@ export function fakeAri(): FakeAri {
   };
   const ari: FakeAri = {
     log: [],
+    reads: [],
+    variables: {},
     originated: [],
     endpoints: [],
     failing: false,
     hangup: (channelId, reason) => record(`hangup ${channelId}${reason ? ` ${reason}` : ""}`),
     setVariable: (channelId, name, value) => record(`set ${channelId} ${name}=${value}`),
+    // A leitura não entra em `log`, que é a lista dos comandos dados ao canal.
+    async getVariable(channelId, name) {
+      ari.reads.push(`${channelId} ${name}`);
+      if (ari.failing) throw new Error("ARI is down");
+      return ari.variables[name] ?? "";
+    },
     continueDialplan: (channelId, context, extension) => record(`continue ${channelId} ${context},${extension}`),
     async originate(params) {
       await record(`originate ${params.endpoint}`);

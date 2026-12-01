@@ -2,7 +2,7 @@
 // cérebros que conversam com os modelos com preço, as vozes da ElevenLabs com o rótulo e o Ouvir, a
 // linha sem chave, a voz sem amostra, o aviso da 9.1 confirmado e não confirmado, nos três idiomas.
 // Nada é baixado sem clique, e o bloco não tem o que salvar.
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import en from "../../../../i18n/en/agents";
@@ -14,8 +14,9 @@ import ptBR, { type AgentsDictionary } from "../../../../i18n/pt-BR/agents";
 import ptBRVoice, { type VoiceDictionary } from "../../../../i18n/pt-BR/voice";
 import { formatDateTime } from "../../../../ui/format";
 import type { Engine } from "../../../../ui/types";
-import { conversationalBrains, PipelinePanel, type PipelineBrainOption, type PipelinePanelProps, type PipelineSynthesizer, type PipelineTranscriber, type VoicesState } from "./pipeline-block";
-import { NO_PIECES } from "./pipeline-pieces";
+import { DRAFT_TAB, changedTabs, type AgentTab } from "./agent-tabs";
+import { choiceOnlyOnScreen, conversationalBrains, draftAfterSave, PipelinePanel, VoiceRows, type PipelineBrainOption, type PipelinePanelProps, type PipelineSynthesizer, type PipelineTranscriber, type VoicesState } from "./pipeline-block";
+import { NO_PIECES, pipelineToSave, type PipelinePieces } from "./pipeline-pieces";
 import { playSample } from "./voice-field";
 
 const PIPELINE: Engine = {
@@ -278,5 +279,118 @@ describe("playSample: o Ouvir nunca fica mudo sem dizer nada", () => {
     expect(failed).not.toHaveBeenCalled();
     await playSample(null, failed);
     expect(failed).toHaveBeenCalledTimes(1);
+  });
+});
+
+// DESA-589: a voz da ElevenLabs escolhida no bloco com o campo Motor fora do Pipeline não vai no salvar.
+describe("a voz do bloco com o campo Motor fora do Pipeline (DESA-589)", () => {
+  const BIA: PipelinePieces = { transcriber: "openai", brain: "openai", model: "com-preco", synthesizer: "elevenlabs", voiceId: "v-bia" };
+  const REALTIME = "OpenAI Realtime";
+  const off = (over: Partial<NonNullable<PipelinePanelProps["engineField"]>> = {}): NonNullable<PipelinePanelProps["engineField"]> => ({
+    pipelineOn: false,
+    engineLabel: REALTIME,
+    saved: null,
+    onUsePipeline: () => undefined,
+    ...over,
+  });
+  const noticeOf = (t: AgentsDictionary, voice = "Bia"): string => escaped(fill(t.pipelineVoiceOffPipeline, { voice, provider: "ElevenLabs", engine: REALTIME }));
+
+  it.each(DICTS)("T1 em %s: motor realtime e voz marcada no bloco: o aviso diz a voz e o motor, com o botão do Pipeline", (locale, t, voiceT) => {
+    const html = render({ pieces: BIA, engineField: off() }, [locale, t, voiceT]);
+    expect(html).toContain(noticeOf(t));
+    expect(html).toContain("OpenAI Realtime");
+    expect(html).toContain(escaped(t.pipelineVoiceUsePipeline));
+    // Junto da voz marcada, e só dela.
+    expect(html.match(/data-testid="pipeline-voice-off"/g)?.length).toBe(1);
+    const bia = html.indexOf(escaped(fill(t.pipelineVoiceUse, { voice: "Bia" })));
+    const ze = html.indexOf(escaped(fill(t.pipelineVoiceUse, { voice: "Zé" })));
+    const notice = html.indexOf('data-testid="pipeline-voice-off"');
+    expect(bia).toBeLessThan(notice);
+    expect(notice).toBeLessThan(ze);
+  });
+
+  it("T1: o aviso aparece antes do salvar, também quando a escolha mudou num agente que estava no Pipeline", () => {
+    const html = render({ pieces: { ...BIA, voiceId: "v-ze" }, engineField: off({ saved: BIA }) });
+    expect(html).toContain(noticeOf(ptBR, "Zé"));
+  });
+
+  it("T2: sem mudança no bloco, nenhum aviso: nenhuma voz marcada, a escolha igual à gravada, o Pipeline no campo Motor, ou sem o campo", () => {
+    const none = (over: Partial<PipelinePanelProps>): void => expect(render(over)).not.toContain('data-testid="pipeline-voice-off"');
+    none({ pieces: NO_PIECES, engineField: off() });
+    // Só o cérebro mudou num agente sem Pipeline: não há voz para avisar.
+    none({ pieces: { ...NO_PIECES, brain: "openai" }, engineField: off() });
+    none({ pieces: BIA, engineField: off({ saved: BIA }) });
+    none({ pieces: BIA, engineField: off({ pipelineOn: true }) });
+    none({ pieces: BIA, engineField: off({ pipelineOn: true, saved: { ...BIA, voiceId: "v-ze" } }) });
+    none({ pieces: BIA });
+    expect(choiceOnlyOnScreen(false, NO_PIECES, null)).toBe(false);
+    expect(choiceOnlyOnScreen(false, BIA, BIA)).toBe(false);
+    expect(choiceOnlyOnScreen(true, BIA, null)).toBe(false);
+    expect(choiceOnlyOnScreen(false, BIA, null)).toBe(true);
+    expect(choiceOnlyOnScreen(false, { ...BIA, voiceId: "v-ze" }, BIA)).toBe(true);
+  });
+
+  it("sem o Pipeline montado na organização, o aviso fica e o botão não aparece: o campo Motor também não o deixa escolher", () => {
+    const html = render({ pieces: BIA, engineField: off({ onUsePipeline: undefined }) });
+    expect(html).toContain(noticeOf(ptBR));
+    expect(html).not.toContain(escaped(ptBR.pipelineVoiceUsePipeline));
+  });
+
+  /** Os elementos da árvore, abrindo o aviso (sem estado); o Ouvir, com estado, fica fechado. */
+  const elements = (node: ReactNode): ReactElement<Record<string, unknown>>[] => {
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (!isValidElement<Record<string, unknown>>(node)) return [];
+    const own = typeof node.type === "function" && "offPipeline" in node.props ? elements((node.type as (props: unknown) => ReactNode)(node.props)) : [];
+    return [node, ...own, ...elements(node.props.children as ReactNode)];
+  };
+
+  it("T3: o botão só chama `onUsePipeline`: não salva, não chama a API", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.reject(new Error("a API não pode ser chamada")));
+    const onUsePipeline = vi.fn();
+    const onChoose = vi.fn();
+    const tree = VoiceRows({ t: ptBR, provider: "ElevenLabs", state: VOICES, choice: { chosen: "v-bia", onChoose, offPipeline: { engineLabel: REALTIME, onUsePipeline } } });
+    const buttons = elements(tree).filter((element) => typeof element.props.onClick === "function");
+    expect(buttons).toHaveLength(1);
+    const button = buttons[0] as ReactElement<{ type: string; onClick(): void }>;
+    // `type="button"`: dentro do formulário do agente, ele não envia.
+    expect(button.props.type).toBe("button");
+    button.props.onClick();
+    expect(onUsePipeline).toHaveBeenCalledTimes(1);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("T4: `pipelineToSave` segue igual: fora do Pipeline, num agente sem Pipeline, o salvar não leva `pipeline`", () => {
+    const data = { transcribers: [], brains: BRAINS, synthesizers: [ELEVENLABS] };
+    expect(pipelineToSave(false, BIA, null, data, MODELS)).toEqual({ unchanged: true });
+    expect(pipelineToSave(false, BIA, BIA, data, MODELS)).toEqual({ choice: null });
+  });
+
+  // O rascunho mínimo: os campos de `DRAFT_TAB`, e as peças.
+  type MiniDraft = { pipelineOn: boolean; pieces: PipelinePieces; voiceId: string };
+  const TABS = DRAFT_TAB as unknown as Record<keyof MiniDraft, AgentTab>;
+
+  it("T5: depois do salvar com motor realtime, as peças continuam no rascunho e a aba Agente continua marcada", () => {
+    const before: MiniDraft = { pipelineOn: false, pieces: BIA, voiceId: "marin" };
+    // O que o salvar devolve: `pipeline` nulo, as outras escolhas gravadas.
+    const stored: MiniDraft = { pipelineOn: false, pieces: NO_PIECES, voiceId: "marin" };
+    const after = draftAfterSave(stored, before, BIA, null);
+    expect(after.pieces).toEqual(BIA);
+    expect(after.voiceId).toBe("marin");
+    expect(changedTabs(after, stored, TABS)).toEqual(["agente"]);
+    // Com a escolha ainda só na tela, o aviso continua depois do salvar.
+    expect(render({ pieces: after.pieces, engineField: off() })).toContain(noticeOf(ptBR));
+  });
+
+  it("T5: sem escolha só na tela, o rascunho é o gravado, e a aba fica limpa", () => {
+    // Saindo do Pipeline sem mexer no bloco: o salvar grava `pipeline` nulo, e as peças de antes não voltam.
+    const leaving = draftAfterSave<MiniDraft>({ pipelineOn: false, pieces: NO_PIECES, voiceId: "" }, { pipelineOn: false, pieces: BIA, voiceId: "" }, BIA, BIA);
+    expect(leaving.pieces).toEqual(NO_PIECES);
+    // No Pipeline, o gravado vale.
+    const stored: MiniDraft = { pipelineOn: true, pieces: BIA, voiceId: "" };
+    const inPipeline = draftAfterSave(stored, { pipelineOn: true, pieces: { ...BIA, model: "" }, voiceId: "" }, BIA, null);
+    expect(inPipeline).toBe(stored);
+    expect(changedTabs(inPipeline, stored, TABS)).toEqual([]);
   });
 });

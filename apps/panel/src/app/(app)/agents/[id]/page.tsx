@@ -30,7 +30,7 @@ import { analysisPatch, toAnalysisDraft, type AnalysisDraft } from "./analysis-c
 import { AgentBrains } from "./brains";
 import { costCeilingCents, CostCeilingHint } from "./cost-ceiling";
 import { EngineField, newAgentEngine } from "./engine-field";
-import { PipelineBlock, usePipelineData } from "./pipeline-block";
+import { draftAfterSave, PipelineBlock, usePipelineData } from "./pipeline-block";
 import { NO_PIECES, pipelineMissing, piecesOf, pipelineToSave, shownPieces, type PipelinePieces } from "./pipeline-pieces";
 import { AgentTestsTab } from "./tests/tests-tab";
 import { PIPELINE_BLOCK_ID, VoiceField } from "./voice-field";
@@ -330,7 +330,9 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
       setSavedPipeline(storedChoice(saved));
       if (isNew) router.replace(`/agents/${saved.id}${tab === "agente" ? "" : `?aba=${tab}`}`);
       else {
-        setDraft(toDraft(saved));
+        // A voz escolhida no bloco com o campo Motor fora do Pipeline não foi gravada: ela fica na tela, e a aba
+        // continua marcada como não salva (DESA-589, C3).
+        setDraft(draftAfterSave(toDraft(saved), draft, pieces, savedPipeline));
         setSavedDraft(toDraft(saved));
       }
     });
@@ -481,7 +483,30 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             </Panel>
 
             {/* O Pipeline: as peças vão no salvar quando o campo Motor está nele (fatia 6b). */}
-            {pipelineEngine ? <PipelineBlock t={t} pipeline={pipelineEngine} canConfigure={canConfigure} agentId={isNew ? null : id} data={pipelineData} pieces={pieces} onPieces={setPieces} /> : null}
+            {pipelineEngine ? (
+              <PipelineBlock
+                t={t}
+                pipeline={pipelineEngine}
+                canConfigure={canConfigure}
+                agentId={isNew ? null : id}
+                data={pipelineData}
+                pieces={pieces}
+                onPieces={setPieces}
+                engineField={{
+                  pipelineOn: draft.pipelineOn,
+                  engineLabel: engine?.label ?? draft.engine,
+                  saved: savedPipeline,
+                  // O mesmo que escolher o Pipeline no campo Motor, que só deixa quando ele está montado. Não salva.
+                  onUsePipeline:
+                    missing === null
+                      ? () => {
+                          setPieceMissing("");
+                          set("pipelineOn", true);
+                        }
+                      : undefined,
+                }}
+              />
+            ) : null}
 
             <AgentBrains
               agentId={isNew ? null : id}

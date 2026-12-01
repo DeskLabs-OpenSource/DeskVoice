@@ -94,6 +94,20 @@ describe("cliente ARI", { timeout: 60_000 }, () => {
     });
   });
 
+  it("lê uma função do canal pela ARI (GET /channels/{id}/variable), e o erro dela vira exceção", async () => {
+    const { requests, client } = await fakeAsterisk((request) =>
+      request.url?.startsWith("/ari/channels/gone/") ? { status: 404, body: { message: "Channel not found" } } : { status: 200, body: { value: request.url?.includes("chan-2") ? "" : "[2001:db8::1]:5060" } },
+    );
+    expect(await client.getVariable("chan 1", "CHANNEL(pjsip,remote_addr)")).toBe("[2001:db8::1]:5060");
+    expect(await client.getVariable("chan-2", "CHANNEL(pjsip,remote_addr)")).toBe("");
+    await expect(client.getVariable("gone", "CHANNEL(pjsip,remote_addr)")).rejects.toThrow(/answered 404/);
+    expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
+      "GET /ari/channels/chan%201/variable?variable=CHANNEL%28pjsip%2Cremote_addr%29",
+      "GET /ari/channels/chan-2/variable?variable=CHANNEL%28pjsip%2Cremote_addr%29",
+      "GET /ari/channels/gone/variable?variable=CHANNEL%28pjsip%2Cremote_addr%29",
+    ]);
+  });
+
   it("erro da ARI vira exceção com o status; desligar canal que já sumiu não é erro", async () => {
     const { client } = await fakeAsterisk((request) => (request.method === "DELETE" ? { status: 404, body: { message: "Channel not found" } } : { status: 500, body: { message: "boom" } }));
     await expect(client.hangup("gone")).resolves.toBeUndefined();
