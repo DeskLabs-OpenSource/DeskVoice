@@ -34,7 +34,7 @@ export const DESKCOMM_NOTE_MAX = 4096;
  * - `no_crm`: o conector não é o `deskcomm` com o endereço do CRM. Nada é enviado;
  * - `no_conversation`: o CRM recusou abrir a conversa (sem canal, contato pessoal, número inválido);
  * - `no_whatsapp`: o CRM recusou abrir a conversa porque o número não tem WhatsApp (422 `numero_sem_whatsapp`);
- * - `channel_unavailable`: o canal escolhido no conector está desligado ou fora do ar (409). Repete;
+ * - `channel_unavailable`: o canal escolhido no conector, ou todos os canais quando nenhum foi escolhido, está desligado ou fora do ar (409). Repete;
  * - `rate_limited`: o teto de escrita do token no CRM (429). Repete;
  * - `http`: o CRM respondeu com erro (o `status` vai junto);
  * - `timeout`: o CRM não respondeu no prazo;
