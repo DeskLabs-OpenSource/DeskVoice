@@ -679,6 +679,27 @@ export function Timeline({
           ),
         };
       }
+      case "crm_note_sent":
+        return { ...base, tone: "ok", icon: CheckCircle, body: <Quiet>{fill(e.crm_note_sent, { status: String(p.status) })}</Quiet> };
+      case "crm_note_failed": {
+        // O resumo como nota no CRM (#330, fatia 3): o motivo no vocabulário fechado, e se a fila tenta de novo.
+        const code = text(p.reason);
+        const known = Object.hasOwn(e.crm_note_failed_reasons, code) ? e.crm_note_failed_reasons[code] : undefined;
+        const attempt = { attempt: String(p.attempt) };
+        const final = ["no_crm", "no_conversation", "uncertain", "off", "erased", "no_number"].includes(code);
+        const next = final ? null : p.retrying === true ? fill(e.crm_note_failed_retrying, attempt) : fill(e.crm_note_failed_gave_up, attempt);
+        return {
+          ...base,
+          tone: "fail",
+          icon: XCircle,
+          body: (
+            <Card tone="fail" title={e.crm_note_failed}>
+              <p className="text-muted">{known ? fill(known, { status: String(p.status) }) : code}</p>
+              {next ? <p className="text-[0.87rem] text-muted">{next}</p> : null}
+            </Card>
+          ),
+        };
+      }
       case "caller_unanswered": {
         // A guarda contra o silêncio agiu: o ruído escondeu do provedor o fim da fala de quem ligou.
         const said = p.action === "asked_to_repeat" ? e.caller_unanswered.asked_to_repeat : e.caller_unanswered.turn_closed;

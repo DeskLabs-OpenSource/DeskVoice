@@ -1129,3 +1129,24 @@ describe("costs", () => {
     expect(nextDay.byEngine.find((row) => row.engine === "openai-realtime")).toMatchObject({ callSeconds: 0 });
   });
 });
+
+describe("o resumo da ligação como nota no CRM (issue 330, fatia 3)", () => {
+  it("só liga com o conector deskcomm apontando para o CRM, e desliga sempre", async () => {
+    const own = await createOrganization(panel.app, "rules nota no crm");
+    const cookie = (await createUser(panel.app, own, "owner")).cookie;
+    const put = (key: string, value: unknown) => call(putSetting, { method: "PUT", cookie, params: { key }, body: { value } });
+
+    // Sem conector, e com o conector no formato antigo (sem o endereço do CRM): a opção diria "ligado" e nada sairia.
+    expect(refusalOf(await put("deskcomm.call_note", true))).toEqual([409, "crm_connector_required"]);
+    await put("whatsapp.connector", { type: "deskcomm", url: "https://intermediario.example.test/wa", token: "legado" });
+    expect(refusalOf(await put("deskcomm.call_note", true))).toEqual([409, "crm_connector_required"]);
+    expect((await put("deskcomm.call_note", false)).data).toEqual({ key: "deskcomm.call_note", value: false });
+
+    await put("whatsapp.connector", { type: "deskcomm", url: "https://crm.example.test", crmUrl: "https://crm.example.test", token: "dsk_do-crm" });
+    expect((await put("deskcomm.call_note", true)).data).toEqual({ key: "deskcomm.call_note", value: true });
+    expect((await call(getSetting, { cookie, params: { key: "deskcomm.call_note" } })).data).toEqual({ key: "deskcomm.call_note", value: true });
+    // Quem só opera lê, e não muda.
+    const viewer = await createUser(panel.app, own, "operator");
+    expect((await call(putSetting, { method: "PUT", cookie: viewer.cookie, params: { key: "deskcomm.call_note" }, body: { value: false } })).status).toBe(403);
+  });
+});
