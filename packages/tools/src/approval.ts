@@ -12,6 +12,8 @@ export interface ApprovalRequest {
   say: string;
   /** A ferramenta que pede, quando não é o `request_approval`: vai no `approval_requested`, para ela contar os próprios pedidos. */
   tool?: string;
+  /** O teto de pedidos que este pedido gasta, quando ele é dividido entre ferramentas (o das MCP): vai no `approval_requested`. */
+  budget?: string;
 }
 
 export interface ApprovalAnswer {
@@ -54,7 +56,7 @@ export async function askApproval(ctx: ToolContext, request: ApprovalRequest): P
     ctx.q,
     ctx.callId,
     "approval_requested",
-    { approvalId: approval.id, question: request.question, context: request.context, defaultOnTimeout: request.defaultOnTimeout, expiresAt: expiresAt.toISOString(), ...(request.tool !== undefined && { tool: request.tool }), ...(withheld.length > 0 && { withheld }) },
+    { approvalId: approval.id, question: request.question, context: request.context, defaultOnTimeout: request.defaultOnTimeout, expiresAt: expiresAt.toISOString(), ...(request.tool !== undefined && { tool: request.tool }), ...(request.budget !== undefined && { budget: request.budget }), ...(withheld.length > 0 && { withheld }) },
     ctx.clock.now(),
   );
   ctx.say(request.say);

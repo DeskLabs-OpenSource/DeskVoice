@@ -6,6 +6,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface InboundRoute {
   organizationId: string;
   trunkId: string;
+  /** O modo da linha: a de registro grava de onde vieram as ligações (`inbound-seen.ts` no processo de voz). */
+  authMode: "register" | "ip";
   phoneNumberId: string | null;
   agentId: string | null;
 }
@@ -22,7 +24,7 @@ export async function resolveInboundRoute(db: Db, trunkId: string, dialedE164: s
   return withSystem(db, async (q) => {
     // Id que não é uuid faria a consulta lançar erro de conversão; para o roteamento é só "não existe".
     if (!UUID.test(trunkId)) return null;
-    const trunk = await q.one<{ organization_id: string }>("select organization_id from trunks where id = $1", [trunkId]);
+    const trunk = await q.one<{ organization_id: string; auth_mode: "register" | "ip" }>("select organization_id, auth_mode from trunks where id = $1", [trunkId]);
     if (!trunk) return null;
 
     const numbers =
@@ -37,7 +39,7 @@ export async function resolveInboundRoute(db: Db, trunkId: string, dialedE164: s
             [trunk.organization_id, dialedE164],
           );
     const number = numbers.length === 1 ? numbers[0] : undefined;
-    return { organizationId: trunk.organization_id, trunkId, phoneNumberId: number?.id ?? null, agentId: number?.agent_id ?? null };
+    return { organizationId: trunk.organization_id, trunkId, authMode: trunk.auth_mode, phoneNumberId: number?.id ?? null, agentId: number?.agent_id ?? null };
   });
 }
 

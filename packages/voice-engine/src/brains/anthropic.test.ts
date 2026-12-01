@@ -161,6 +161,10 @@ describe("brains/anthropic: lista de modelos", () => {
     [529, { type: "error", error: { type: "overloaded_error" } }, "provider_error"],
     [404, { type: "error", error: { type: "not_found_error" } }, "unexpected_response"],
     [400, { type: "error", error: { type: "invalid_request_error" } }, "unexpected_response"],
+    // A resposta real de uma conta sem saldo (01/12/2026): 400, e só o texto diz que é crédito.
+    [400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }, "no_credit"],
+    [400, { type: "error", error: { type: "invalid_request_error", message: "max_tokens: field required" } }, "unexpected_response"],
+    [429, { type: "error", error: { type: "rate_limit_error", message: "Your credit balance is too low" } }, "rate_limited"],
   ] as const)("status %i com %j é %s", async (status, body, failure) => {
     const { fetch } = fakeFetch({ status, body });
     expect(await brain.listModels(KEY, { fetch, today: TODAY })).toEqual({ ok: false, failure, status });
@@ -670,6 +674,16 @@ describe("brains/anthropic: chat em streaming", () => {
       ["error", failure, status],
     ]);
     expect(JSON.stringify(got.events)).not.toContain(CHAT_KEY);
+  });
+
+  it("7b. a conta sem saldo (400 invalid_request_error, só o texto diz) vira no_credit, como na ligação de 01/12", async () => {
+    const fake = await chatServer((_req, res) => res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } })));
+    const got = collectChat(openChat(fake));
+    await got.ended;
+    expect(got.events).toEqual([
+      ["usage", {}, false],
+      ["error", "no_credit", 400],
+    ]);
   });
 
   it("8. SSE quebrado vira error(unexpected_response, 200), sem lançar", async () => {

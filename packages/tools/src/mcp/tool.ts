@@ -4,7 +4,7 @@ import { defineTool } from "../define-tool";
 import { SafeFetchTimeoutError } from "../net/safe-fetch";
 import { MAX_CALL_WEBHOOK_PER_CALL } from "../run-tool";
 import { unknownMessage } from "../tools/call_webhook";
-import type { Tool } from "../types";
+import type { Tool, ToolContext, ToolResult } from "../types";
 import { callTool, type McpNet } from "./client";
 import { inputSchemaToZod, isSupportedToolName, mcpToolName } from "./schema";
 import type { RegisteredMcpServer } from "./servers";
@@ -30,6 +30,88 @@ export const MCP_APPROVAL_WAIT_LINES: Readonly<Record<SpokenLanguage, string>> =
   en: "One moment, please. I'm checking this with someone on the team.",
   es: "Un momento, por favor. Estoy confirmando esto con un responsable.",
 };
+
+/**
+ * Pedidos de aprovação das ferramentas MCP por ligação, somando todos os servidores (decisão B de
+ * 29/11, DESA-358). Conta o pedido, e não o envio: cada pedido avisa a equipe, mesmo o que é negado ou
+ * vence. É à parte do `request_approval` e do `send_whatsapp`, e à parte do teto de chamadas do
+ * servidor, que volta na negativa porque nada saiu para ele.
+ */
+export const MAX_MCP_APPROVALS_PER_CALL = 3;
+/** A marca que o `approval_requested` de uma ferramenta MCP leva, para a conta acima. */
+export const MCP_APPROVAL_BUDGET = "mcp:aprovacao";
+
+/**
+ * O que o agente diz a quem está na linha quando o teto de pedidos acabou. O modelo recebe a frase
+ * pronta, já no idioma do agente, e não um texto para traduzir.
+ */
+export const MCP_APPROVAL_CAP_LINES: Readonly<Record<SpokenLanguage, string>> = {
+  "pt-BR": `Já pedi confirmação ${MAX_MCP_APPROVALS_PER_CALL} vezes nesta ligação e não peço de novo. Posso ajudar de outra forma?`,
+  en: `I've already asked for confirmation ${MAX_MCP_APPROVALS_PER_CALL} times on this call, and I won't ask again. Can I help in another way?`,
+  es: `Ya pedí confirmación ${MAX_MCP_APPROVALS_PER_CALL} veces en esta llamada y no la pido de nuevo. ¿Puedo ayudarle de otra forma?`,
+};
+
+const FORGET_AFTER_MS = 60_000;
+
+interface CallApprovals {
+  tail: Promise<unknown>;
+  queued: number;
+  /**
+   * Pedidos da ligação, lidos do banco uma vez quando a entrada nasce e somados na memória depois,
+   * como o `takeSlot` do `runTool`. `null` até a primeira reserva ler o banco.
+   */
+  asked: number | null;
+  lastAt: number;
+}
+const approvalsByCall = new Map<string, CallApprovals>();
+
+/**
+ * Reserva uma vaga de pedido, uma reserva de cada vez por ligação: o modelo pode chamar várias
+ * ferramentas em paralelo, e a primeira reserva de uma entrada lê o banco, com `await` no meio. Sem a
+ * fila, duas reservas leriam a mesma contagem e passariam juntas. Só a reserva entra na fila, e não a
+ * espera de até 2 minutos pela resposta.
+ *
+ * Depois da leitura, a conta é só da memória: o `approval_requested` de quem acabou de reservar ainda
+ * não está no banco quando a reserva seguinte conta. A entrada só é esquecida parada há um minuto
+ * desde a última reserva, e o `askApproval` grava o pedido antes de esperar a resposta: aí o banco já
+ * tem todos os pedidos dela. A vaga reservada fica gasta, aprovada, negada ou vencida.
+ */
+function reserveApproval(ctx: ToolContext): Promise<boolean> {
+  const now = ctx.clock.now().getTime();
+  for (const [callId, entry] of approvalsByCall) {
+    if (callId !== ctx.callId && entry.queued === 0 && now - entry.lastAt >= FORGET_AFTER_MS) approvalsByCall.delete(callId);
+  }
+  const entry = approvalsByCall.get(ctx.callId) ?? { tail: Promise.resolve(), queued: 0, asked: null, lastAt: now };
+  approvalsByCall.set(ctx.callId, entry);
+  entry.queued += 1;
+  const result = entry.tail.then(async () => {
+    if (entry.asked === null) {
+      const recorded = await ctx.q.one<{ count: string }>(
+        "select count(*) as count from call_events where call_id = $1 and kind = 'approval_requested' and payload->>'budget' = $2",
+        [ctx.callId, MCP_APPROVAL_BUDGET],
+      );
+      entry.asked = Number(recorded?.count ?? 0);
+    }
+    if (entry.asked >= MAX_MCP_APPROVALS_PER_CALL) return false;
+    entry.asked += 1;
+    return true;
+  });
+  entry.tail = result
+    .catch(() => undefined)
+    .finally(() => {
+      entry.queued -= 1;
+      entry.lastAt = ctx.clock.now().getTime();
+    });
+  return result;
+}
+
+function approvalCapReached(ctx: ToolContext, label: string): ToolResult {
+  return {
+    ok: false,
+    noEffect: true,
+    message: `Nada foi pedido à equipe e o servidor "${label}" NÃO foi chamado: nesta ligação já pedi confirmação ${MAX_MCP_APPROVALS_PER_CALL} vezes para ferramentas externas, e não peço de novo. Diga à pessoa, com estas palavras: "${MCP_APPROVAL_CAP_LINES[spokenLanguageOf(ctx.language)]}" Não tente de novo nesta ligação.`,
+  };
+}
 
 /** O teto que as ferramentas de um servidor dividem: um para as que escrevem, outro para as que só leem. */
 export function mcpBudget(slug: string, writes: boolean): { key: string; max: number } {
@@ -59,6 +141,7 @@ export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}): Tool[] 
         server: server.slug,
         async run(input, ctx) {
           if (snapshot.needsApproval) {
+            if (!(await reserveApproval(ctx))) return approvalCapReached(ctx, server.label);
             // O que vale sem resposta é do operador, nunca do modelo: quem está na linha conversa com
             // o modelo e poderia pedir "se ninguém responder, pode seguir".
             const defaultOnTimeout = await operatorDefaultOnTimeout(ctx);
@@ -70,9 +153,10 @@ export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}): Tool[] 
               timeoutSeconds: MCP_APPROVAL_TIMEOUT_SECONDS,
               say: MCP_APPROVAL_WAIT_LINES[spokenLanguageOf(ctx.language)],
               tool: mcpToolName(server.slug, snapshot.name),
+              budget: MCP_APPROVAL_BUDGET,
             });
             if (answer.decision !== "approved") {
-              // Nada saiu para o servidor: a vaga do teto volta.
+              // Nada saiu para o servidor: a vaga de chamadas dele volta. A do pedido, não (`reserveApproval`).
               return {
                 ok: false,
                 noEffect: true,
