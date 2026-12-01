@@ -34,6 +34,7 @@ export const DRAFT_TAB = {
   // "Cérebros deste agente" fica inteiro na aba Agente na fatia 1; quem lê a ligação muda de aba na fatia 2.
   analysis: "agente",
   tools: "ferramentas",
+  allowedWebhooks: "ferramentas",
   transferTo: "ferramentas",
   transferReturns: "ferramentas",
   handoffTargets: "ferramentas",

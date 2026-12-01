@@ -27,6 +27,7 @@ import type { Agent, Analyst, DropFollowUp, Engine, ListeningEnvironment, McpSer
 import { readVocabulary, vocabularyCountText, vocabularyErrorText } from "../../../../ui/vocabulary";
 import { agentTabs, changedTabs, DRAFT_TAB, FORM_TABS, hiddenTabOf, parseAgentTab, type AgentTab } from "./agent-tabs";
 import { analysisPatch, toAnalysisDraft, type AnalysisDraft } from "./analysis-choice";
+import { allowedWebhooksPatch, webhookChoices } from "./allowed-webhooks";
 import { AgentBrains } from "./brains";
 import { costCeilingCents, CostCeilingHint } from "./cost-ceiling";
 import { EngineField, newAgentEngine } from "./engine-field";
@@ -47,6 +48,8 @@ interface Draft {
   voiceId: string;
   language: string;
   tools: string[];
+  /** As integrações que o `call_webhook` pode chamar, pelo nome; vazia de fábrica. */
+  allowedWebhooks: string[];
   transferTo: string;
   /** Ninguém atendeu a transferência: a ligação volta para o agente. Ligada de fábrica. */
   transferReturns: boolean;
@@ -76,7 +79,7 @@ interface Draft {
   pieces: PipelinePieces;
 }
 
-const BLANK: Draft = { name: "", roleLabel: "", greeting: "", instructions: "", engine: "", voiceId: "", language: "pt-BR", tools: [], transferTo: "", transferReturns: true, callerIdleGuard: true, maxMinutes: "10", costCeiling: "5.00", enabled: true, followUpOwner: "", listeningEnvironment: "normal", vocabulary: "", handoffTargets: [], dropFollowUp: "off", dropFollowUpMessage: "", analystId: "", analysis: { kind: "organization" }, pipelineOn: false, pieces: NO_PIECES };
+const BLANK: Draft = { name: "", roleLabel: "", greeting: "", instructions: "", engine: "", voiceId: "", language: "pt-BR", tools: [], allowedWebhooks: [], transferTo: "", transferReturns: true, callerIdleGuard: true, maxMinutes: "10", costCeiling: "5.00", enabled: true, followUpOwner: "", listeningEnvironment: "normal", vocabulary: "", handoffTargets: [], dropFollowUp: "off", dropFollowUpMessage: "", analystId: "", analysis: { kind: "organization" }, pipelineOn: false, pieces: NO_PIECES };
 
 // Todo campo do rascunho tem a aba dele: um campo novo sem aba não compila.
 const DRAFT_TABS: Record<keyof Draft, AgentTab> = DRAFT_TAB;
@@ -99,6 +102,7 @@ const toDraft = (agent: AgentWithBrain): Draft => ({
   voiceId: agent.voiceId ?? "",
   language: agent.language,
   tools: agent.tools,
+  allowedWebhooks: agent.allowedWebhooks ?? [],
   transferTo: formatPhone(agent.transferTo),
   transferReturns: agent.transferReturnsToAgent ?? true,
   callerIdleGuard: agent.callerIdleGuard ?? true,
@@ -137,6 +141,9 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   const agent = useApi<AgentWithBrain>(isNew ? null : `/agents/${id}`);
   const engines = useApi<Engine[]>("/engines");
   const tools = useApi<ToolInfo[]>("/tools");
+  // As integrações da central, para "Integrações que este agente pode chamar" (só os nomes).
+  const centralHooks = useApi<Setting<Array<{ name: string }> | null>>("/settings/webhooks.allowed");
+  const centralNames = centralHooks.data ? (centralHooks.data.value ?? []).map((hook) => hook.name) : undefined;
   // As ferramentas dos servidores MCP liberadas em Integrações. A lista é só de quem administra.
   const mcpServers = useApi<McpServer[]>(canConfigure ? "/mcp-servers" : null);
   const owners = useApi<Person[]>("/follow-ups/owners");
@@ -322,6 +329,8 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         analystId: draft.analystId === "" ? null : draft.analystId,
         ...analysisPatch(draft.analysis, savedAnalysis, acceptUnmeasured),
         ...("choice" in toSave && { pipeline: toSave.choice }),
+        // Sem mudança, o campo não vai e a rota mantém a lista; com mudança, só os nomes que a central ainda tem.
+        ...allowedWebhooksPatch(draft.allowedWebhooks, savedDraft?.allowedWebhooks ?? null, centralNames, isNew),
       };
       const saved = await api<AgentWithBrain>(isNew ? "/agents" : `/agents/${id}`, { method: isNew ? "POST" : "PATCH", body });
       setSavedEnvironment(saved.listeningEnvironment ?? "normal");
@@ -545,6 +554,37 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
                   );
                 })}
               </ul>
+            {/* Com `call_webhook` marcado: as integrações da central que este agente pode chamar (vazia de fábrica). */}
+            {draft.tools.includes("call_webhook") && centralNames ? (
+              <fieldset className="mt-4 grid gap-1" data-testid="agent-allowed-webhooks">
+                <legend className="mb-1 px-3 text-[0.87rem] font-bold text-muted">{t.webhooksAllowed}</legend>
+                <p className="px-3 text-[0.87rem] text-muted">{t.webhooksAllowedLead}</p>
+                {centralNames.length === 0 ? (
+                  <p className="px-3 text-[0.87rem] text-muted">
+                    {t.webhooksAllowedEmpty}{" "}
+                    <Link href="/settings/integrations" className="font-bold underline underline-offset-4">
+                      {t.webhooksAllowedLink}
+                    </Link>
+                  </p>
+                ) : (
+                  <ul className="grid gap-1" aria-label={t.webhooksAllowed}>
+                    {webhookChoices(centralNames, draft.allowedWebhooks).map(({ name, checked }) => (
+                      <li key={name}>
+                        <label className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-sm px-3 py-2.5 transition-colors duration-[120ms] hover:bg-sunken has-checked:bg-sunken">
+                          <input
+                            type="checkbox"
+                            className="mt-1 size-4 accent-(--dv-accent)"
+                            checked={checked}
+                            onChange={() => set("allowedWebhooks", checked ? draft.allowedWebhooks.filter((item) => item !== name) : [...draft.allowedWebhooks, name])}
+                          />
+                          <span className="data font-medium">{name}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </fieldset>
+            ) : null}
             {/* Agrupadas pelo servidor; nenhuma vem marcada: cada agente escolhe as suas. */}
             {mcpServers.data?.map((server) => {
               const offered = server.tools.filter((tool) => tool.allowed && tool.supported);
