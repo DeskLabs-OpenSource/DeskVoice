@@ -60,6 +60,14 @@ async function fakeAsterisk(respond: (request: Recorded) => { status: number; bo
   return { requests, sockets, upgrades, delays, client };
 }
 
+describe("dialString", () => {
+  it("tira o + por padrão e mantém o E.164 inteiro na linha que pede (#675)", () => {
+    expect(dialString("+5531999998888", "t1")).toBe("PJSIP/5531999998888@trunk-t1");
+    expect(dialString("+5531999998888", "t1", { keepPlus: false })).toBe("PJSIP/5531999998888@trunk-t1");
+    expect(dialString("+5531999998888", "t1", { keepPlus: true })).toBe("PJSIP/+5531999998888@trunk-t1");
+  });
+});
+
 describe("cliente ARI", { timeout: 60_000 }, () => {
   it("fala REST com autenticação básica e a forma que a ARI espera", async () => {
     const { requests, client } = await fakeAsterisk((request) => (request.method === "GET" ? { status: 200, body: [{ resource: "trunk-a", state: "online", technology: "PJSIP" }] } : { status: 204 }));
