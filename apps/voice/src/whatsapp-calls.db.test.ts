@@ -347,6 +347,96 @@ describe("ligação pelo WhatsApp: organização suspensa", { timeout: 60_000 },
   });
 });
 
+// DESA-591: em 30/11 o áudio de quem liga parou de chegar, a conversa recebeu só o silêncio que o
+// transporte inventa nas pausas, e nada ficou registrado. Agora a ligação grava `caller_audio_missing`.
+describe("ligação pelo WhatsApp: terminou sem nenhum som de quem ligou", { timeout: 60_000 }, () => {
+  /** Atende, diz `connected`, deixa quem ligou mandar `send`, e quem ligou desliga `ms` depois do `connected`. */
+  async function talked(label: string, ms: number, send: (call: FakeCall) => Promise<void> = async () => undefined) {
+    const { organizationId, ring } = await connected(label);
+    const call = ring();
+    const callId = await answeredCall(organizationId);
+    // O relógio anda até `ms` depois de o `connected` sair do WaCalls: a espera do primeiro pedaço também conta.
+    const from = time.now();
+    wacalls.connectMedia(call);
+    await pump(() => (call.leg?.received.length ?? 0) >= 1, "the first frame");
+    await send(call);
+    time.advance(from + ms - time.now());
+    wacalls.hangUp(call);
+    await waitFor(async () => (await callOf(app, callId)).status === "completed", "the call to close");
+    return { callId, call };
+  }
+  /** Quem ligou manda estes pedaços, e cada um atravessa antes do seguinte. */
+  const speak = (frames: Buffer[]) => async (call: FakeCall) => {
+    const before = engine.audioBytes;
+    for (const frame of frames) wacalls.speak(call, frame);
+    await waitFor(() => engine.audioBytes - before >= frames.reduce((sum, frame) => sum + frame.length / 2, 0), "the caller frames");
+  };
+  const missing = async (callId: string) => (await eventsOf(app, callId)).filter((event) => event.kind === "caller_audio_missing");
+
+  it("nada chegou por mais de 10 s: grava o evento, mesmo com a conversa recebendo silêncio inventado o tempo todo", async () => {
+    const { callId } = await talked("wa-audio-nothing", 12_000);
+    expect(engine.audioBytes).toBeGreaterThan(0);
+    expect(await waitFor(async () => ((await missing(callId)).length > 0 ? missing(callId) : null), "the event")).toEqual([
+      { kind: "caller_audio_missing", payload: { channel: "whatsapp", messages: 0, samples: 0, connectedSeconds: 12 } },
+    ]);
+  });
+
+  it("só zeros chegaram por mais de 10 s: grava o evento com o que chegou", async () => {
+    const { callId } = await talked("wa-audio-zeros", 11_000, speak([Buffer.alloc(640), Buffer.alloc(640)]));
+    expect(await waitFor(async () => ((await missing(callId)).length > 0 ? missing(callId) : null), "the event")).toEqual([
+      { kind: "caller_audio_missing", payload: { channel: "whatsapp", messages: 2, samples: 640, connectedSeconds: 11 } },
+    ]);
+  });
+
+  it("uma amostra diferente de zero, e nada mais, por mais de 10 s: sem evento", async () => {
+    const one = Buffer.alloc(640);
+    one.writeInt16LE(-1, 300);
+    const { callId } = await talked("wa-audio-one-sample", 20_000, speak([Buffer.alloc(640), one]));
+    await settled(callId);
+    expect(await missing(callId)).toEqual([]);
+  });
+
+  it("menos de 10 s conectada, sem som nenhum: sem evento", async () => {
+    const { callId } = await talked("wa-audio-short", 9_980);
+    await settled(callId);
+    expect(await missing(callId)).toEqual([]);
+  });
+
+  it("o connected nunca veio: sem evento, por mais tempo que a ligação dure", async () => {
+    const { organizationId, ring } = await connected("wa-audio-never-connected");
+    const call = ring();
+    const callId = await answeredCall(organizationId);
+    time.advance(30_000);
+    wacalls.hangUp(call);
+    await waitFor(async () => (await callOf(app, callId)).status === "completed", "the call to close");
+    await settled(callId);
+    expect(await missing(callId)).toEqual([]);
+  });
+
+  it("a fala de indisponível, sem som de quem ligou por mais de 10 s: sem evento (ela não espera ouvir ninguém)", async () => {
+    const { organizationId, ring } = await connected("wa-audio-unavailable");
+    await withSystem(app, (q) => q.exec("update organizations set suspended_at = now(), suspended_reason = 'DESA-591' where id = $1", [organizationId]));
+    const call = ring();
+    const [refused] = await waitFor(async () => {
+      const rows = await callsOf(app, organizationId);
+      return rows.length > 0 ? rows : null;
+    }, "the refused call");
+    await waitFor(() => callPaths(call).includes("POST accept"), "the call to be answered");
+    wacalls.connectMedia(call);
+    await pump(() => (call.leg?.received.length ?? 0) >= 1, "the first frame");
+    time.advance(12_000);
+    await pump(() => call.status === "ended", "the DELETE after the notice");
+    await settled(refused?.id ?? "");
+    expect(await missing(refused?.id ?? "")).toEqual([]);
+  });
+});
+
+/** Dá tempo a um evento que não deveria vir: o registro é assíncrono depois de a perna ser solta. */
+async function settled(callId: string): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(callId).not.toBe("");
+}
+
 // O teto de gasto do mês (R8, fatia 7c): a mesma recusa da organização suspensa, com `spend_cap_reached`,
 // o teto no evento e um aviso no painel. As outras três portas estão em `spend-cap.db.test.ts`.
 describe("ligação pelo WhatsApp: teto de gasto do mês", { timeout: 60_000 }, () => {
