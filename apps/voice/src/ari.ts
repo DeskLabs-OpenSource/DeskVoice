@@ -37,6 +37,7 @@ export type AriChannel = NonNullable<AriEvent["channel"]>;
 
 const endpointsSchema = z.array(z.object({ resource: z.string(), state: z.string().optional() }));
 export type AriEndpoint = z.infer<typeof endpointsSchema>[number];
+const variableSchema = z.object({ value: z.string().optional() });
 
 export interface OriginateParams {
   /** Ex.: `PJSIP/5531999998888@trunk-<id>`. */
@@ -53,6 +54,8 @@ export interface AriClient {
   /** `busy` faz quem ligou receber sinal de ocupado em vez de um desligamento comum. */
   hangup(channelId: string, reason?: "busy"): Promise<void>;
   setVariable(channelId: string, name: string, value: string): Promise<void>;
+  /** Lê uma variável ou função do canal (`CHANNEL(pjsip,remote_addr)`); vazia vem como `""`. */
+  getVariable(channelId: string, name: string): Promise<string>;
   /** Devolve ao dialplan um canal que está na Stasis. */
   continueDialplan(channelId: string, context: string, extension: string, priority?: number): Promise<void>;
   originate(params: OriginateParams): Promise<void>;
@@ -167,6 +170,10 @@ export function createAriClient(options: AriClientOptions): AriClient {
     },
     async setVariable(channelId, name, value) {
       await request("POST", `/channels/${encodeURIComponent(channelId)}/variable`, { variable: name, value });
+    },
+    async getVariable(channelId, name) {
+      const answer = variableSchema.parse(await request("GET", `/channels/${encodeURIComponent(channelId)}/variable`, { variable: name }));
+      return answer.value ?? "";
     },
     async continueDialplan(channelId, context, extension, priority = 1) {
       await request("POST", `/channels/${encodeURIComponent(channelId)}/continue`, {}, { context, extension, priority });

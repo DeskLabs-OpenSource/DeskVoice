@@ -1,4 +1,5 @@
 import { inboundFilterOn } from "@deskvoice/core/inbound-filter";
+import { inAllowedList, inboundSeenOf, recentInboundSeen } from "@deskvoice/core/inbound-seen";
 import type { Trunk } from "./types";
 
 /**
@@ -64,4 +65,36 @@ export function allowedView(trunk: Pick<Trunk, "authMode" | "inboundFilter" | "s
   const inServer = filterOff(trunk, hostIsName);
   if (on) return { label: "allowed", value: inServer ? "allowedEmpty" : "allowedNone", others: false, warning: null };
   return inServer ? { label: "allowed", value: "allowedAny", others: false, warning: "filterSwitchedOffEmpty" } : { label: "allowed", value: "allowedNone", others: false, warning: "filterSwitchedOffPending" };
+}
+
+/** O bloco "Ligações recebidas nos últimos 30 dias, por endereço" da linha por registro. */
+export interface SeenView {
+  /** Da ligação mais recente para a mais antiga, cada endereço marcado na lista do filtro ou fora dela. */
+  rows: Array<{ address: string; calls: number; at: string; inList: boolean }>;
+  /** A frase de conclusão, só com o filtro desligado e a lista com endereços. */
+  conclusion: null | { kind: "seenAllInList" } | { kind: "seenSomeOutside"; addresses: string[] } | { kind: "seenNone" };
+}
+
+/**
+ * De onde vieram as ligações da linha por registro nos últimos 30 dias, conferido contra a lista
+ * que o filtro aceitaria (`inboundAllowed`). A frase só sai com o filtro desligado e a lista com
+ * endereços: com a lista vazia (nome que nunca resolveu) vale o aviso que a tela já mostra, e com o
+ * filtro ligado a central já recusa o que vem de fora. Nenhuma frase inclui endereço sozinha.
+ *
+ * | filtro    | lista         | ligações vistas    | frase           |
+ * |-----------|---------------|--------------------|-----------------|
+ * | desligado | com endereços | todas na lista (≥1)| seenAllInList   |
+ * | desligado | com endereços | alguma fora        | seenSomeOutside |
+ * | desligado | com endereços | nenhuma            | seenNone        |
+ * | desligado | vazia         | qualquer           | nenhuma         |
+ * | ligado    | qualquer      | qualquer           | nenhuma         |
+ */
+export function seenView(trunk: Pick<Trunk, "authMode" | "inboundFilter" | "inboundAllowed" | "inboundSeen">, now: Date): SeenView | null {
+  if (trunk.authMode !== "register") return null;
+  const allowed = trunk.inboundAllowed ?? [];
+  const rows = recentInboundSeen(inboundSeenOf(trunk.inboundSeen), now).map((entry) => ({ ...entry, inList: inAllowedList(entry.address, allowed) }));
+  if (inboundFilterOn(trunk) || allowed.length === 0) return { rows, conclusion: null };
+  if (rows.length === 0) return { rows, conclusion: { kind: "seenNone" } };
+  const outside = rows.filter((row) => !row.inList).map((row) => row.address);
+  return { rows, conclusion: outside.length === 0 ? { kind: "seenAllInList" } : { kind: "seenSomeOutside", addresses: outside } };
 }
