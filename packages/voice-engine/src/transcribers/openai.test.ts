@@ -155,6 +155,80 @@ describe("transcrição da OpenAI em streaming (fatia 6, peça provisória)", ()
     await session.close();
   });
 
+  describe("o eco do vocabulário (DESA-588)", () => {
+    const ECHO_CONFIG = { language: "pt-BR", vocabulary: ["Helena", "Clínica Aurélia", "botox", "Dra. Camila Duarte", "preenchimento labial"] };
+
+    /** Uns 2 s de ruído, PCM16 a 8 kHz, de um gerador com semente: o áudio ambíguo que faz o modelo ecoar. */
+    function noise(seed: number): Buffer[] {
+      let state = seed;
+      const chunks: Buffer[] = [];
+      for (let chunk = 0; chunk < 100; chunk++) {
+        const pcm = Buffer.alloc(320);
+        for (let i = 0; i < 160; i++) {
+          state = (state * 1_103_515_245 + 12_345) % 2 ** 31;
+          pcm.writeInt16LE((state % 1200) - 600, i * 2);
+        }
+        chunks.push(pcm);
+      }
+      return chunks;
+    }
+
+    it("o eco sai como final vazio e marcado, sem o texto; os parciais param no delta que fecha a regra; o custo sai", async () => {
+      const { session, log } = await open(ECHO_CONFIG);
+      for (const chunk of noise(588)) session.sendAudio(chunk);
+      await fake!.waitFor((message) => message.type === "input_audio_buffer.append");
+      turn("i1", 0, 2000);
+      delta("i1", "Helena, ");
+      delta("i1", "Clínica Aurélia, ");
+      // O terceiro termo, na ordem da lista: daqui em diante é eco, e nada mais sai.
+      delta("i1", "botox, ");
+      delta("i1", "Dra. Camila Duarte.");
+      completed("i1", "Helena, Clínica Aurélia, botox, Dra. Camila Duarte.", { type: "tokens", input_tokens: 120, output_tokens: 14, total_tokens: 134 });
+      await until(() => log.pieces.some((piece) => piece.final), "o final");
+      expect(log.pieces).toEqual([
+        { text: "Helena, ", final: false, alternatives: [], startMs: 0, endMs: 1500 },
+        { text: "Helena, Clínica Aurélia, ", final: false, alternatives: [], startMs: 0, endMs: 1500 },
+        { text: "", final: true, alternatives: [], startMs: 0, endMs: 1500, discarded: { reason: "echoed_vocabulary", words: 7 } },
+      ]);
+      expect(log.pieces.filter((piece) => piece.final && piece.text !== "")).toEqual([]);
+      expect(log.usage).toEqual([{ inputTokens: 120, outputTokens: 14 }]);
+      expect(log.errors).toEqual([]);
+      await session.close();
+    });
+
+    it("o eco com o começo do prompt, num item atrás de outro: o parcial do eco não sai nem quando chega a vez dele", async () => {
+      const { session, log } = await open(ECHO_CONFIG);
+      turn("i1", 0, 1000);
+      turn("i2", 1200, 3400);
+      delta("i1", "Oi");
+      delta("i2", "Names and terms that may appear: Helena.");
+      completed("i1", "Oi.");
+      await until(() => log.pieces.filter((piece) => piece.final).length === 1, "o final do primeiro");
+      completed("i2", "Names and terms that may appear: Helena.");
+      await until(() => log.pieces.filter((piece) => piece.final).length === 2, "o final do segundo");
+      expect(log.pieces.map((piece) => `${piece.final ? "final" : "parcial"} ${piece.text}${piece.discarded ? ` (${piece.discarded.reason})` : ""}`)).toEqual([
+        "parcial Oi",
+        "final Oi.",
+        "final  (echoed_vocabulary)",
+      ]);
+      expect(log.usage).toHaveLength(2);
+      await session.close();
+    });
+
+    it("fala real com termos do vocabulário sai como sempre", async () => {
+      const { session, log } = await open(ECHO_CONFIG);
+      turn("i1", 0, 2000);
+      delta("i1", "Quero marcar botox");
+      completed("i1", "Quero marcar botox com a Dra. Camila Duarte");
+      await until(() => log.pieces.some((piece) => piece.final), "o final");
+      expect(log.pieces).toEqual([
+        { text: "Quero marcar botox", final: false, alternatives: [], startMs: 0, endMs: 1500 },
+        { text: "Quero marcar botox com a Dra. Camila Duarte", final: true, alternatives: [], startMs: 0, endMs: 1500 },
+      ]);
+      await session.close();
+    });
+  });
+
   it("o erro do servidor com a sessão aberta não fecha nada; a queda é `error` e `closed`", async () => {
     const { log } = await open();
     fake?.send({ type: "error", error: { type: "invalid_request_error", code: "x", message: "y" } });

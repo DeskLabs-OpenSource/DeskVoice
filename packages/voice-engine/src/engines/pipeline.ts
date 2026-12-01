@@ -500,6 +500,9 @@ class PipelineSession implements PipelineVoiceSession {
     this.forcedPartial = undefined;
     const agreement = this.isAgreement(text);
     this.agreementSegment = false;
+    // O trecho que a transcrição descartou (o eco do vocabulário) não vira turno nem fim de vez: fica só
+    // o registro, sem o texto.
+    if (piece.discarded) return void this.emitter.emit("transcriptDiscarded", piece.discarded);
     if (text === "") return;
     // O `final` do trecho que a guarda já fechou não vira um segundo turno. Se ele estende o parcial
     // usado, só o resto vira turno: o que quem ligou disse depois do parcial não se perde.
