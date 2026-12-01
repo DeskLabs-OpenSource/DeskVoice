@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { safeFetch, SafeFetchTimeoutError, type SafeFetchOptions } from "../net/safe-fetch";
+import { safeFetch, SafeFetchTimeoutError, UnsafeDestinationError, type SafeFetchOptions } from "../net/safe-fetch";
 import type { WhatsAppConnector } from "./whatsapp";
 
 /**
@@ -9,14 +9,21 @@ import type { WhatsAppConnector } from "./whatsapp";
  *
  * 1. `POST /api/v1/conversations/open-with-contact` com o número de quem ligou, e o canal da tela do
  *    conector quando há um. O CRM acha o contato pelo número (ou cria) e devolve a conversa. É o
- *    mesmo pedido do envio de mensagem (`sendViaDeskcomm`), e repetir não duplica. Sem canal no
- *    CRM, ou com o contato marcado como pessoal, ele recusa com 4xx: não há onde a nota caia.
+ *    mesmo pedido do envio de mensagem (`sendViaDeskcomm`), e repetir não duplica. Um número novo
+ *    para o CRM vira contato lá. Sem canal no CRM, com o contato marcado como pessoal, ou com um
+ *    número sem WhatsApp, ele recusa com 4xx: não há onde a nota caia.
  * 2. `POST /api/v1/conversations/{id}/notes` com `{ body }`. A nota interna nunca vai ao WhatsApp nem
  *    ao SMS. A rota aceita token desde melgarafael/DeskcommCRM#4142, grava a nota sem autor pessoa e
  *    registra na auditoria do CRM.
  *
- * A rota da nota não tem chave de idempotência. Por isso o resultado diz se repetir é seguro: o
- * pedido da nota que ficou sem resposta (`uncertain`) pode ter gravado, e não é repetido.
+ * A rota da nota não tem chave de idempotência. Por isso o resultado diz se repetir é seguro. Abrir
+ * a conversa repete sempre que a falha pode passar. Gravar a nota só repete o que prova que ela não
+ * foi gravada: o 429 do teto do token, que a rota devolve antes de gravar, e a guarda de rede que
+ * recusa o endereço antes de o pedido sair. Todo o resto em que o pedido da nota pode ter chegado ao
+ * CRM é `uncertain` e não repete: o prazo esgotado, a conexão cortada, a resposta que não deu para
+ * ler e qualquer 5xx. O 502, o 503 e o 504 vêm de um proxy na frente do CRM, que não sabe se o CRM
+ * gravou; o 500 da própria rota também não prova, porque ela responde 500 quando a resposta do banco
+ * se perde, e o banco pode ter gravado.
  */
 
 /** O teto do corpo da nota no CRM (`createNoteSchema`, `body` até 4096). */
@@ -26,12 +33,15 @@ export const DESKCOMM_NOTE_MAX = 4096;
  * Por que a nota não foi gravada:
  * - `no_crm`: o conector não é o `deskcomm` com o endereço do CRM. Nada é enviado;
  * - `no_conversation`: o CRM recusou abrir a conversa (sem canal, contato pessoal, número inválido);
+ * - `no_whatsapp`: o CRM recusou abrir a conversa porque o número não tem WhatsApp (422 `numero_sem_whatsapp`);
+ * - `channel_unavailable`: o canal escolhido no conector está desligado ou fora do ar (409). Repete;
+ * - `rate_limited`: o teto de escrita do token no CRM (429). Repete;
  * - `http`: o CRM respondeu com erro (o `status` vai junto);
  * - `timeout`: o CRM não respondeu no prazo;
  * - `unreachable`: o endereço não respondeu, ou a guarda de rede o recusou;
- * - `uncertain`: o pedido da nota saiu e não teve resposta. A nota pode ter sido gravada.
+ * - `uncertain`: o pedido da nota saiu e nenhuma resposta prova que ela não foi gravada (prazo, conexão cortada, 5xx).
  */
-export type CallNoteFailure = "no_crm" | "no_conversation" | "http" | "timeout" | "unreachable" | "uncertain";
+export type CallNoteFailure = "no_crm" | "no_conversation" | "no_whatsapp" | "channel_unavailable" | "rate_limited" | "http" | "timeout" | "unreachable" | "uncertain";
 
 export type CallNoteResult =
   | { ok: true; status: number }
@@ -47,6 +57,28 @@ function conversationOf(body: string): string | null {
   } catch {
     return null;
   }
+}
+
+const refusal = z.looseObject({ error: z.looseObject({ code: z.string() }) });
+
+/** O código de erro do CRM (`{ error: { code } }`), ou `null` fora dessa forma. */
+function errorCodeOf(body: string): string | null {
+  try {
+    const parsed = refusal.safeParse(JSON.parse(body));
+    return parsed.success ? parsed.data.error.code : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Abrir a conversa acha ou cria: repetir não duplica, e toda falha que pode passar repete. */
+function openFailure(status: number, body: string): CallNoteResult {
+  if (status === 429) return { ok: false, reason: "rate_limited", status, retry: true };
+  // `session_unavailable`: o canal escolhido na tela existe, mas está desligado ou fora do ar.
+  if (status === 409) return { ok: false, reason: "channel_unavailable", status, retry: true };
+  if (status >= 500) return { ok: false, reason: "http", status, retry: true };
+  // O resto do 4xx é recusa do CRM: repetir dá o mesmo.
+  return { ok: false, reason: errorCodeOf(body) === "numero_sem_whatsapp" ? "no_whatsapp" : "no_conversation", status, retry: false };
 }
 
 const networkFailure = (cause: unknown): "timeout" | "unreachable" => (cause instanceof SafeFetchTimeoutError ? "timeout" : "unreachable");
@@ -68,10 +100,7 @@ export async function postCallNoteToDeskcomm(connector: WhatsAppConnector | null
       },
       { ...net, redirect: "error" },
     );
-    // 4xx é recusa do CRM: repetir dá o mesmo. 5xx pode passar.
-    if (!response.ok) {
-      return response.status < 500 ? { ok: false, reason: "no_conversation", status: response.status, retry: false } : { ok: false, reason: "http", status: response.status, retry: true };
-    }
+    if (!response.ok) return openFailure(response.status, response.body);
     conversationId = conversationOf(response.body);
   } catch (cause) {
     // Abrir a conversa acha ou cria: repetir não duplica.
@@ -87,11 +116,16 @@ export async function postCallNoteToDeskcomm(connector: WhatsAppConnector | null
       { ...net, redirect: "error" },
     );
     if (response.ok) return { ok: true, status: response.status };
-    // A rota só grava depois de validar, e o 500 dela é a gravação que falhou: repetir é seguro.
-    return { ok: false, reason: "http", status: response.status, retry: response.status >= 500 };
+    // O teto do token recusa antes de gravar: repetir é seguro.
+    if (response.status === 429) return { ok: false, reason: "rate_limited", status: response.status, retry: true };
+    // Qualquer 5xx pode ter gravado (ver o topo do arquivo): não repetir.
+    if (response.status >= 500) return { ok: false, reason: "uncertain", status: response.status, retry: false };
+    // O resto é recusa antes de gravar (validação, conversa que não existe, permissão): repetir dá o mesmo.
+    return { ok: false, reason: "http", status: response.status, retry: false };
   } catch (cause) {
-    // Sem resposta ao pedido da nota: ela pode ter sido gravada. Não repetir.
-    if (cause instanceof SafeFetchTimeoutError) return { ok: false, reason: "uncertain", retry: false };
-    return { ok: false, reason: "unreachable", retry: true };
+    // A guarda recusou o endereço antes de o pedido sair: nada chegou ao CRM.
+    if (cause instanceof UnsafeDestinationError) return { ok: false, reason: "unreachable", retry: true };
+    // O pedido da nota pode ter chegado: prazo, conexão cortada, resposta que não deu para ler. Não repetir.
+    return { ok: false, reason: "uncertain", retry: false };
   }
 }

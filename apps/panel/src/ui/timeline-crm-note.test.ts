@@ -39,10 +39,10 @@ describe("linha do tempo: o resumo da ligação como nota no CRM (issue 330, fat
   });
 
   it("cada motivo de falha tem frase nos três idiomas, e só a falha que repete fala de tentativa", () => {
-    const codes = ["no_crm", "no_conversation", "http", "timeout", "unreachable", "uncertain", "off", "erased", "no_number"];
+    const codes = ["no_conversation", "no_whatsapp", "channel_unavailable", "rate_limited", "http", "timeout", "unreachable", "uncertain", "off", "erased", "no_number"];
     for (const [locale, dict] of DICTS) {
       for (const code of codes) {
-        const html = visible(locale, [event(code, { reason: code, status: code === "http" || code === "no_conversation" ? 404 : null, attempt: 1, retrying: false })]);
+        const html = visible(locale, [event(code, { reason: code, status: ["http", "no_conversation", "no_whatsapp", "channel_unavailable", "rate_limited"].includes(code) ? 404 : null, attempt: 1, retrying: false })]);
         expect(html).toContain(dict.events.crm_note_failed);
         expect(html).toContain(fill(reason(dict, code), { status: "404" }));
         expect(html).not.toContain("crm_note_failed");
@@ -50,6 +50,18 @@ describe("linha do tempo: o resumo da ligação como nota no CRM (issue 330, fat
       expect(visible(locale, [event("r", { reason: "timeout", status: null, attempt: 1, retrying: true })])).toContain(fill(dict.events.crm_note_failed_retrying, { attempt: "1" }));
       expect(visible(locale, [event("g", { reason: "http", status: 500, attempt: 3, retrying: false })])).toContain(fill(dict.events.crm_note_failed_gave_up, { attempt: "3" }));
       expect(visible(locale, [event("u", { reason: "uncertain", status: null, attempt: 1, retrying: false })])).not.toContain(fill(dict.events.crm_note_failed_gave_up, { attempt: "1" }));
+      expect(visible(locale, [event("c", { reason: "channel_unavailable", status: 409, attempt: 1, retrying: true })])).toContain(fill(dict.events.crm_note_failed_retrying, { attempt: "1" }));
+      expect(visible(locale, [event("w", { reason: "no_whatsapp", status: 422, attempt: 1, retrying: false })])).not.toContain(fill(dict.events.crm_note_failed_gave_up, { attempt: "1" }));
+    }
+  });
+
+  it("o conector que deixou de ser o do CRM: frase própria, sem o título de falha", () => {
+    const skipped = { id: "s", kind: "crm_note_skipped", at: "2026-11-30T12:00:02.000Z", payload: { reason: "no_crm" } } as CallEvent;
+    for (const [locale, dict] of DICTS) {
+      const html = visible(locale, [skipped]);
+      expect(html).toContain(dict.events.crm_note_skipped);
+      expect(html).not.toContain(dict.events.crm_note_failed);
+      expect(html).not.toContain("crm_note_skipped");
     }
   });
 });

@@ -23,7 +23,7 @@ export async function enqueueCrmNote(q: OrgQuery, callId: string, at: Date): Pro
   if (!call?.ready) return;
   const already = await q.one<{ n: number }>(
     `select (select count(*) from tasks where call_id = $1 and kind = 'deliver_crm_note')
-          + (select count(*) from call_events where call_id = $1 and kind in ('crm_note_sent', 'crm_note_failed')) as n`,
+          + (select count(*) from call_events where call_id = $1 and kind in ('crm_note_sent', 'crm_note_failed', 'crm_note_skipped')) as n`,
     [callId],
   );
   if (Number(already?.n ?? 0) > 0) return;
@@ -61,7 +61,12 @@ export function noteBody(row: Pick<NoteRow, "direction" | "started_at" | "ended_
 /**
  * Grava a nota no CRM. Cada tentativa deixa `crm_note_sent` ou `crm_note_failed` na linha do tempo,
  * com o motivo. Só a falha que pode passar sozinha, e que não arrisca nota duplicada, volta à fila.
- * A que ficou sem resposta depois de o pedido da nota sair (`uncertain`) não é repetida.
+ * A que pode ter gravado a nota (`uncertain`) não é repetida.
+ *
+ * O conector que deixou de ser o `deskcomm` com o CRM conta como opção desligada: a tela só mostra o
+ * interruptor com esse conector, e a opção ligada por baixo não pode virar um cartão de falha em toda
+ * ligação, sem lugar para desligar. Fica `crm_note_skipped`, que não é falha. A chave continua
+ * gravada e volta a valer, à vista, quando o conector do CRM voltar.
  */
 const routine: Routine = {
   kind: "deliver_crm_note",
@@ -99,6 +104,7 @@ const routine: Routine = {
 
     const result = await postCallNoteToDeskcomm(ready.connector, { phoneE164: ready.phone, body: ready.body }, deps);
     if (result.ok) return record({ ok: true, status: result.status });
+    if (result.reason === "no_crm") return withOrg(deps.db, task.organizationId, (q) => recordEvent(q, callId, "crm_note_skipped", { reason: "no_crm" }, deps.clock.now()));
     const retrying = result.retry && attempt < MAX_TASK_ATTEMPTS;
     await record({ ok: false, reason: result.reason, ...(result.status !== undefined && { status: result.status }), retrying });
     if (retrying) throw new Error(`The CRM did not take the call note: ${result.reason}${result.status !== undefined ? ` HTTP ${result.status}` : ""}`);

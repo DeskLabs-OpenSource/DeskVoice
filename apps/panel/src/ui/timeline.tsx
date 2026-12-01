@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowsClockwise, ArrowsLeftRight, BellRinging, CheckCircle, ClockCountdown, Coins, DotsNine, Gauge, type Icon, ListChecks, PhoneIncoming, PhoneOutgoing, PhoneX, Record as RecordIcon, SealQuestion, WarningOctagon, Wrench, XCircle } from "@phosphor-icons/react";
+import { ArrowsClockwise, ArrowsLeftRight, BellRinging, CheckCircle, ClockCountdown, Coins, DotsNine, Gauge, type Icon, ListChecks, MinusCircle, PhoneIncoming, PhoneOutgoing, PhoneX, Record as RecordIcon, SealQuestion, WarningOctagon, Wrench, XCircle } from "@phosphor-icons/react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import en from "../i18n/en/timeline";
@@ -686,7 +686,7 @@ export function Timeline({
         const code = text(p.reason);
         const known = Object.hasOwn(e.crm_note_failed_reasons, code) ? e.crm_note_failed_reasons[code] : undefined;
         const attempt = { attempt: String(p.attempt) };
-        const final = ["no_crm", "no_conversation", "uncertain", "off", "erased", "no_number"].includes(code);
+        const final = ["no_conversation", "no_whatsapp", "uncertain", "off", "erased", "no_number"].includes(code);
         const next = final ? null : p.retrying === true ? fill(e.crm_note_failed_retrying, attempt) : fill(e.crm_note_failed_gave_up, attempt);
         return {
           ...base,
@@ -700,6 +700,9 @@ export function Timeline({
           ),
         };
       }
+      case "crm_note_skipped":
+        // O conector deixou de ser o do CRM: a opção vale como desligada. Não é falha.
+        return { ...base, tone: "neutral", icon: MinusCircle, body: <Quiet>{e.crm_note_skipped}</Quiet> };
       case "caller_unanswered": {
         // A guarda contra o silêncio agiu: o ruído escondeu do provedor o fim da fala de quem ligou.
         const said = p.action === "asked_to_repeat" ? e.caller_unanswered.asked_to_repeat : e.caller_unanswered.turn_closed;

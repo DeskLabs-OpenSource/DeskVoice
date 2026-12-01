@@ -81,6 +81,8 @@ export const CALL_EVENT_KINDS = [
   "webhook_failed",
   "crm_note_sent",
   "crm_note_failed",
+  // O conector deixou de ser o `deskcomm` com o CRM: a opção vale como desligada, e nada foi enviado.
+  "crm_note_skipped",
   "transcriber_failed",
   // Uma peça do motor pipeline (R5) falhou sem encerrar a ligação: o cérebro num pedido, ou o aviso da transcrição.
   "pipeline_turn_failed",

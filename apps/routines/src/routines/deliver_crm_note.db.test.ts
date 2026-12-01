@@ -140,7 +140,7 @@ describe("deliver_crm_note: o resumo da ligação como nota no CRM (#330, fatia 
     expect(await eventos(callId, "crm_note_failed")).toEqual([{ reason: motivo, status: null, attempt: 1, retrying: false }]);
   });
 
-  it("o conector deixou de apontar para o CRM: nada sai, e o motivo é esse", async () => {
+  it("o conector deixou de apontar para o CRM: vale como desligado, nada sai e não há cartão de falha", async () => {
     const { org, callId } = await ligacao("nota sem crm");
     await putSetting(app, org, "whatsapp.connector", { type: "deskcomm", url: CRM, token: encryptSecret(TOKEN, secretKey) });
     await ligaNota(org);
@@ -149,7 +149,22 @@ describe("deliver_crm_note: o resumo da ligação como nota no CRM (#330, fatia 
 
     await deliverCrmNote.run(comTentativa(org, callId, 1), depsFor(app, { fetch: net.fetch, lookup: fakeLookup() }));
     expect(net.requests).toEqual([]);
-    expect(await eventos(callId, "crm_note_failed")).toEqual([{ reason: "no_crm", status: null, attempt: 1, retrying: false }]);
+    expect(await eventos(callId, "crm_note_failed")).toEqual([]);
+    expect(await eventos(callId, "crm_note_skipped")).toEqual([{ reason: "no_crm" }]);
+  });
+
+  it.each<[number, string, string]>([
+    [429, "rate_limited", "o teto de escrita do token"],
+    [409, "channel_unavailable", "o canal desligado ou fora do ar"],
+  ])("o CRM recusa abrir a conversa com %i (%s, %s): repete, com o motivo próprio", async (status, motivo) => {
+    const { org, callId } = await ligacao(`nota ${motivo}`);
+    await conectaCrm(org);
+    await ligaNota(org);
+    await withSystem(app, (q) => q.exec("update calls set summary = 'Quer orçamento.' where id = $1", [callId]));
+    const recusa = fakeFetch(() => new Response("{}", { status }));
+
+    await expect(deliverCrmNote.run(comTentativa(org, callId, 1), depsFor(app, { fetch: recusa.fetch, lookup: fakeLookup() }))).rejects.toThrow(`HTTP ${status}`);
+    expect(await eventos(callId, "crm_note_failed")).toEqual([{ reason: motivo, status, attempt: 1, retrying: true }]);
   });
 });
 
