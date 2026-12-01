@@ -206,6 +206,38 @@ describe("guarda contra o silêncio", () => {
     expect(reports).toEqual([{ action: "turn_closed", waitedMs: AFTER_WORDS_MS, words: true }]);
   });
 
+  // Regra 2 (parecer da DESA-597): o `server_vad` manda o fim de fala com uns 500 ms de silêncio, então
+  // a pausa curta no meio da frase é comum. O início de fala seguinte desfaz o prazo curto, de volta ao teto.
+  it("T8, pausa curta e volta a falar (fim em 3,5 s, início em 4 s, segue falando): o prazo curto volta ao teto, e fecha aos WHILE_SPEAKING_MS", () => {
+    const { time, log, reports, guard } = scene();
+    guard.callerActivity({ words: false });
+    time.advance(3500);
+    guard.callerSpeechStopped(); // prazo curto: since + WITHOUT_WORDS_MS = 8 s
+    time.advance(500);
+    guard.callerActivity({ words: false }); // 4 s: voltou a falar
+    time.advance(WHILE_SPEAKING_MS - 4000 - 1);
+    expect(log).toEqual([]);
+    time.advance(1);
+    expect(log).toEqual(["close"]);
+    expect(reports).toEqual([{ action: "turn_closed", waitedMs: WHILE_SPEAKING_MS, words: false }]);
+  });
+
+  it("T8, pausa curta, volta a falar até 12 s, fim em 12,5 s e o servidor responde em 13,2 s: a guarda não age", () => {
+    const { time, log, reports, guard } = scene();
+    guard.callerActivity({ words: false });
+    time.advance(3500);
+    guard.callerSpeechStopped();
+    time.advance(500);
+    guard.callerActivity({ words: false });
+    time.advance(8500); // 12,5 s
+    guard.callerSpeechStopped();
+    time.advance(700); // 13,2 s
+    guard.agentAudio(3000);
+    time.advance(20_000);
+    expect(log).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
   it("fim de fala fora da escuta não arma: parada, fase idle e turno já fechado", () => {
     const { time, log, guard } = scene();
     guard.callerSpeechStopped();
