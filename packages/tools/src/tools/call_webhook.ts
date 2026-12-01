@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { OrgQuery } from "@deskvoice/core";
 import { z } from "zod";
 import { loadAllowedWebhooks, postToWebhook } from "../connectors/webhook";
 import { defineTool } from "../define-tool";
@@ -40,6 +41,12 @@ export function unknownMessage(name: string, offeredTools: ReadonlySet<string> =
   return `${head} Diga à pessoa que não foi possível confirmar agora e que ela pode ligar de novo mais tarde para saber. Não diga que alguém vai entrar em contato: ninguém foi avisado.`;
 }
 
+/** Se o agente tem `name` na própria lista. Agente que não se acha (pela organização do `q`) não tem lista. */
+async function allowedForAgent(q: OrgQuery, agentId: string, name: string): Promise<boolean> {
+  const row = await q.one<{ allowed: boolean }>("select $2 = any(allowed_webhooks) as allowed from agents where id = $1", [agentId, name]);
+  return row?.allowed === true;
+}
+
 export function createCallWebhook(deps: ToolDeps = {}) {
   return defineTool({
     name: "call_webhook",
@@ -51,13 +58,20 @@ export function createCallWebhook(deps: ToolDeps = {}) {
     }),
     async run(input, ctx) {
       const hooks = await loadAllowedWebhooks(ctx.q, (deps.secretKey ?? configSecretKey)());
-      const hook = hooks.find((candidate) => candidate.name === input.name);
+      const found = hooks.find((candidate) => candidate.name === input.name);
+      // O agente só alcança as integrações marcadas nele (`agents.allowed_webhooks`). Vale o agente do
+      // trecho: depois de uma passagem, a lista de quem está na linha.
+      const allowed = found === undefined ? false : await allowedForAgent(ctx.q, ctx.agentId, found.name);
+      const hook = allowed ? found : undefined;
       if (!hook) {
         // Só diz que o nome não existe: a resposta não lista as integrações cadastradas, que o
-        // agente não recebeu nas instruções e quem está na linha não precisa conhecer.
+        // agente não recebeu nas instruções e quem está na linha não precisa conhecer. Fora da lista
+        // do agente, a resposta é a mesma, letra por letra: o modelo não descobre que o nome existe.
+        // Só o evento (`reason`, que o `runTool` tira do que volta ao modelo) separa os dois casos.
         return {
           ok: false,
           noEffect: true,
+          reason: found === undefined ? "unknown_name" : "not_allowed_for_agent",
           message: `Não existe integração chamada "${input.name}", e nada foi chamado. Não tente outro nome por conta própria.`,
         };
       }

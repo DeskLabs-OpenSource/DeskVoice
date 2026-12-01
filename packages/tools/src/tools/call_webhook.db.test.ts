@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { encryptSecret, withOrg } from "@deskvoice/core";
+import { encryptSecret, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { openTestDbs } from "../../../core/test/helpers";
 import { createFixture, eventsOf, fakeFetch, fakeLookup, putSetting, secretKey } from "../../test/helpers";
@@ -24,7 +24,13 @@ async function fixture(label: string) {
     { name: "interno", url: "http://192.168.0.20/admin" },
     { name: "rebind", url: "https://rebind.example.com/x" },
   ]);
+  await allow(ctx.agentId, ["consultar_pedido", "abrir_chamado", "interno", "rebind"]);
   return ctx;
+}
+
+/** Grava a lista de integrações que o agente pode chamar (`agents.allowed_webhooks`). */
+async function allow(agentId: string, names: string[]): Promise<void> {
+  await withSystem(app, (q) => q.exec("update agents set allowed_webhooks = $2 where id = $1", [agentId, names]));
 }
 
 describe("call_webhook", () => {
@@ -56,6 +62,72 @@ describe("call_webhook", () => {
     for (const name of ["consultar_pedido", "abrir_chamado", "interno", "rebind"]) expect(result.message).not.toContain(name);
     expect(result.data).toBeUndefined();
     expect(net.requests).toEqual([]);
+  });
+
+  describe("só a integração da lista do agente", () => {
+    const unknown = 'Não existe integração chamada "abrir_chamado", e nada foi chamado. Não tente outro nome por conta própria.';
+
+    it("na lista: chama; fora da lista: a mesma resposta do nome que não existe, nada sai, e só o evento diz por quê", async () => {
+      const ctx = await fixture("webhook fora da lista");
+      await allow(ctx.agentId, ["consultar_pedido"]);
+      const net = fakeFetch(() => new Response("{}"));
+
+      expect((await runTool(tool(net), { name: "consultar_pedido" }, ctx)).ok).toBe(true);
+      expect(net.requests).toHaveLength(1);
+
+      const outside = await runTool(tool(net), { name: "abrir_chamado", payload: { assunto: "x" } }, ctx);
+      expect(outside).toEqual({ ok: false, noEffect: true, message: unknown });
+      expect(net.requests).toHaveLength(1);
+      const outsideEvent = (await eventsOf(app, ctx.callId)).at(-1);
+      expect(outsideEvent?.payload).toMatchObject({ name: "call_webhook", ok: false, reason: "not_allowed_for_agent", message: unknown });
+      expect(outsideEvent?.payload.spent).toBeUndefined();
+
+      // O nome que não existe na central: a mesma frase, letra por letra, com outro motivo no evento.
+      await withSystem(app, (q) => q.exec("delete from settings where organization_id = $1 and key = 'webhooks.allowed'", [ctx.organizationId]));
+      const missing = await runTool(tool(net), { name: "abrir_chamado", payload: { assunto: "x" } }, ctx);
+      expect(missing).toEqual(outside);
+      expect((await eventsOf(app, ctx.callId)).at(-1)?.payload).toMatchObject({ reason: "unknown_name", message: unknown });
+      expect(net.requests).toHaveLength(1);
+    });
+
+    it("agente com a lista vazia não chama nada, nem a integração cadastrada", async () => {
+      const ctx = await fixture("webhook lista vazia");
+      await allow(ctx.agentId, []);
+      const net = fakeFetch();
+      expect(await runTool(tool(net), { name: "abrir_chamado" }, ctx)).toEqual({ ok: false, noEffect: true, message: unknown });
+      expect(net.requests).toEqual([]);
+    });
+
+    it("vale a lista do agente do trecho, não a de outro agente da organização", async () => {
+      const ctx = await fixture("webhook trecho");
+      await allow(ctx.agentId, []);
+      const other = await withSystem(app, (q) =>
+        q.one<{ id: string }>("insert into agents (organization_id, name, engine, allowed_webhooks) values ($1, 'Outro', 'simulated', '{abrir_chamado}') returning id", [ctx.organizationId]),
+      );
+      const net = fakeFetch(() => new Response("{}"));
+      expect((await runTool(tool(net), { name: "abrir_chamado" }, ctx)).ok).toBe(false);
+      expect((await runTool(tool(net), { name: "abrir_chamado" }, { ...ctx, agentId: other!.id })).ok).toBe(true);
+      expect(net.requests).toHaveLength(1);
+    });
+
+    it("T2(d) entre organizações: o agente de B sem `x` na lista chama `x` e nada sai, nem para a URL de A nem para a de B", async () => {
+      const a = await createFixture(app, "webhook org A");
+      const b = await createFixture(app, "webhook org B");
+      await putSetting(app, a.organizationId, "webhooks.allowed", [{ name: "x", url: "https://a.example.com/x" }]);
+      await putSetting(app, b.organizationId, "webhooks.allowed", [{ name: "x", url: "https://b.example.com/x" }]);
+      await allow(a.agentId, ["x"]);
+      await allow(b.agentId, []);
+      const net = fakeFetch(() => new Response("{}"));
+
+      expect(await runTool(tool(net), { name: "x" }, b)).toMatchObject({ ok: false, noEffect: true });
+      expect(net.requests).toEqual([]);
+      // O agente de A, com `x` na lista, ainda chama a URL de A, e só ela.
+      expect((await runTool(tool(net), { name: "x" }, a)).ok).toBe(true);
+      expect(net.requests.map((request) => request.url)).toEqual(["https://a.example.com/x"]);
+      // A sessão de B não alcança a lista do agente de A: com o id dele, nada sai.
+      expect(await runTool(tool(net), { name: "x" }, { ...b, agentId: a.agentId })).toMatchObject({ ok: false, noEffect: true });
+      expect(net.requests).toHaveLength(1);
+    });
   });
 
   it("a descrição da ferramenta não promete a lista das integrações", () => {
@@ -224,6 +296,7 @@ describe("call_webhook", () => {
       { name: "padrao", url: "https://slow.example.com/a", timeoutSeconds: 10 },
       { name: "paciente", url: "https://slow.example.com/b", timeoutSeconds: 15 },
     ]);
+    await allow(ctx.agentId, ["padrao", "paciente"]);
     // Servidor falso que leva 12 s para responder, e desiste se o pedido for abortado antes.
     const seen: Record<string, "answered" | "aborted"> = {};
     const slow: typeof fetch = (input, init) =>
@@ -250,6 +323,7 @@ describe("call_webhook", () => {
   it("lista gravada sem prazo continua valendo, com 10 s; prazo fora de 1 a 30 gravado por fora é recusado na leitura", async () => {
     const ctx = await createFixture(app, "webhook lista antiga");
     await putSetting(app, ctx.organizationId, "webhooks.allowed", [{ name: "antigo", url: "https://old.example.com/x" }]);
+    await allow(ctx.agentId, ["antigo"]);
     const hooks = await withOrg(app, ctx.organizationId, (q) => loadAllowedWebhooks(q, secretKey));
     expect(hooks).toEqual([{ name: "antigo", url: "https://old.example.com/x", token: undefined }]);
     expect(webhookTimeoutMs(hooks[0]!)).toBe(10_000);
