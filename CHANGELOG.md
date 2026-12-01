@@ -3,6 +3,16 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.57.0] - 2026-12-01
+
+### Adicionado
+
+- **O resumo de cada ligação pode ir como nota interna para o DeskcommCRM** Em Configurações → WhatsApp, no bloco do CRM do conector, a opção "Mandar o resumo da ligação para o CRM" grava, depois de cada ligação com resumo, uma nota interna na conversa do número da outra ponta (quem ligou, ou quem recebeu a ligação feita pelo agente), no DeskcommCRM. Um número que o CRM ainda não conhece vira contato novo lá. A nota leva a direção, a hora, a duração e o resumo, com o cabeçalho no idioma do agente. A transcrição e a gravação não saem. A opção nasce desligada e só liga com o conector `deskcomm` apontando para o endereço do CRM. A nota cai na conversa do canal escolhido no conector, ou do que a regra do CRM escolher: sem canal de mensagem no CRM, ela não tem onde cair. Cada ligação mostra na linha do tempo se a nota foi gravada, e o motivo quando não foi. Uma falha passageira do CRM tem nova tentativa: o CRM fora do ar ou sem resposta ao abrir a conversa, o canal desligado ou fora do ar e o teto de pedidos do token. Quando a nota pode ter chegado ao CRM sem resposta que confirme a gravação (prazo esgotado, conexão cortada ou qualquer erro 5xx na gravação), ela não é repetida, para não duplicar, e a linha do tempo pede para conferir no CRM. Se o conector deixar de ser o DeskcommCRM com o endereço do CRM, a opção fica sem efeito, sem cartão de falha, até o conector do CRM voltar. O que sai para o CRM não é apagado lá quando alguém pede o apagamento aqui. Nada muda para quem já instalou. Crédito: @edgariamaguti.
+
+### Alterado
+
+- **As ferramentas MCP com aprovação pedem confirmação à equipe no máximo 3 vezes por ligação** Quando uma ferramenta de um servidor MCP está marcada para pedir aprovação, cada pedido avisa a equipe, mesmo o que é negado ou vence. Agora são no máximo 3 pedidos por ligação, somando todas as ferramentas MCP de todos os servidores, contados à parte do `request_approval` e do envio de WhatsApp. O pedido conta aprovado ou não. Depois do terceiro, o agente não pergunta de novo, não chama o servidor e diz a quem está na linha, no idioma do agente, que já pediu confirmação e não pede outra vez. As 5 chamadas de escrita e as 20 de leitura de cada servidor seguem à parte, e a negativa continua devolvendo essa vaga. As ferramentas MCP ainda não chegam às ligações, então nada muda para quem já instalou. Crédito: @melgarafael.
+
 ## [0.56.1] - 2026-11-29
 
 ### Corrigido
