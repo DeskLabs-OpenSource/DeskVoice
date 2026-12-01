@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { silentLogger } from "./log";
 import { answerLikeWacalls, LOOPBACK_PEER, type FakeLeg } from "./testing/fake-wacalls";
 import { manualTime, waitFor } from "./testing/helpers";
-import { openWhatsAppTransport, type WhatsAppTransport } from "./whatsapp-transport";
+import { openWhatsAppTransport, type CallerAudio, type WhatsAppTransport } from "./whatsapp-transport";
 
 // Contrato com o par WebRTC do WaCalls, representado por um par werift que faz o que o pion dele faz
 // (`answerLikeWacalls`): responde à oferta e recebe o canal `pcm`, PCM16 mono a 16 kHz.
@@ -28,6 +28,7 @@ async function connect() {
   const time = manualTime();
   let leg: FakeLeg | undefined;
   const ends: string[] = [];
+  const released: CallerAudio[] = [];
   const transport = await openWhatsAppTransport(
     {
       async exchange(offer) {
@@ -39,7 +40,7 @@ async function connect() {
         ends.push("DELETE");
       },
     },
-    { schedule: time.schedule, now: time.now, log: silentLogger, peerConfig: LOOPBACK_PEER },
+    { schedule: time.schedule, now: time.now, log: silentLogger, peerConfig: LOOPBACK_PEER, onReleased: (heard) => void released.push(heard) },
   );
   if (!leg) throw new Error("no fake leg");
   const fake = leg;
@@ -49,7 +50,7 @@ async function connect() {
   transport.onAudio((pcm) => heard.push(pcm));
   let hungUp = 0;
   transport.onHangup(() => (hungUp += 1));
-  return { time, transport, fake, ends, heard, hungUp: () => hungUp };
+  return { time, transport, fake, ends, heard, released, hungUp: () => hungUp };
 }
 
 /** O WaCalls diz `connected`, e o primeiro pedaço (silêncio) atravessa: a contagem parte dele. */
@@ -222,5 +223,61 @@ describe("ligação pelo WhatsApp: o transporte contra o par do WaCalls", { time
     await context.transport.close();
     expect(context.ends).toEqual(["DELETE"]);
     expect(context.transport.canTransfer).toBe(false);
+  });
+});
+
+// DESA-591: o que chegou de quem ligou é contado na mensagem crua do canal, e não no que a conversa
+// recebe, porque nas pausas a conversa recebe silêncio inventado (`fillCallerGaps`).
+describe("ligação pelo WhatsApp: o que chegou de quem ligou, contado na mensagem crua", { timeout: 30_000 }, () => {
+  it("nada chegou em 12 s conectada: a conversa recebeu silêncio inventado, e a contagem diz zero", async () => {
+    const context = await connect();
+    context.transport.mediaConnected();
+    context.time.advance(12_000);
+    // O preenchimento entregou centenas de pedaços de silêncio; nenhum deles conta como recebido.
+    expect(context.heard.length).toBeGreaterThan(500);
+    await context.transport.close();
+    expect(context.released).toEqual([{ messages: 0, samples: 0, nonZero: 0, connectedMs: 12_000 }]);
+  });
+
+  it("só zeros chegaram: conta as mensagens e as amostras, e nenhuma diferente de zero", async () => {
+    const context = await connect();
+    context.transport.mediaConnected();
+    for (let i = 0; i < 3; i++) context.fake.channel?.send(Buffer.alloc(FRAME_16K));
+    await waitFor(() => context.heard.length >= 3, "the zeros");
+    context.time.advance(11_000);
+    await context.transport.close();
+    expect(context.released).toEqual([{ messages: 3, samples: 960, nonZero: 0, connectedMs: 11_000 }]);
+  });
+
+  it("uma amostra diferente de zero conta; o que chegou antes do connected, não", async () => {
+    const context = await connect();
+    context.fake.channel?.send(tone(320, 16_000));
+    await waitFor(() => context.heard.length === 1, "the audio before connected");
+    context.transport.mediaConnected();
+    const one = Buffer.alloc(FRAME_16K);
+    one.writeInt16LE(1, 100);
+    context.fake.channel?.send(one);
+    await waitFor(() => context.heard.length === 2, "the one sample");
+    context.time.advance(15_000);
+    await context.transport.close();
+    expect(context.released).toEqual([{ messages: 1, samples: 320, nonZero: 1, connectedMs: 15_000 }]);
+  });
+
+  it("o tempo conectada para quando quem ligou sai, e não quando a conversa solta a perna depois", async () => {
+    const context = await connect();
+    context.transport.mediaConnected();
+    context.time.advance(4_000);
+    context.transport.remoteEnded();
+    context.time.advance(30_000);
+    await context.transport.close();
+    expect(context.released).toEqual([{ messages: 0, samples: 0, nonZero: 0, connectedMs: 4_000 }]);
+  });
+
+  it("o connected nunca veio: o tempo conectada é null, e soltar duas vezes avisa uma vez", async () => {
+    const context = await connect();
+    context.time.advance(20_000);
+    await context.transport.close();
+    await context.transport.close();
+    expect(context.released).toEqual([{ messages: 0, samples: 0, nonZero: 0, connectedMs: null }]);
   });
 });

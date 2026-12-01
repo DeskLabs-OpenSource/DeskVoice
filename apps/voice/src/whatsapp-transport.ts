@@ -48,11 +48,29 @@ export interface WhatsAppTransport extends CallTransport {
   remoteEnded(): void;
 }
 
+/**
+ * O que chegou de quem ligou pelo canal `pcm`, do `connected` até a perna terminar, contado na
+ * mensagem crua: antes da conversão para 8 kHz e antes do silêncio que `fillCallerGaps` inventa. É o
+ * que distingue "nada chegou" de "chegou silêncio": a gravação fica em zero exato nos dois casos.
+ */
+export interface CallerAudio {
+  /** Mensagens binárias recebidas. */
+  messages: number;
+  /** Amostras PCM16 nelas. */
+  samples: number;
+  /** Amostras com valor diferente de 0. */
+  nonZero: number;
+  /** Do `connected` até quem ligou sair ou a perna ser solta; `null` se o `connected` nunca veio. */
+  connectedMs: number | null;
+}
+
 export interface WhatsAppTransportOptions {
   schedule: Schedule;
   /** Relógio monotônico em ms, para a cadência. */
   now: () => number;
   log: Logger;
+  /** Chamado uma vez, quando a perna é solta, com o que chegou de quem ligou. */
+  onReleased?: (heard: CallerAudio) => void;
   /** Só para teste: o par falso escuta no loopback. */
   peerConfig?: Partial<PeerConfig>;
 }
@@ -94,6 +112,9 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
   // `callerLeft` avisaria a conversa de que quem ligou desligou (o contrato de `onHangup` diz que não).
   let closing = false;
   let lastHeard = 0;
+  const heard = { messages: 0, samples: 0, nonZero: 0 };
+  let connectedAt: number | undefined;
+  let endedAt: number | undefined;
   let cancelFill: (() => void) | undefined;
   let mediaWaiters: (() => void)[] = [];
   const wakeMediaWaiters = (): void => {
@@ -132,6 +153,7 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
   const callerLeft = (): void => {
     if (left || closing) return;
     left = true;
+    endedAt ??= options.now();
     held = [];
     pacer.stop();
     cancelFill?.();
@@ -143,9 +165,11 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
   const release = (): Promise<void> =>
     (released ??= (async () => {
       closing = true;
+      endedAt ??= options.now();
       pacer.stop();
       cancelFill?.();
       wakeMediaWaiters();
+      options.onReleased?.({ ...heard, connectedMs: connectedAt === undefined ? null : endedAt - connectedAt });
       await peer.close().catch((error: unknown) => log("error", "could not close the WhatsApp peer connection", { error: messageOf(error) }));
       if (!remoteGone) await leg.end().catch((error: unknown) => log("error", "could not end the call in WaCalls", { error: messageOf(error) }));
     })());
@@ -155,10 +179,17 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
     else if (state === "closed") callerLeft();
   });
   channel.onMessage.subscribe((data) => {
-    if (typeof data === "string" || data.length < 2 || left) return;
-    lastHeard = options.now();
+    if (typeof data === "string" || left) return;
     // Meia amostra no fim não é áudio: o PCM16 tem dois bytes por amostra.
-    const pcm = resample(data.subarray(0, data.length - (data.length % 2)), WHATSAPP_SAMPLE_RATE, SAMPLE_RATE);
+    const raw = data.subarray(0, data.length - (data.length % 2));
+    if (connectedAt !== undefined && !closing) {
+      heard.messages += 1;
+      heard.samples += raw.length / 2;
+      for (let at = 0; at < raw.length; at += 2) if (raw.readInt16LE(at) !== 0) heard.nonZero += 1;
+    }
+    if (raw.length === 0) return;
+    lastHeard = options.now();
+    const pcm = resample(raw, WHATSAPP_SAMPLE_RATE, SAMPLE_RATE);
     if (audioHandler) audioHandler(pcm);
     else if (heldBytes + pcm.length <= MAX_HELD_BYTES) {
       held.push(pcm);
@@ -214,6 +245,7 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
     mediaConnected() {
       if (!mediaUp && !left && !released) {
         lastHeard = options.now();
+        connectedAt = lastHeard;
         fillCallerGaps();
       }
       mediaUp = true;
