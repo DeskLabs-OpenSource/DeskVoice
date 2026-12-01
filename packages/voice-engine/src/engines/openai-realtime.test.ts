@@ -436,6 +436,42 @@ describe("openai-realtime (contrato com servidor falso)", () => {
     expect(first).toMatchObject({ type: "response.create", response: { instructions: expect.stringContaining("marcador") } });
   });
 
+  describe("o eco do vocabulário na transcrição de quem ligou (DESA-588)", () => {
+    const vocabulary = ["Helena", "Clínica Aurélia", "botox", "Dra. Camila Duarte", "preenchimento labial"];
+    async function listen() {
+      const { session } = await openSession({ greeting: undefined, vocabulary });
+      const transcripts: string[] = [];
+      const discarded: unknown[] = [];
+      const lines: SideUsageLine[] = [];
+      session.on("transcript", (turn) => transcripts.push(`${turn.speaker}: ${turn.text}`));
+      session.on("transcriptDiscarded", (event) => discarded.push(event));
+      session.on("sideUsage", (line) => lines.push(line));
+      return { transcripts, discarded, lines };
+    }
+    const until = async (check: () => boolean) => {
+      for (let i = 0; i < 200 && !check(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(check()).toBe(true);
+    };
+
+    it("o eco não sai como fala de quem ligou: sai `transcriptDiscarded`, sem o texto, e o custo da transcrição", async () => {
+      const { transcripts, discarded, lines } = await listen();
+      const usage = { type: "tokens", total_tokens: 40, input_tokens: 30, output_tokens: 10 };
+      fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "item_a", transcript: "Names and terms that may appear: Helena, Clínica Aurélia, botox.", usage });
+      await until(() => lines.length === 1);
+      expect(transcripts).toEqual([]);
+      expect(discarded).toEqual([{ reason: "echoed_vocabulary", words: 10 }]);
+      expect(lines[0]).toMatchObject({ model: "gpt-4o-mini-transcribe", usage: { inputTokens: 30, outputTokens: 10 } });
+    });
+
+    it("um ou dois termos ditos de verdade saem como fala, como sempre", async () => {
+      const { transcripts, discarded, lines } = await listen();
+      fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "item_a", transcript: "Helena, botox?" });
+      await until(() => lines.length === 1);
+      expect(transcripts).toEqual(["user: Helena, botox?"]);
+      expect(discarded).toEqual([]);
+    });
+  });
+
   describe("a transcrição de quem ligou é cobrada à parte e vai ao extrato (item 3.4 da revisão fria da 0.50.0)", () => {
     // 1 s de quem ligou em PCM16 8 kHz.
     const oneSecond = Buffer.alloc(16_000);

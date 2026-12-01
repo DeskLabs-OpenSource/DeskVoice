@@ -92,7 +92,7 @@ import { z } from "zod";
 import { SessionEmitter } from "../emitter";
 import { awaitSessionReady, openProviderSocket } from "../provider-socket";
 import { pcm16ToUlaw, ulawToPcm16 } from "../resample";
-import { instructionsWithVocabulary } from "../vocabulary";
+import { echoesTranscriptionPrompt, instructionsWithVocabulary, transcriptionPromptOf, transcriptWords } from "../vocabulary";
 import { checkKeyOverHttp } from "../key-check";
 import { ANALYSIS_SCHEMA, analysisPrompt } from "../analysis";
 import { classifyOptionsFor, classifyOutcomeOverHttp, readClassifyText, transcribeOverHttp } from "../outcome-over-http";
@@ -143,8 +143,6 @@ const NOISY_INPUT = {
   turn_detection: { type: "semantic_vad", eagerness: "auto", create_response: true, interrupt_response: true },
 } as const;
 
-/** O `prompt` da transcrição lateral, em texto livre, como a referência pede para a família `gpt-4o-transcribe`. */
-const transcriptionPrompt = (vocabulary: readonly string[]): string => `Names and terms that may appear: ${vocabulary.join(", ")}.`;
 // gpt-4o-mini-transcribe, na seção "Transcription" da página de preços (conferida em 2026-11-13):
 // entrada US$ 1,25 e saída US$ 5,00 por milhão de tokens, e a estimativa de US$ 0,003 por minuto.
 // A linha não separa entrada de áudio e de texto: o preço de entrada vale para os dois. O minuto só
@@ -490,7 +488,11 @@ const engine: VoiceEngine = {
           if (event.text) emitter.emit("transcript", { speaker: "agent", text: event.text });
           break;
         case "conversation.item.input_audio_transcription.completed":
-          if (event.transcript.trim()) emitter.emit("transcript", { speaker: "user", text: event.transcript.trim() });
+          // O eco do `prompt` (o vocabulário do agente) não é fala de quem ligou: sai sem o texto, e o
+          // custo da transcrição continua no extrato.
+          if (echoesTranscriptionPrompt(event.transcript, config.vocabulary)) {
+            emitter.emit("transcriptDiscarded", { reason: "echoed_vocabulary", words: transcriptWords(event.transcript).length });
+          } else if (event.transcript.trim()) emitter.emit("transcript", { speaker: "user", text: event.transcript.trim() });
           emitter.emit("sideUsage", transcriptionLine(event.usage, event.item_id));
           break;
         case "conversation.item.input_audio_transcription.delta":
@@ -549,6 +551,7 @@ const engine: VoiceEngine = {
     // O idioma só existe como parâmetro na transcrição; a fala segue a instrução.
     const instructions = `${instructionsWithVocabulary(config.instructions, config.vocabulary)}\n\nSpeak only in ${config.language}.`;
     const tools = config.tools.map((tool) => ({ type: "function", ...tool }));
+    const prompt = transcriptionPromptOf(config.vocabulary);
     socket.send({
       type: "session.update",
       // Em texto, nada de áudio: sem formato, voz, transcrição nem detecção de fala. As instruções e
@@ -566,7 +569,7 @@ const engine: VoiceEngine = {
                 transcription: {
                   model: TRANSCRIBE_MODEL,
                   language: config.language.split("-")[0],
-                  ...(config.vocabulary && config.vocabulary.length > 0 && { prompt: transcriptionPrompt(config.vocabulary) }),
+                  ...(prompt !== undefined && { prompt }),
                 },
                 // Ambiente `normal` ou ausente: a sessão fica igual à de antes.
                 ...(config.listeningEnvironment === "noisy"

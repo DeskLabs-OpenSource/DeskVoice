@@ -30,6 +30,9 @@ export const CALL_EVENT_KINDS = [
   "recording_notice",
   "transcript_user",
   "transcript_agent",
+  // A transcrição de quem ligou repetia o vocabulário do agente e saiu da conversa: `{ reason, words }`,
+  // sem o texto (DESA-588).
+  "transcript_discarded",
   "transcription_failed",
   "tool_called",
   "tool_result",
