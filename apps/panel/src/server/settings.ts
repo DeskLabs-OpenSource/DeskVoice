@@ -232,15 +232,15 @@ const webhooks = setting<Array<{ name: string; url: string; token?: string; time
 
 // A integração que sai da central sai da lista de todo agente da organização, na mesma gravação.
 // Recriar o mesmo nome não devolve o acesso a ninguém, e renomear é sair e entrar: o agente fica sem
-// a integração até alguém marcá-la de novo na aba Ferramentas dele.
-async function dropRemovedWebhooks(q: OrgQuery, previous: unknown, stored: unknown): Promise<void> {
-  const kept = new Set(webhookNamesOf(stored));
-  const removed = webhookNamesOf(previous).filter((name) => !kept.has(name));
-  if (removed.length === 0) return;
+// a integração até alguém marcá-la de novo na aba Ferramentas dele. A limpeza confere contra o que
+// ficou gravado, e não contra a diferença para a leitura anterior: duas gravações da central em
+// paralelo, com um agente marcando um nome entre elas, não deixam no agente um nome que a central
+// não tem.
+async function dropRemovedWebhooks(q: OrgQuery, _previous: unknown, stored: unknown): Promise<void> {
   await q.exec(
-    `update agents set allowed_webhooks = array(select name from unnest(allowed_webhooks) with ordinality as entry (name, position) where name <> all ($2::text[]) order by position)
-      where organization_id = $1 and allowed_webhooks && $2::text[]`,
-    [q.organizationId, removed],
+    `update agents set allowed_webhooks = array(select name from unnest(allowed_webhooks) with ordinality as entry (name, position) where name = any ($2::text[]) order by position)
+      where organization_id = $1 and not (allowed_webhooks <@ $2::text[])`,
+    [q.organizationId, webhookNamesOf(stored)],
   );
 }
 

@@ -240,10 +240,6 @@ export async function requireAnalysisBrain(q: OrgQuery, choice: AgentAnalysisBra
   await checkAnalysisBrain(q, { brain: choice.brain, model: choice.model, acceptUnmeasured });
 }
 
-/**
- * A organização da sessão não está suspensa: a suspensa não atende nem pelo navegador nem pela
- * simulada (seção 3.3 do desenho do R8). Quem mostra a tela de organização suspensa é a fatia 4b.
- */
 /** Os nomes das integrações na central da organização, na ordem dela. Gravação fora da forma vale nenhuma. */
 export function webhookNamesOf(stored: unknown): string[] {
   if (!Array.isArray(stored)) return [];
@@ -264,6 +260,10 @@ export async function requireAllowedWebhooks(q: OrgQuery, names: readonly string
   }
 }
 
+/**
+ * A organização da sessão não está suspensa: a suspensa não atende nem pelo navegador nem pela
+ * simulada (seção 3.3 do desenho do R8). Quem mostra a tela de organização suspensa é a fatia 4b.
+ */
 export async function requireActiveOrganization(q: OrgQuery): Promise<void> {
   if (await organizationSuspended(q)) throw new ApiError(409, ORGANIZATION_SUSPENDED, "This organization is suspended: it does not take calls.");
 }

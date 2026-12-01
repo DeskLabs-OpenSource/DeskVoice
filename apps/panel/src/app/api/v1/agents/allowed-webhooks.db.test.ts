@@ -3,9 +3,11 @@
 // quando o pedido não a traz, e a central, ao perder um nome, tira esse nome da lista dos agentes da
 // organização dela, e só dela. A migration que preenche a lista de quem já existia está em
 // `packages/core/src/migrate.db.test.ts`.
-import { withOrg } from "@deskvoice/core";
+import { storableJsonText, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { call, createOrganization, createUser, startPanel } from "../../../../../test/kit";
+import { settingDefinition } from "../../../../server/settings";
+import { requireAllowedWebhooks } from "../../../../server/shapes";
 import { PUT as putSetting } from "../settings/[key]/route";
 import { GET as readAgent, PATCH as patchAgent } from "./[id]/route";
 import { GET as listAgents, POST as createAgent } from "./route";
@@ -147,10 +149,93 @@ describe("isolamento entre organizações", () => {
     // E B apagando a central inteira também não.
     expect((await central(b.cookie, null)).status).toBe(200);
     expect(await stored(a.org, agentA.id)).toEqual(["x", "so-a"]);
+    // A limpeza filtra a organização sozinha, e não só pela RLS: chamada pelo papel de sistema, que
+    // atravessa a RLS, a limpeza da central de B continua sem tocar o agente de A.
+    const definition = (await settingDefinition("webhooks.allowed"))!;
+    await withSystem(panel.app, (q) => definition.saved!({ ...q, organizationId: b.org }, [hook("x", "b")], null));
+    expect(await stored(a.org, agentA.id)).toEqual(["x", "so-a"]);
 
     // (e) A sessão de B não lê nem grava o agente de A: 404, como o que não existe.
     expect((await read(b.cookie, agentA.id)).status).toBe(404);
     expect((await patch(b.cookie, agentA.id, { allowedWebhooks: [] })).status).toBe(404);
     expect(await stored(a.org, agentA.id)).toEqual(["x", "so-a"]);
+  });
+});
+
+/** Alguém do banco espera uma trava numa consulta que contém `text`. */
+async function someoneWaitsOn(org: string, text: string, timeoutMs = 3000): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    // Pelo papel da aplicação, o mesmo das transações: só ele lê o texto da consulta delas.
+    const waiting = await withOrg(panel.app, org, (q) =>
+      q.one<{ n: number }>("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and position($1 in query) > 0", [text]),
+    );
+    if ((waiting?.n ?? 0) > 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return false;
+}
+
+const gate = () => {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { opened, open };
+};
+
+describe("gravações em paralelo da central e do agente", () => {
+  it("a central grava em cima de uma leitura antiga, depois de outra gravação e de um agente marcar o nome novo: a limpeza tira o nome que a central não tem", async () => {
+    const { org, cookie } = await organization("Corrida central", [hook("x", "a")]);
+    const agent = (await create(cookie, { tools: ["call_webhook"] })).data as Agent;
+    const definition = (await settingDefinition("webhooks.allowed"))!;
+    const holding = gate();
+    const release = gate();
+    // A: segura a linha da central, acrescenta `n`, e o agente marca `n` na mesma transação, como se a
+    // gravação dele tivesse vindo logo depois de A, antes de B.
+    const first = withOrg(panel.app, org, async (q) => {
+      await q.exec("select 1 from settings where key = 'webhooks.allowed' for update");
+      holding.open();
+      await release.opened;
+      const value = definition.store([hook("x", "a"), hook("n", "a")], panel.deps.secretKey, null);
+      await q.exec("update settings set value = $2 where organization_id = $1 and key = 'webhooks.allowed'", [q.organizationId, storableJsonText(value)]);
+      await q.exec("update agents set allowed_webhooks = $2 where id = $1", [agent.id, ["n"]]);
+    });
+    await holding.opened;
+    // B, pela rota: lê a central com `x` só, e espera a linha para gravar `x` e `z`.
+    const second = central(cookie, [hook("x", "a"), hook("z", "a")]);
+    try {
+      expect(await someoneWaitsOn(org, "insert into settings")).toBe(true);
+    } finally {
+      release.open();
+    }
+    await first;
+    expect((await second).status).toBe(200);
+
+    const names = (await withOrg(panel.app, org, (q) => q.one<{ value: Array<{ name: string }> }>("select value from settings where key = 'webhooks.allowed'")))?.value.map((h) => h.name);
+    expect(names).toEqual(["x", "z"]);
+    expect(await stored(org, agent.id)).toEqual([]);
+  });
+
+  it("o agente confere o nome e, antes de gravar, a central o tira: a limpeza espera a gravação do agente e tira o nome", async () => {
+    const { org, cookie } = await organization("Corrida agente", [hook("x", "a"), hook("n", "a")]);
+    const agent = (await create(cookie, { tools: ["call_webhook"] })).data as Agent;
+    const checked = gate();
+    const release = gate();
+    // O agente, como na rota: confere os nomes (trava a central) e só depois grava.
+    const saving = withOrg(panel.app, org, async (q) => {
+      await requireAllowedWebhooks(q, ["n"]);
+      checked.open();
+      await release.opened;
+      await q.exec("update agents set allowed_webhooks = $2 where id = $1", [agent.id, ["n"]]);
+    });
+    await checked.opened;
+    const removing = central(cookie, [hook("x", "a")]);
+    try {
+      expect(await someoneWaitsOn(org, "insert into settings")).toBe(true);
+    } finally {
+      release.open();
+    }
+    await saving;
+    expect((await removing).status).toBe(200);
+    expect(await stored(org, agent.id)).toEqual([]);
   });
 });
