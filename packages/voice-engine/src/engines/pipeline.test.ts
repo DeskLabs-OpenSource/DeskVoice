@@ -589,6 +589,23 @@ describe("motor pipeline: a falha (3.4) nunca deixa a sessão muda", () => {
     await session.close();
   });
 
+  it("depois do final descartado, o parcial do eco não fica para a guarda: `closeCallerTurn()` não acha o que fechar e o cérebro não é chamado (DESA-588, C4)", async () => {
+    brain = await startFakeBrain();
+    brain.reply([text("Pois não."), usage(10, 2)]);
+    const voice = countedVoice();
+    let heard: SimulatedTranscription | undefined;
+    const transcriber = createSimulatedTranscriber({ script: [], onSession: (opened) => (heard = opened) });
+    const { session } = await open(piecesOf(voice.synthesizer, [], { transcriber: { piece: transcriber, apiKey: "" } }));
+    const piece = (value: object) => (heard as unknown as { emit(event: string, value: unknown): void }).emit("piece", { alternatives: [], ...value });
+    speak(session, 20);
+    piece({ text: "Helena, Clínica Aurélia, ", final: false, endMs: 100 });
+    piece({ text: "", final: true, endMs: 2000, discarded: { reason: "echoed_vocabulary", words: 7 } });
+    expect(session.closeCallerTurn()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(brain.requests).toEqual([]);
+    await session.close();
+  });
+
   it("o motivo tipado do error (TranscriberOpenError) no meio da ligação é o motivo do closed que vem depois", async () => {
     brain = await startFakeBrain();
     const voice = countedVoice();

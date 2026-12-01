@@ -68,6 +68,8 @@ describe("o eco do prompt na transcrição (DESA-588)", () => {
     ["o eco sem acento", list(VOCABULARY.slice(0, 8)).normalize("NFKD").replace(/\p{M}/gu, ""), VOCABULARY],
     ["o eco que repete um termo em seguida", list([...VOCABULARY.slice(0, 3), "botox", ...VOCABULARY.slice(3, 8)]), VOCABULARY],
     ["vocabulário de 1 termo, ecoado com o começo do prompt", "Names and terms that may appear: Botox.", ["Botox"]],
+    ["um eco curto, sem o começo do prompt, com 3 termos na ordem e 1 palavra de sobra (a sobra mínima é 1)", "Helena, Clínica Aurélia, botox, né", VOCABULARY],
+    ["um termo que é começo de outro: casa o mais longo", "Helena, Aurélia Club, botox, Clínica Jardins", ["Helena", "Aurélia", "Aurélia Club", "botox", "Clínica", "Clínica Jardins"]],
   ])("é eco: %s", (_, text, vocabulary) => {
     expect(echoesTranscriptionPrompt(text, vocabulary)).toBe(true);
   });
@@ -77,6 +79,8 @@ describe("o eco do prompt na transcrição (DESA-588)", () => {
     ["dois termos", "Helena, botox?", VOCABULARY],
     ["termos no meio de uma frase", "Quero marcar botox com a Dra. Camila Duarte", VOCABULARY],
     ["três termos fora da ordem da lista", "Botox, Helena, Clínica Aurélia", VOCABULARY],
+    ["o mesmo termo três vezes (3 termos, mas não 3 distintos)", "Helena, Helena, Helena", VOCABULARY],
+    ["eco com sobra entre 10 % e 20 % (16 palavras de termos e 3 de sobra)", `${list(VOCABULARY.slice(0, 10))}, ok tá bom`, VOCABULARY],
     ["eco seguido de fala real, com mais de 10 % de sobra", `${list(VOCABULARY.slice(0, 5))}. Oi, eu queria marcar uma consulta amanhã`, VOCABULARY],
     ["vocabulário vazio", list(VOCABULARY), []],
     ["sem vocabulário", list(VOCABULARY), undefined],
