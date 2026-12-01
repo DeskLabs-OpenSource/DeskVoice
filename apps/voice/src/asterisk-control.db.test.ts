@@ -583,10 +583,16 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
 });
 
 describe("ligação de saída", { timeout: 120_000 }, () => {
-  async function scene(label: string, policy: "on" | "off") {
+  async function scene(label: string, policy: "on" | "off", line: { outboundHost?: string } = {}) {
     const organizationId = await createOrganization(app, label);
     const agentId = await createAgent(app, organizationId);
-    const trunkId = await createTrunk(app, organizationId, { callerId: "+553133334444" });
+    const trunkId = await createTrunk(
+      app,
+      organizationId,
+      line.outboundHost === undefined
+        ? { callerId: "+553133334444" }
+        : { callerId: "+553133334444", authMode: "ip", host: "54.172.60.0/30", username: null, password: null, outboundHost: line.outboundHost },
+    );
     await createPhoneNumber(app, organizationId, trunkId, "+553133334444", agentId);
     if (policy === "on") await withSystem(app, (q) => q.exec("insert into outbound_policy (organization_id, enabled, window_start, window_end) values ($1, true, '00:00', '23:59')", [organizationId]));
     const ari = fakeAri();
@@ -620,6 +626,13 @@ describe("ligação de saída", { timeout: 120_000 }, () => {
       { endpoint: `PJSIP/5531999998888@trunk-${trunkId}`, context: "deskvoice-audio", extension: "s", channelId: callId, callerId: "+553133334444", variables: { AUDIOSOCKET_UUID: callId } },
     ]);
     expect(expected).toEqual([{ callId, channelId: callId, organizationId, agentId, trunkId }]);
+  });
+
+  it("linha com endereço de saída (Twilio): o número vai com o + do E.164, que a Twilio exige (#675)", async () => {
+    const { organizationId, trunkId, ari, dial } = await scene("outbound-plus", "on", { outboundHost: "conta.pstn.twilio.example" });
+    await dial("+5541999990000");
+    const callId = (await callsOf(app, organizationId))[0]?.id ?? "";
+    expect(ari.originated).toEqual([expect.objectContaining({ endpoint: `PJSIP/+5541999990000@trunk-${trunkId}`, channelId: callId })]);
   });
 
   // Corrida: sem a trava na política, as duas transações contam zero e as duas ligam.
