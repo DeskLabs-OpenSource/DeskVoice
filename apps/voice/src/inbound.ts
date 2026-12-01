@@ -240,7 +240,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
       const overLimit = refusal === "inbound_limit_reached";
       await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, dialed: exten, ...(overLimit && { limit }), ...(voicemailOverLimit && { voicemail: true }) }, clock.now());
       const noticedLately = overLimit && (await limitNoticedLately(q, clock));
-      const dialedLabel = to ?? dialedTextOf(exten);
+      const dialedLabel = to ?? "um número que este tronco não informou";
       if (!noticedLately) await panelNotice(q, clock, call.id, voicemailOverLimit ? VOICEMAIL_LIMIT_NOTICE(dialedLabel, limit) : NOTICE[refusal](dialedLabel, limit));
     }
     return { callId: call.id, refusal, voicemail, ivr: refusal ? null : ivr, unavailable: null, unavailableReason: null };
