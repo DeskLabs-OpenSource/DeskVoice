@@ -11,6 +11,7 @@ import {
   transcriptionEnabledOf,
 } from "@deskvoice/voice-engine";
 import type { Routine } from "../types";
+import { enqueueCrmNote } from "./deliver_crm_note";
 import { enqueueCallReports } from "./deliver_webhook";
 import { hasSpeech } from "./transcribe_call";
 
@@ -142,6 +143,8 @@ const routine: Routine = {
         }
       }
       await notifyOwner(q, callId, deps.clock.now());
+      // O resumo como nota no CRM, quando a organização ligou essa opção. Não espera a leitura: só leva o resumo.
+      await enqueueCrmNote(q, callId, deps.clock.now());
       // O desfecho comercial e a análise são do motor do agente, na mesma rotina e na mesma chamada
       // paga: vão para a fila em separado, para o resumo não depender de provedor nenhum para ficar
       // pronto. As duas desligadas (de fábrica), nem entra na fila.

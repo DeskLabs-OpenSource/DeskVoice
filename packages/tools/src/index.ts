@@ -8,6 +8,7 @@ export * from "./run-tool";
 export * from "./to-spec";
 export * from "./net/safe-fetch";
 export * from "./connectors/whatsapp";
+export * from "./connectors/deskcomm-note";
 export * from "./connectors/waha";
 export * from "./connectors/webhook";
 export * from "./mcp/servers";

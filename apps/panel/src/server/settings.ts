@@ -1,5 +1,6 @@
 import {
   type OrgQuery,
+  CRM_CALL_NOTE_SETTING,
   DEFAULT_INBOUND_LIMIT,
   DEFAULT_VOICEMAIL_MAX_SECONDS,
   INBOUND_LIMIT_SETTING,
@@ -263,6 +264,21 @@ const analysisBrain: Setting = {
   },
 };
 
+// O resumo da ligação como nota no CRM (#330, fatia 3). Só liga com o conector `deskcomm` apontando
+// para o CRM: sem ele, a opção diria "ligado" e nada sairia. Desligar vale sempre.
+const crmCallNote: Setting = {
+  ...plain(z.boolean()),
+  fallback: false,
+  async check(input, q) {
+    if (input !== true) return;
+    const stored = await q.one<{ value: unknown }>("select value from settings where key = 'whatsapp.connector'");
+    const connector = storedConnectorView.safeParse(stored?.value);
+    if (!connector.success || connector.data.type !== "deskcomm" || connector.data.crmUrl === undefined) {
+      throw new ApiError(409, "crm_connector_required", "Connect the DeskcommCRM connector with the CRM address before sending call summaries to it.");
+    }
+  },
+};
+
 /** A definição da chave, ou `undefined` se a chave não for conhecida. Não existe configuração livre. */
 export async function settingDefinition(key: string): Promise<Setting | undefined> {
   const engines = await listEngines();
@@ -275,6 +291,7 @@ export async function settingDefinition(key: string): Promise<Setting | undefine
     // Ausente vale `false`: o aviso de fim de ligação pelo WhatsApp nasce desligado.
     "whatsapp.notify_owner_on_call_end": plain(z.boolean()),
     "webhooks.allowed": { ...webhooks, saved: dropRemovedWebhooks },
+    [CRM_CALL_NOTE_SETTING]: crmCallNote,
     // O que vale quando ninguém responde a um pedido de aprovação. Ausente vale `denied`: é escolha
     // do operador, não do modelo de IA.
     "approvals.default_on_timeout": plain(z.enum(["denied", "approved"])),

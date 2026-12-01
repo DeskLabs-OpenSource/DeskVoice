@@ -7,10 +7,11 @@ import es from "../../../i18n/es/settings";
 import { fill } from "../../../i18n/locales";
 import ptBR from "../../../i18n/pt-BR/settings";
 import { useDict } from "../../../i18n/provider";
-import { api } from "../../../ui/api";
+import { api, useApi } from "../../../ui/api";
 import { ActionStatus, useAction } from "../../../ui/errors";
 import { formatPhone } from "../../../ui/format";
-import { Button, Field, Notice, Select } from "../../../ui/kit";
+import { Button, Field, Notice, Select, Switch } from "../../../ui/kit";
+import type { Setting } from "../../../ui/types";
 import { put } from "./setting-api";
 
 type Port = "ok" | "refused" | "unreachable" | "unexpected";
@@ -59,6 +60,9 @@ export function DeskcommCrm({ saved, canConfigure, onSaved }: { saved: SavedCrm;
   const save = useAction();
   const [result, setResult] = useState<Check | null>(null);
   const [channel, setChannel] = useState(saved.channelSessionId ?? "");
+  // O resumo como nota no CRM (fatia 3): desligado de fábrica.
+  const note = useApi<Setting<boolean>>("/settings/deskcomm.call_note");
+  const saveNote = useAction();
 
   const portText = (port: Port): string => t.crmPort[port];
   const portTone = (port: Port) => (port === "ok" ? "text-ok" : "text-fail");
@@ -124,6 +128,20 @@ export function DeskcommCrm({ saved, canConfigure, onSaved }: { saved: SavedCrm;
           </div>
         </form>
       ) : null}
+      <div className="grid gap-3 border-t border-line pt-4">
+        <h3 className="font-bold">{t.crmNoteTitle}</h3>
+        <p className="max-w-prose text-muted">{t.crmNoteLead}</p>
+        <p className="max-w-prose text-muted">{t.crmNotePrivacy}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Switch
+            label={t.crmNoteSwitch}
+            disabled={!canConfigure || saveNote.busy}
+            checked={note.data?.value === true}
+            onChange={(next) => void saveNote.run(() => put("deskcomm.call_note", next)).then(note.reload)}
+          />
+          <ActionStatus action={saveNote} />
+        </div>
+      </div>
     </div>
   );
 }
