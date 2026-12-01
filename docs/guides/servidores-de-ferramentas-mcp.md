@@ -4,8 +4,11 @@ Um servidor MCP oferece ferramentas que o agente pode usar. A ferramenta **vem d
 escreve e a mantém é o dono do servidor, não o DeskVoice. O DeskVoice só deixa rodar o que você
 marcou, e guarda um retrato do que o servidor oferecia quando você marcou.
 
-**A ligação ainda não oferece essas ferramentas ao agente:** o que se marca fica gravado para
-quando ela oferecer, e nenhuma ligação muda por isso.
+**A ligação oferece ao agente as ferramentas marcadas nele.** Cada ligação lê os servidores da
+própria organização ao abrir o atendimento de cada agente, e desmarcar uma ferramenta vale a partir
+da ligação seguinte. Se essa leitura falhar, a ligação abre só com as outras ferramentas do agente,
+e o erro fica no log. Ainda sem prova numa ligação real: não se mediu quanto tempo quem liga espera
+enquanto o servidor responde, nem se cada motor aceita as ferramentas.
 
 A seção fica em **Configurações → Integrações**, abaixo dos webhooks, e só quem administra a
 organização a altera.
@@ -52,9 +55,6 @@ pode usar.
 
 ## 4. Aprovação
 
-O que esta seção descreve vale quando a ligação passar a oferecer as ferramentas. Até lá, a
-caixa fica gravada e nenhuma ligação muda.
-
 Cada ferramenta tem também a caixa **Pedir aprovação de uma pessoa antes de cada uso**,
 desmarcada de fábrica. Com ela marcada:
 
@@ -66,8 +66,6 @@ desmarcada de fábrica. Com ela marcada:
   aprovado.
 
 ## Limites
-
-Estes limites valem quando a ligação passar a oferecer as ferramentas.
 
 - **Resposta:** a resposta de uma ferramenta acima de 16 KiB é recusada. Prefira ferramentas que
   devolvem pouco texto.
