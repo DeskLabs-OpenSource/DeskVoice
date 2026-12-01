@@ -80,6 +80,7 @@ const line: LineDictionary = {
   overlapSave: "Guardar de todos modos",
   overlapBack: "Volver",
   overlapTooMany: "Demasiados intentos. Espera un minuto e intenta de nuevo.",
+  overlapDailyLimit: "Esta organización llegó al límite de 60 comprobaciones de rango en el día. No se guardó nada. Intenta de nuevo al día siguiente (UTC).",
   lineHasNumbers: "Esta línea todavía tiene números ligados a ella: {n}. Quita esos números antes de quitar la línea.",
   editNumber: "Corregir el número {number}",
   saveNumber: "Guardar número",

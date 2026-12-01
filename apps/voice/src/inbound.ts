@@ -72,6 +72,20 @@ export const SPEND_CAP_NOTICE = (dialed: string, capCents: number): string =>
 const VOICEMAIL_LIMIT_NOTICE = (dialed: string, limit: number): string =>
   `Uma ligação para ${dialed} recebeu sinal de ocupado porque já havia ${limit} recados sendo gravados ao mesmo tempo, o limite de ligações simultâneas definido em Configurações → Ligações. Outras recusas pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`;
 
+// O teto de uma extensão no Asterisk: o destino que não é número vai no aviso cortado aqui.
+const DIALED_TEXT_MAX = 80;
+
+/**
+ * O destino que não se lê como telefone, como texto para o aviso: o que a operadora mandou no lugar
+ * do número ("abc", "*123"), entre aspas e cortado no teto do Asterisk. É texto de terceiros: o
+ * painel o mostra como texto, nunca como HTML. O "s" (o tronco não mandou destino) e o vazio ficam
+ * com a frase de sempre.
+ */
+export function dialedTextOf(exten: string): string {
+  if (exten === "s" || exten === "") return "um número que este tronco não informou";
+  return `“${Array.from(exten).slice(0, DIALED_TEXT_MAX).join("")}”`;
+}
+
 const NOTICE: Record<Refusal, (dialed: string, limit: number) => string> = {
   no_agent: (dialed) => `Uma ligação para ${dialed} foi recusada porque nenhum agente atende esse número. Escolha o agente do número em Linha telefônica.`,
   agent_disabled: (dialed) => `Uma ligação para ${dialed} foi recusada porque o agente desse número está desligado. Ligue o agente ou escolha outro em Linha telefônica.`,
@@ -226,7 +240,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
       const overLimit = refusal === "inbound_limit_reached";
       await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, dialed: exten, ...(overLimit && { limit }), ...(voicemailOverLimit && { voicemail: true }) }, clock.now());
       const noticedLately = overLimit && (await limitNoticedLately(q, clock));
-      const dialedLabel = to ?? "um número que este tronco não informou";
+      const dialedLabel = to ?? dialedTextOf(exten);
       if (!noticedLately) await panelNotice(q, clock, call.id, voicemailOverLimit ? VOICEMAIL_LIMIT_NOTICE(dialedLabel, limit) : NOTICE[refusal](dialedLabel, limit));
     }
     return { callId: call.id, refusal, voicemail, ivr: refusal ? null : ivr, unavailable: null, unavailableReason: null };

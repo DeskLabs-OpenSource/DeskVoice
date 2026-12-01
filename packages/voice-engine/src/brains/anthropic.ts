@@ -19,8 +19,8 @@
  *   - https://platform.claude.com/docs/en/api/errors  (401 `authentication_error`, 402 `billing_error`,
  *     403 `permission_error`, 404 `not_found_error`, 429 `rate_limit_error`, que também é teto de gasto do
  *     nível, 500 `api_error`, 504 `timeout_error`, 529 `overloaded_error`. O teto de gasto definido pela
- *     organização volta como 400 e só o texto diz isso: aqui fica `unexpected_response`, porque o texto
- *     do provedor nunca é lido)
+ *     organização volta como 400 e só o texto diz isso: aqui fica `unexpected_response`. A conta sem saldo
+ *     também volta como 400 `invalid_request_error`, e essa frase é a única lida do texto: vira `no_credit`)
  *   - https://platform.claude.com/docs/en/about-claude/pricing  (preços, tabela "Model pricing")
  *   - https://platform.claude.com/docs/en/build-with-claude/streaming  (conferida em 2026-11-17, para `chat`:
  *     `message_start` com a `Message` e o `usage` dela; os blocos com `content_block_start`, `content_block_delta`
@@ -180,11 +180,18 @@ export function usageOf(body: unknown): Usage {
   return { inputTokens: usage.input_tokens, cachedInputTokens: usage.cache_read_input_tokens ?? 0, outputTokens: usage.output_tokens };
 }
 
-const providerError = z.object({ error: z.object({ type: z.string().nullish() }) });
+const providerError = z.object({ error: z.object({ type: z.string().nullish(), message: z.string().nullish() }) });
 
-/** O código do erro, lido do tipo; o texto (`error.message`) nunca é lido. */
+// Medido em 01/12/2026 numa conta sem saldo: a API respondeu 400 `invalid_request_error` com "Your credit
+// balance is too low to access the Anthropic API", e não o 402 `billing_error` da documentação. Só esta
+// frase é procurada no texto, que não é guardado nem repassado.
+const NO_CREDIT_TEXT = /credit balance is too low/i;
+
+/** O código do erro, lido do tipo; do texto (`error.message`), só a frase do saldo sem crédito. */
 const failureOf = (status: number, body: unknown): BrainFailure => {
-  if (providerError.safeParse(body).data?.error.type === "billing_error") return "no_credit";
+  const error = providerError.safeParse(body).data?.error;
+  if (error?.type === "billing_error") return "no_credit";
+  if (status === 400 && error?.type === "invalid_request_error" && NO_CREDIT_TEXT.test(error.message ?? "")) return "no_credit";
   return brainFailureByStatus(status);
 };
 

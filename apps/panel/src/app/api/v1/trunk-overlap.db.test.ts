@@ -15,7 +15,13 @@ import { POST as createTrunk } from "./trunks/route";
 import enInstallation from "../../../i18n/en/installation";
 import esInstallation from "../../../i18n/es/installation";
 import ptBRInstallation from "../../../i18n/pt-BR/installation";
-import { TRUNK_OVERLAP_CHECKS_BEFORE_AUDIT, TRUNK_OVERLAP_CHECKS_PER_MINUTE, trunkOverlapDailyChecks, trunkOverlapLimiter } from "./trunks/store";
+import {
+  TRUNK_OVERLAP_CHECKS_BEFORE_AUDIT,
+  TRUNK_OVERLAP_CHECKS_PER_DAY,
+  TRUNK_OVERLAP_CHECKS_PER_MINUTE,
+  trunkOverlapDailyChecks,
+  trunkOverlapLimiter,
+} from "./trunks/store";
 
 const panel = startPanel();
 
@@ -513,5 +519,93 @@ describe("a organização que confere muitas faixas no dia aparece na auditoria"
     expect(ptBRInstallation.audit.kinds.trunk_overlap_many_checks).toBe("{who} conferiu faixas de linha em {org} mais de 20 vezes no dia.");
     expect(enInstallation.audit.kinds.trunk_overlap_many_checks).toBe("{who} checked line ranges in {org} more than 20 times in one day.");
     expect(esInstallation.audit.kinds.trunk_overlap_many_checks).toBe("{who} comprobó rangos de línea en {org} más de 20 veces en el día.");
+  });
+});
+
+describe("o teto do dia da conferência de faixa", () => {
+  const DAILY = { code: "trunk_overlap_daily_limit", message: `This organization reached the limit of ${TRUNK_OVERLAP_CHECKS_PER_DAY} line range checks in the day (UTC). Try again the next day.` };
+
+  /**
+   * Conferências da pessoa no dia `day` depois de `NOW`, cada uma com o corpo que `body` monta. O
+   * relógio começa um minuto depois (fora do minuto em que a cena gravou a linha da B) e anda um
+   * minuto a cada `TRUNK_OVERLAP_CHECKS_PER_MINUTE`, para o limite por minuto não responder 429.
+   * Devolve o que cada conferência respondeu.
+   */
+  function counter(cookie: string) {
+    let done = 0;
+    return async (body: (index: number) => Record<string, unknown>, day = 0) => {
+      panel.clock.at = new Date(NOW.getTime() + day * DAY + (1 + Math.floor(done / TRUNK_OVERLAP_CHECKS_PER_MINUTE)) * 60_000);
+      done += 1;
+      return call(createTrunk, { method: "POST", cookie, body: { name: `Linha ${done}`, authMode: "ip", ...body(done) } });
+    };
+  }
+  const free = (prefix: string) => (index: number) => ({ host: `${prefix}.${(index % 250) + 1}` });
+  const inB = () => ({ host: "203.0.113.5" });
+
+  it(`T23: a ${TRUNK_OVERLAP_CHECKS_PER_DAY}ª conferência do dia passa, com "sim" e "não" na conta; a seguinte recebe 429, sem conferir, sem salvar e sem evento`, async () => {
+    const s = await scene();
+    const check = counter(s.personA.cookie);
+    // Uma das conferências responde "sim" (409); as outras, "não" (200).
+    expect((await check(inB)).status).toBe(409);
+    for (let index = 2; index <= TRUNK_OVERLAP_CHECKS_PER_DAY; index += 1) expect([index, (await check(free("198.51.100"))).status]).toEqual([index, 200]);
+    const saved = await s.count(s.a);
+    expect(saved).toBe(TRUNK_OVERLAP_CHECKS_PER_DAY - 1);
+    expect(await refusedEvents(s.a)).toHaveLength(1);
+
+    const limited = await check(free("198.51.100"));
+    expect(limited.status).toBe(429);
+    expect(JSON.parse(limited.text)).toEqual({ ok: false, error: DAILY });
+    // A que pediria confirmação e a que já vem confirmada também param, sem evento.
+    expect(await check(inB)).toMatchObject({ status: 429, code: DAILY.code });
+    expect(await check(() => ({ ...inB(), confirmOverlap: true }))).toMatchObject({ status: 429, code: DAILY.code });
+    expect(await s.count(s.a)).toBe(saved);
+    expect(await refusedEvents(s.a)).toHaveLength(1);
+    expect(await confirmedEvents(s.a)).toEqual([]);
+  });
+
+  it("T24: a gravação que não confere (só o nome) segue passando com a organização no teto", async () => {
+    const s = await scene();
+    const check = counter(s.personA.cookie);
+    const first = await check(free("198.51.100"));
+    const id = (first.data as { id: string }).id;
+    for (let index = 2; index <= TRUNK_OVERLAP_CHECKS_PER_DAY; index += 1) await check(free("198.51.100"));
+    expect((await check(free("198.51.100"))).status).toBe(429);
+    expect((await call(patchTrunk, { method: "PATCH", cookie: s.personA.cookie, params: { id }, body: { name: "Novo nome" } })).status).toBe(200);
+    expect(await call(patchTrunk, { method: "PATCH", cookie: s.personA.cookie, params: { id }, body: { host: "198.51.100.251" } })).toMatchObject({ status: 429, code: DAILY.code });
+  });
+
+  it("T25: no dia seguinte (UTC) a conta recomeça: de novo 60 passam e a seguinte recebe 429", async () => {
+    const s = await scene();
+    const check = counter(s.personA.cookie);
+    for (let index = 1; index <= TRUNK_OVERLAP_CHECKS_PER_DAY; index += 1) await check(free("198.51.100"));
+    expect((await check(free("198.51.100"))).status).toBe(429);
+
+    const nextDay = counter(s.personA.cookie);
+    expect(await nextDay(inB, 1)).toMatchObject({ status: 409, code: "trunk_overlap_unconfirmed" });
+    for (let index = 2; index <= TRUNK_OVERLAP_CHECKS_PER_DAY; index += 1) expect([index, (await nextDay(free("192.0.2"), 1)).status]).toEqual([index, 200]);
+    expect(await nextDay(free("192.0.2"), 1)).toMatchObject({ status: 429, code: DAILY.code });
+  });
+
+  it("T26: uma organização não gasta o teto da outra", async () => {
+    const s = await scene();
+    const fromA = counter(s.personA.cookie);
+    for (let index = 1; index <= TRUNK_OVERLAP_CHECKS_PER_DAY; index += 1) await fromA(free("198.51.100"));
+    expect((await fromA(free("198.51.100"))).status).toBe(429);
+
+    // A linha da B gravada na cena já foi uma conferência do dia: sobram 59.
+    const fromB = counter(s.personB.cookie);
+    for (let index = 2; index <= TRUNK_OVERLAP_CHECKS_PER_DAY; index += 1) expect([index, (await fromB(free("192.0.2"))).status]).toEqual([index, 200]);
+    expect(await fromB(free("192.0.2"))).toMatchObject({ status: 429, code: DAILY.code });
+    expect(await fromA(free("198.51.100"))).toMatchObject({ status: 429, code: DAILY.code });
+  });
+
+  it("T27: a frase da tela diz o teto e \"no dia\", nos três idiomas", () => {
+    expect(ptBRLine.overlapDailyLimit).toBe("Esta organização chegou ao limite de 60 conferências de faixa no dia. Nada foi salvo. Tente de novo no dia seguinte (UTC).");
+    expect(enLine.overlapDailyLimit).toBe("This organization reached the limit of 60 line range checks in the day. Nothing was saved. Try again the next day (UTC).");
+    expect(esLine.overlapDailyLimit).toBe("Esta organización llegó al límite de 60 comprobaciones de rango en el día. No se guardó nada. Intenta de nuevo al día siguiente (UTC).");
+    for (const t of [ptBRLine, enLine, esLine]) {
+      expect(t.overlapDailyLimit).toContain(String(TRUNK_OVERLAP_CHECKS_PER_DAY));
+      expect(t.overlapDailyLimit).not.toMatch(/hoje|today|hoy/i);
+    }
   });
 });

@@ -52,20 +52,32 @@ export const trunkOverlapLimiter = createRateLimiter(TRUNK_OVERLAP_CHECKS_PER_MI
 export const TRUNK_OVERLAP_CHECKS_BEFORE_AUDIT = 20;
 
 /**
+ * Quantas conferências de faixa cada organização faz no dia (UTC), além do limite por minuto.
+ * Cada gravação que confere gasta uma, com resposta sim ou não; acima disso, 429 até o dia mudar.
+ */
+export const TRUNK_OVERLAP_CHECKS_PER_DAY = 60;
+
+/**
  * Quantas conferências cada organização fez no dia (UTC), contando sim e não, com ou sem
  * confirmação. Em memória, como o limite por minuto: reiniciar o painel zera a conta. Uma chave por
  * organização, trocada quando o dia muda.
  */
 export function createDailyCounter() {
   const counts = new Map<string, { day: string; count: number }>();
+  const today = (key: string, now: Date): number => {
+    const current = counts.get(key);
+    return current?.day === now.toISOString().slice(0, 10) ? current.count : 0;
+  };
   return {
     /** Soma 1 à conta do dia de `key` e devolve a conta nova. */
     add(key: string, now: Date): number {
-      const day = now.toISOString().slice(0, 10);
-      const current = counts.get(key);
-      const count = current?.day === day ? current.count + 1 : 1;
-      counts.set(key, { day, count });
+      const count = today(key, now) + 1;
+      counts.set(key, { day: now.toISOString().slice(0, 10), count });
       return count;
+    },
+    /** A conta do dia de `key`, sem somar. */
+    count(key: string, now: Date): number {
+      return today(key, now);
     },
     clear(): void {
       counts.clear();
@@ -82,8 +94,9 @@ export const trunkOverlapDailyChecks = createDailyCounter();
  * ela veio depois do aviso. A criação sempre confere; a edição, quando a linha passa a entrar no
  * agrupamento ou, já dentro dele, muda o endereço, os extras ou o modo (`trunkEntersGroups`).
  *
- * Cada conferência, com ou sem confirmação, gasta uma tentativa do limite da organização; acima
- * dele, 429 sem conferir e sem salvar. Na auditoria da instalação, fora da transação da linha:
+ * Cada conferência, com ou sem confirmação, gasta uma tentativa do limite por minuto e uma do
+ * teto do dia da organização (`TRUNK_OVERLAP_CHECKS_PER_DAY`); acima de qualquer um dos dois, 429
+ * sem conferir e sem salvar. Na auditoria da instalação, fora da transação da linha:
  *   - a conferência que passa de `TRUNK_OVERLAP_CHECKS_BEFORE_AUDIT` no dia grava
  *     `trunk_overlap_many_checks`, só ela, uma vez por dia, com qualquer resposta (a resposta
  *     "não" não grava outro evento);
@@ -101,6 +114,10 @@ export async function requireOverlapConfirmed(
   const now = deps.clock.now();
   if (!trunkOverlapLimiter.take(organizationId, now)) {
     throw new ApiError(429, "too_many_attempts", "Too many attempts. Wait a minute and try again.");
+  }
+  // A conta do dia fica em memória: reiniciar o painel a zera, e isso é conhecido e aceito.
+  if (trunkOverlapDailyChecks.count(organizationId, now) >= TRUNK_OVERLAP_CHECKS_PER_DAY) {
+    throw new ApiError(429, "trunk_overlap_daily_limit", `This organization reached the limit of ${TRUNK_OVERLAP_CHECKS_PER_DAY} line range checks in the day (UTC). Try again the next day.`);
   }
   if (trunkOverlapDailyChecks.add(organizationId, now) === TRUNK_OVERLAP_CHECKS_BEFORE_AUDIT + 1) {
     await recordTrunkOverlap(deps.db, now, "trunk_overlap_many_checks", organizationId, session.userId);
