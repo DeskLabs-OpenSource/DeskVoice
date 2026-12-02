@@ -3,12 +3,14 @@ import type { Tool } from "@deskvoice/tools";
 import type { DecisionModel, VoiceEngine } from "@deskvoice/voice-engine";
 import { agentTestState, startAgentTest } from "./agent-test";
 import { createApprovalWaiter } from "./approvals";
+import type { AmiClient } from "./ami";
 import type { AriClient, AriEvent } from "./ari";
 import { AsteriskCalls } from "./asterisk-transport";
 import { startCallBacks } from "./call-backs";
 import { startAudioSocketServer } from "./audiosocket";
 import { startCallSession, stopRecordingOfLiveCall, type CallSession, type CallSessionDeps } from "./call-session";
 import { handleInbound } from "./inbound";
+import { createRefusedCallsRecorder } from "./inbound-refused";
 import { startIvrSession, type IvrSession } from "./ivr-session";
 import { startInternalApi } from "./internal-api";
 import { messageOf, silentLogger, type Logger } from "./log";
@@ -33,6 +35,11 @@ export interface VoiceServerDeps {
   /** Os modelos de decisão do filtro da fala (R12, fatia 6). Sem eles, o filtro não liga. */
   decisionModels?: Map<string, DecisionModel>;
   ari: AriClient;
+  /**
+   * A AMI interna do Asterisk, de onde vêm as ligações que o filtro de entrada de uma linha recusou
+   * (`inbound-refused.ts`). Sem ela, nada disso é gravado, e o resto funciona igual.
+   */
+  ami?: AmiClient;
   secretKey: Buffer;
   audioSocketPort: number;
   internalPort: number;
@@ -278,6 +285,11 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
   // por `startOutboundCall`, com a política conferida na hora de discar (`call-backs.ts`).
   const callBacks = await startCallBacks({ db, ari, clock, calls, log, schedule: deps.schedule });
 
+  // De onde vieram as ligações que o filtro de entrada de uma linha recusou antes do plano de
+  // discagem: só a AMI as vê. Soma em memória e grava em lote; nunca toca uma ligação.
+  const refused = createRefusedCallsRecorder({ db, clock, log, schedule: deps.schedule });
+  deps.ami?.onEvent(refused.record);
+
   return {
     audioSocketPort: audioSocket.port,
     internalPort: api.port,
@@ -289,6 +301,8 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
       stopUnpair();
       await callBacks.close();
       ari.close();
+      deps.ami?.close();
+      await refused.close();
       whatsappCalls.close();
       await api.close();
       for (const session of sessions) session.stop("shutdown");
