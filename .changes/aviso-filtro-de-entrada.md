@@ -1,7 +1,7 @@
 ---
 impact: nothing_changes
 section: changed
-title: O filtro de entrada passa a valer para todas as linhas por registro na próxima versão
+title: O filtro de entrada vai passar a valer para todas as linhas por registro
 ---
 
-Na próxima versão, o filtro de entrada passa a valer para todas as linhas por registro. A linha com o filtro desligado é ligada na atualização. Antes de atualizar, confira na tela Linha de onde vieram as ligações e inclua em Endereços extras os endereços da operadora que estiverem fora da lista. Crédito: @melgarafael.
+Numa próxima versão, anunciada antes nas notas de versão, o filtro de entrada passa a valer para todas as linhas por registro, e a linha com o filtro desligado será ligada na atualização. Para se preparar, confira na tela Linha de onde vieram as ligações e inclua em Endereços extras os endereços da operadora que estiverem fora da lista. Crédito: @melgarafael.
