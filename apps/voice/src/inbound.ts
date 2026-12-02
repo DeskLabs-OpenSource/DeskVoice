@@ -81,7 +81,7 @@ const DIALED_TEXT_MAX = 80;
  * painel o mostra como texto, nunca como HTML. O "s" (o tronco não mandou destino) e o vazio ficam
  * com a frase de sempre.
  */
-export function dialedTextOf(exten: string): string {
+function dialedTextOf(exten: string): string {
   if (exten === "s" || exten === "") return "um número que este tronco não informou";
   return `“${Array.from(exten).slice(0, DIALED_TEXT_MAX).join("")}”`;
 }
@@ -317,7 +317,7 @@ async function refuseUnavailable(
   if (!call) throw new Error("Inbound call was not created");
   await recordEvent(q, call.id, "call_refused", { reason, from, to, dialed: exten, ...(capCents !== undefined && { capCents }) }, clock.now());
   if (reason === SPEND_CAP_REACHED && capCents !== undefined && !(await limitNoticedLately(q, clock, SPEND_CAP_REACHED))) {
-    await panelNotice(q, clock, call.id, SPEND_CAP_NOTICE(to ?? "um número que este tronco não informou", capCents));
+    await panelNotice(q, clock, call.id, SPEND_CAP_NOTICE(to ?? dialedTextOf(exten), capCents));
   }
   return { callId: call.id, refusal: null, voicemail: null, ivr: null, unavailable: { language: spokenLanguageOf(agent?.language) }, unavailableReason: reason };
 }

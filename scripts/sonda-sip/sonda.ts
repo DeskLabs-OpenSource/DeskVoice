@@ -34,13 +34,13 @@ export interface ProbeAnswer {
   callId?: string;
 }
 
-/** Um pedido que a central mandou para cá: a qualificação (OPTIONS, respondida com 200) ou um REGISTER. */
 /** A resposta final a um INVITE da sonda; atendido (2xx), `hangup` manda o BYE. */
 export interface InviteAnswer extends ProbeAnswer {
   /** Desliga a ligação atendida (BYE) e devolve a resposta; sem ligação atendida, não manda nada. */
   hangup(): Promise<ProbeAnswer>;
 }
 
+/** Um pedido que a central mandou para cá: a qualificação (OPTIONS, respondida com 200) ou um REGISTER. */
 export interface SeenRequest {
   method: string;
   from: { address: string; port: number };
