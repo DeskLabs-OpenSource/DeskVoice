@@ -26,7 +26,7 @@ import {
   type SessionHarness,
 } from "./testing/db";
 import { waitFor } from "./testing/helpers";
-import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WITHOUT_WORDS_MS } from "./silence-guard";
+import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WHILE_SPEAKING_MS, WITHOUT_WORDS_MS } from "./silence-guard";
 import { IDLE_ASK, IDLE_FIRST_MS } from "./caller-idle";
 
 const { app, owner } = openTestDbs();
@@ -717,7 +717,7 @@ describe("as corridas da troca de sessão (fatia 4d)", { timeout: 120_000 }, () 
     // A sessão antiga ainda manda sinais de fala depois da troca (o provedor não parou de uma vez).
     first.emit("callerActivity", { words: true });
     first.emit("callerActivity", { words: false });
-    for (const delay of [AFTER_WORDS_MS, WITHOUT_WORDS_MS, AFTER_CLOSE_MS]) {
+    for (const delay of [AFTER_WORDS_MS, WITHOUT_WORDS_MS, WHILE_SPEAKING_MS, AFTER_CLOSE_MS]) {
       h.clock.advance(delay);
       expect(h.timers.fire(delay)).toBe(0);
     }
