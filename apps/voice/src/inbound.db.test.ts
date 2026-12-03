@@ -13,8 +13,8 @@ import { openTestDbs } from "../../../packages/core/test/helpers";
 import { notificationsOf, putSetting } from "../../../packages/tools/test/helpers";
 import type { AriChannel } from "./ari";
 import { AsteriskCalls, type ExpectedCall } from "./asterisk-transport";
-import { handleInbound } from "./inbound";
-import { callsOf, createAgent, createCall, createOrganization, createPhoneNumber, createTrunk, eventsOf, fakeAri, fakeClock, type FakeAri } from "./testing/db";
+import { handleInbound, SPEND_CAP_NOTICE } from "./inbound";
+import { callsOf, createAgent, createCall, createOrganization, createPhoneNumber, createTrunk, eventsOf, fakeAri, fakeClock, t0, type FakeAri } from "./testing/db";
 
 const { app, owner } = openTestDbs();
 afterAll(async () => {
@@ -167,6 +167,57 @@ describe("chamada recebida", { timeout: 120_000 }, () => {
     await handleInbound({ db: app, ari, clock, calls, log: () => undefined }, channel(trunkId, "s"));
     expect(attempts).toBe(1);
     expect(ari.log).toEqual(["hangup canal-1"]);
+  });
+});
+
+describe("teto de gasto do mês: o aviso mostra o destino que não é número (DESA-615)", { timeout: 120_000 }, () => {
+  /** O teto de gasto gravado e já atingido no mês de `t0`, numa chamada antiga da organização. */
+  async function capReached(organizationId: string): Promise<void> {
+    await withSystem(app, async (q) => {
+      await q.exec("insert into organization_limits (organization_id, monthly_spend_cap_cents) values ($1, 100)", [organizationId]);
+      const old = await q.one<{ id: string }>(
+        "insert into calls (organization_id, direction, channel, status, started_at, ended_at) values ($1, 'inbound', 'simulated', 'completed', $2, $2) returning id",
+        [organizationId, new Date(t0.getTime() - 3_600_000)],
+      );
+      await q.exec("insert into usage_ledger (organization_id, call_id, engine, cost_cents, cost_microcents, at) values ($1, $2, 'simulated', 100, 100000000, $3)", [
+        organizationId,
+        old?.id,
+        new Date(t0.getTime() - 3_600_000),
+      ]);
+    });
+  }
+
+  async function refusedAtCap(label: string, numbers: string[], exten: string): Promise<{ status: string; end_reason: string | null; body: string }> {
+    const { organizationId, trunkId } = await line(label, { numbers });
+    await capReached(organizationId);
+    const { ari } = await receive(channel(trunkId, exten));
+    expect(ari.log.at(-1)).toBe("continue canal-1 deskvoice-audio,s");
+    const calls = (await callsOf(app, organizationId)).filter((call) => call.status !== "completed");
+    expect(calls).toHaveLength(1);
+    const notices = (await notificationsOf(app, organizationId)).filter((notice) => notice.channel === "panel");
+    expect(notices).toHaveLength(1);
+    return { status: calls[0]?.status ?? "", end_reason: calls[0]?.end_reason ?? null, body: notices[0]?.body ?? "" };
+  }
+
+  it("T1: linha de dois números, destino `abc`: a chamada é recusada pelo teto, e o aviso traz “abc”, não “não informou”", async () => {
+    const refused = await refusedAtCap("cap-text-double", [NUMBER, "+553144445555"], "abc");
+    expect(refused).toMatchObject({ status: "refused", end_reason: "spend_cap_reached" });
+    expect(refused.body).toBe(SPEND_CAP_NOTICE("“abc”", 100));
+    expect(refused.body).toContain("“abc”");
+    expect(refused.body).not.toContain("não informou");
+  });
+
+  it("T2 (controle): linha de dois números, destino `s`: o aviso segue com a frase de sempre", async () => {
+    const refused = await refusedAtCap("cap-s-double", [NUMBER, "+553144445555"], "s");
+    expect(refused).toMatchObject({ status: "refused", end_reason: "spend_cap_reached" });
+    expect(refused.body).toContain("um número que este tronco não informou");
+  });
+
+  it("T3 (controle): linha de um número, destino `abc`: o aviso traz o E.164 da linha, não “abc”", async () => {
+    const refused = await refusedAtCap("cap-text-single", [NUMBER], "abc");
+    expect(refused).toMatchObject({ status: "refused", end_reason: "spend_cap_reached" });
+    expect(refused.body).toBe(SPEND_CAP_NOTICE(NUMBER, 100));
+    expect(refused.body).not.toContain("“abc”");
   });
 });
 

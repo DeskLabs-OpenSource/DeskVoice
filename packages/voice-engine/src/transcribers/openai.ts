@@ -29,6 +29,11 @@
  * `audio_end_ms` menos o silêncio que o servidor esperou (`SILENCE_MS`), porque a referência diz que o
  * `audio_end_ms` inclui esse silêncio. `failed` é `error` não fatal, e o item sai como final vazio.
  *
+ * **O eco do vocabulário.** Com áudio ambíguo (ruído, respiração), o modelo devolve o próprio `prompt`
+ * como transcrição. Esse texto não é fala de quem ligou: o final sai vazio, com `discarded`, e sem o
+ * texto, e os parciais do item param no delta que fecha a regra (`echoesTranscriptionPrompt`). Os
+ * parciais que já saíram ficam saídos (DESA-588).
+ *
  * **O custo.** Cada `completed` emite o consumo dele: em tokens, quando o servidor os declara; em
  * segundos, quando declara duração; e, sem `usage`, os segundos de fala do item, pelo preço por minuto.
  *
@@ -55,6 +60,7 @@ import {
   type TranscriptPiece,
   type Usage,
 } from "../types";
+import { echoesTranscriptionPrompt, transcriptionPromptOf, transcriptWords } from "../vocabulary";
 
 const DEFAULT_BASE_URL = "wss://api.openai.com/v1/realtime?intent=transcription";
 const DEFAULT_API_URL = "https://api.openai.com/v1";
@@ -110,7 +116,8 @@ const classifyHttp = (status: number, body: unknown): KeyCheckResult | undefined
   return undefined;
 };
 
-type Item = { id: string; startMs?: number; endMs?: number; text: string; final?: TranscriptPiece; usage?: Usage };
+/** `echoed`: o texto acumulado do item já é o eco do `prompt`, e os parciais dele param. */
+type Item = { id: string; startMs?: number; endMs?: number; text: string; echoed?: boolean; final?: TranscriptPiece; usage?: Usage };
 type AnyHandler = (...args: unknown[]) => void;
 
 class OpenAITranscription implements StreamingTranscription {
@@ -123,7 +130,11 @@ class OpenAITranscription implements StreamingTranscription {
   private closedByClient = false;
   private lastError: Error | undefined;
 
-  constructor(private readonly ws: WebSocket) {}
+  constructor(
+    private readonly ws: WebSocket,
+    /** O vocabulário que foi no `prompt`: o eco dele não é fala de quem ligou. */
+    private readonly vocabulary: readonly string[],
+  ) {}
 
   on<K extends keyof StreamingTranscriptionEvents>(event: K, handler: StreamingTranscriptionEvents[K]): void {
     this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler as AnyHandler]);
@@ -161,13 +172,21 @@ class OpenAITranscription implements StreamingTranscription {
       case "conversation.item.input_audio_transcription.delta": {
         const item = this.item(event.item_id);
         item.text += event.delta ?? "";
-        if (item === this.items[0] && item.text.trim() !== "") this.emit("piece", this.piece(item, false));
+        // O eco não sai nem como parcial, a partir do delta que o fecha. O que já saiu fica saído.
+        if (!item.echoed && echoesTranscriptionPrompt(item.text, this.vocabulary)) item.echoed = true;
+        if (item === this.items[0] && !item.echoed && item.text.trim() !== "") this.emit("piece", this.piece(item, false));
         return;
       }
       case "conversation.item.input_audio_transcription.completed": {
         const item = this.item(event.item_id);
-        item.text = event.transcript;
-        item.final = this.piece(item, true);
+        // O eco do `prompt` sai como final vazio, marcado e sem o texto. O consumo sai do mesmo jeito.
+        if (echoesTranscriptionPrompt(event.transcript, this.vocabulary)) {
+          item.text = "";
+          item.final = { ...this.piece(item, true), discarded: { reason: "echoed_vocabulary", words: transcriptWords(event.transcript).length } };
+        } else {
+          item.text = event.transcript;
+          item.final = this.piece(item, true);
+        }
         item.usage = this.usageOf(item, event.usage);
         return this.deliver();
       }
@@ -228,7 +247,7 @@ class OpenAITranscription implements StreamingTranscription {
       this.emit("piece", head.final);
       if (this.finished) return;
       const next = this.items[0];
-      if (next && !next.final && next.text.trim() !== "") this.emit("piece", this.piece(next, false));
+      if (next && !next.final && !next.echoed && next.text.trim() !== "") this.emit("piece", this.piece(next, false));
     }
   }
 
@@ -269,7 +288,7 @@ const transcriber: StreamingTranscriber = {
 
   async connect(config, apiKey, options = {}) {
     const ws = new WebSocket(options.baseUrl ?? DEFAULT_BASE_URL, { headers: { Authorization: `Bearer ${apiKey}` } });
-    const session = new OpenAITranscription(ws);
+    const session = new OpenAITranscription(ws, config.vocabulary);
     const timeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
     let ready = false;
     try {
@@ -285,7 +304,7 @@ const transcriber: StreamingTranscriber = {
         ws.on("error", (error) => (lastError = error));
         ws.on("open", () => {
           const language = config.language.split("-")[0] ?? config.language;
-          const prompt = config.vocabulary.length > 0 ? { prompt: `Names and terms that may appear: ${config.vocabulary.join(", ")}.` } : {};
+          const prompt = transcriptionPromptOf(config.vocabulary);
           ws.send(
             JSON.stringify({
               type: "session.update",
@@ -294,7 +313,7 @@ const transcriber: StreamingTranscriber = {
                 audio: {
                   input: {
                     format: { type: "audio/pcmu" },
-                    transcription: { model: MODEL, language, ...prompt },
+                    transcription: { model: MODEL, language, ...(prompt !== undefined && { prompt }) },
                     turn_detection: { type: "server_vad", silence_duration_ms: SILENCE_MS },
                   },
                 },

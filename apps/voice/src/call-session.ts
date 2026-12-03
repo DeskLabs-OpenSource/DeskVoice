@@ -1679,6 +1679,11 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
         .finally(() => readingsRunning.delete(reading));
       readingsRunning.add(reading);
     });
+    // O trecho que o motor descartou (o eco do vocabulário do agente): fica o registro, sem o texto, que é a
+    // própria lista do agente. Sem texto, o evento fica fora do apagamento e da retenção.
+    session.on("transcriptDiscarded", (discarded) => {
+      event("transcript_discarded", { reason: discarded.reason, words: discarded.words }).catch(logFailure("could not record a discarded transcript"));
+    });
     session.on("toolCall", (toolCall) => {
       // Ferramenta em curso, aprovação em espera inclusive: a guarda não age até ela acabar.
       silenceGuard.toolStarted();
