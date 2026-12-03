@@ -3,6 +3,27 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.59.0] - 2026-12-03
+
+### Requer atenção
+
+- **As ferramentas MCP marcadas no agente passam a ser oferecidas nas ligações** Reveja as ferramentas marcadas antes de atualizar. Quem marcou ferramentas MCP num agente desde a 0.54.0 marcou com a promessa de que nenhuma ligação mudava. Ao atualizar, esses agentes passam a chamar esses servidores nas ligações. Na tela de cada agente, desmarque as que ele não deve usar, e em Configurações → Integrações confira quais servidores estão cadastrados e quais ferramentas estão liberadas e marcadas como "escrevem fora".
+
+### Adicionado
+
+- **A ligação pelo WhatsApp que passa 10 segundos conectada sem nenhum som de quem ligou fica registrada** O processo de voz conta o áudio de quem ligou do jeito que ele chega do WaCalls, antes do silêncio que o próprio processo entrega à conversa nas pausas. Quando a ligação atendida pelo agente fica 10 segundos ou mais conectada sem nenhuma amostra diferente de zero, ela grava o evento `caller_audio_missing`, com o número de mensagens e de amostras recebidas e o tempo conectada, e o registro do processo ganha um aviso. A linha do tempo da ligação mostra uma frase com quanto tempo ela ficou conectada e que nenhum som de quem ligou chegou. Assim, o áudio de quem liga que para de chegar deixa rastro sem `-debug`. Quem ligou e ficou calado esse tempo todo também gera o evento, porque o WhatsApp manda silêncio exato quando ninguém fala; por isso ele é um aviso, e não uma falha. A fala de indisponível não grava o evento. Crédito: @melgarafael.
+
+### Alterado
+
+- **O filtro de entrada vai passar a valer para todas as linhas por registro** Numa próxima versão, anunciada antes nas notas de versão, o filtro de entrada passa a valer para todas as linhas por registro, e a linha com o filtro desligado será ligada na atualização. Para se preparar, confira na tela Linha de onde vieram as ligações e inclua em Endereços extras, depois de confirmar com a operadora, os endereços dela que estiverem fora da lista. Crédito: @melgarafael.
+- **As ferramentas MCP marcadas no agente passam a ser oferecidas nas ligações** Até aqui, as ferramentas dos servidores MCP marcadas na tela do agente ficavam só gravadas, e nenhuma ligação mudava por isso. A partir desta versão, cada ligação lê os servidores MCP da própria organização ao abrir o atendimento de cada agente, e oferece ao agente as ferramentas marcadas nele, junto das que ele já tinha; o teste do agente monta as mesmas ferramentas. O agente pode então chamar o servidor de fora durante a ligação, inclusive as ferramentas que escrevem fora do DeskVoice, com a aprovação de uma pessoa quando a caixa dela está marcada. Desmarcar uma ferramenta vale a partir da ligação seguinte. Se a leitura dos servidores falhar, a ligação abre só com as outras ferramentas do agente, e o erro fica no log. Aguardando prova real: nenhuma ligação usou uma ferramenta MCP, e não se mediu quanto tempo quem liga espera enquanto o servidor responde nem se cada motor aceita as ferramentas convertidas. Crédito: @melgarafael.
+
+### Corrigido
+
+- **A guarda contra o silêncio não corta mais quem fala mais de 8 s seguidos (OpenAI Realtime)** Nas ligações pelo OpenAI Realtime, quem falava mais de 8 s sem pausa era interrompido: a guarda contra o silêncio dava a fala por encerrada no meio, e o agente respondia por cima. Agora a guarda espera a detecção de fala do provedor ver o fim da fala. Se o agente não responde em 2,5 s depois desse fim, ela age como antes. A fala curta continua com o prazo de 8 s. Com ruído contínuo, quando o provedor nunca vê o fim da fala, a guarda passa a agir aos 20 s, e não mais aos 8 s, e a ligação continua sem ficar muda para sempre. A fala de mais de 20 s sem pausa ainda é fechada. O Gemini Live e o motor por etapas não mudam. Nada a configurar. Crédito: @melgarafael.
+- **O aviso do teto de gasto mostra o destino que não é número** Na linha com vários números, a ligação recusada pelo teto de gasto do mês que chega com um destino que não é número (um texto como `abc`, no lugar do número discado) gerava um aviso no painel com "um número que este tronco não informou". Agora o aviso mostra o destino como veio, entre aspas e com até 80 caracteres, como o aviso da recusa comum já mostra desde a 0.58.2. A ligação em que o tronco não informou o destino segue com a frase de sempre, e na linha com um número só o aviso segue com o número da linha. Nada a configurar. Crédito: @melgarafael.
+- **A lista de termos do agente não aparece mais como fala de quem ligou (transcrição da OpenAI)** Com ruído ou respiração na linha, o modelo de transcrição da OpenAI às vezes devolve a própria lista de termos do agente (o vocabulário) no lugar da fala de quem ligou. Esse texto aparecia como fala de quem ligou na transcrição, no resumo, na análise e na memória de quem ligou. No motor por etapas com a transcrição da OpenAI, o agente ainda respondia a uma fala que ninguém disse. Agora a transcrição que só repete o vocabulário é descartada, nos dois motores: ela não vira fala nem turno, e a ligação guarda só o registro do descarte, sem o texto. O custo dessa transcrição continua no extrato. Quem diz de verdade um ou dois termos do vocabulário, ou uma frase com eles, é ouvido como antes. A mensagem ao provedor não muda. Nada a configurar. Crédito: @melgarafael.
+
 ## [0.58.2] - 2026-12-01
 
 ### Corrigido
