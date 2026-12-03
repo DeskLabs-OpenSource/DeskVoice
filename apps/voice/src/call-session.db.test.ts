@@ -1752,3 +1752,53 @@ describe("gravação a pedido de quem ligou", { timeout: 120_000 }, () => {
     await rm(silent.dir, { recursive: true, force: true });
   });
 });
+
+describe("o eco do vocabulário na transcrição de quem ligou (DESA-588), com o motor OpenAI e o servidor falso", { timeout: 120_000 }, () => {
+  let fake: Awaited<ReturnType<typeof startFakeProvider>>;
+  afterEach(() => fake.stop());
+  const ECHO = "Names and terms that may appear: Helena, Clínica Aurélia, botox, Dra. Camila Duarte.";
+
+  it("o eco vira `transcript_discarded` com `{ reason, words }` e sem o texto; o custo da transcrição fica no extrato; o resumo e a análise não leem o eco", async () => {
+    fake = await startFakeProvider();
+    const engine: VoiceEngine = {
+      ...openaiRealtime,
+      keyless: true,
+      connect: (config) => openaiRealtime.connect(config, "sk-teste", { baseUrl: fake.url, model: "modelo-x" }),
+    };
+    const organizationId = await createOrganization(app, "transcript-echo-discarded");
+    const agentId = await createAgent(app, organizationId, { engine: engine.id, vocabulary: ["Helena", "Clínica Aurélia", "botox", "Dra. Camila Duarte"] });
+    await harness?.approvals.close();
+    harness = await sessionHarness(app, [engine]);
+    const callId = await createCall(app, organizationId, agentId, harness.clock.now(), "inbound");
+    const transport = manualTransport();
+    const session = startCallSession(harness.deps, { organizationId, callId, agentId, transport });
+    const update = await fake.waitFor((message) => message.type === "session.update");
+    expect(JSON.stringify(update)).toContain('"prompt":"Names and terms that may appear: Helena, Clínica Aurélia, botox, Dra. Camila Duarte."');
+    fake.send({ type: "session.updated", session: {} });
+    await waitFor(async () => (await kindsOf(app, callId)).includes("call_answered"), "the call to be answered");
+
+    const usage = { type: "tokens", total_tokens: 140, input_tokens: 120, output_tokens: 20 };
+    fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "i1", content_index: 0, transcript: ECHO, usage });
+    fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "i2", content_index: 0, transcript: "Helena, botox?" });
+    await waitFor(async () => (await kindsOf(app, callId)).includes("transcript_user"), "the real caller turn");
+    transport.callerHangup();
+    await session.done;
+
+    const events = await eventsOf(app, callId);
+    expect(events.filter((event) => event.kind === "transcript_discarded").map((event) => event.payload)).toEqual([{ reason: "echoed_vocabulary", words: 13 }]);
+    expect(events.filter((event) => event.kind === "transcript_user").map((event) => event.payload)).toEqual([{ text: "Helena, botox?" }]);
+    // Nenhum evento da ligação guarda o texto ecoado: nem o descarte, nem outro.
+    expect(events.filter((event) => JSON.stringify(event.payload).includes("Names and terms"))).toEqual([]);
+
+    // O custo da transcrição do eco é real: a linha do modelo de transcrição está no extrato.
+    const lines = await withSystem(app, (q) => q.many<{ model: string | null; input_tokens: number; output_tokens: number }>("select model, input_tokens, output_tokens from usage_ledger where call_id = $1 and model is not null order by at", [callId]));
+    expect(lines).toContainEqual({ model: "gpt-4o-mini-transcribe", input_tokens: 120, output_tokens: 20 });
+
+    // O que o resumo e a análise leem (a mesma consulta de `summarize_call` e de `classify_call_outcome`): a fala real, sem o eco.
+    const read = await withSystem(app, (q) =>
+      q.many<{ kind: string; text: string | null }>("select kind, payload->>'text' as text from call_events where call_id = $1 and kind in ('transcript_user', 'transcript_agent', 'tool_called') order by id", [callId]),
+    );
+    expect(read.filter((row) => row.kind === "transcript_user")).toEqual([{ kind: "transcript_user", text: "Helena, botox?" }]);
+    expect(read.some((row) => row.text?.includes("Clínica Aurélia"))).toBe(false);
+  });
+});

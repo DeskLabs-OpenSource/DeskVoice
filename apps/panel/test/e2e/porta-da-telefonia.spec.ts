@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { expect, test, type Page } from "@playwright/test";
-import { SipProbe, type ProbeAnswer } from "../../../../scripts/sonda-sip/sonda";
+import { SipProbe, type InviteAnswer, type ProbeAnswer } from "../../../../scripts/sonda-sip/sonda";
 import line from "../../src/i18n/pt-BR/line";
 import { signIn, unique } from "./session";
 
@@ -64,6 +65,29 @@ function asteriskSaid(answers: ProbeAnswer[]): void {
     process.stdout.write(`[sonda] log do Asterisk não lido: ${error instanceof Error ? error.message : String(error)}\n`);
   }
 }
+
+/**
+ * As extensões do `[from-trunk]` que casam com `exten`, na ordem da central (`dialplan show`). `null`
+ * quando esta máquina não alcança o Docker da instalação: no CI, alcança, e a medida é obrigatória.
+ */
+function fromTrunkMatches(exten: string): string[] | null {
+  try {
+    const id = execFileSync("docker", ["ps", "-q", "--filter", "label=com.docker.compose.service=asterisk"], { encoding: "utf8" }).trim().split("\n")[0];
+    if (!id) return null;
+    const said = execFileSync("docker", ["exec", id, "asterisk", "-rx", `dialplan show ${exten}@from-trunk`], { encoding: "utf8" });
+    process.stdout.write(`[sonda] dialplan show ${exten}@from-trunk:\n${said}\n`);
+    return [...said.matchAll(/^\s*'([^']+)' =>/gm)].map((match) => match[1] ?? "");
+  } catch (error) {
+    process.stdout.write(`[sonda] dialplan não lido: ${error instanceof Error ? error.message : String(error)}\n`);
+    return null;
+  }
+}
+
+/** Um celular de Belo Horizonte que nenhum outro teste usa: quem liga, ou o número de uma linha. */
+const mobile = (): string => `+55319${Array.from({ length: 8 }, () => randomInt(10)).join("")}`;
+
+type CallRow = { id: string; agentId: string | null; direction: string; from: string | null; to: string | null; status: string; endReason: string | null };
+type NoticeRow = { callId: string | null; body: string };
 
 /** Repete a sonda (uma por segundo, até 20) até o código esperado; devolve a última resposta vista. */
 async function until(probe: SipProbe, host: string, user: string, accept: (answer: ProbeAnswer) => boolean, attempts = 20): Promise<ProbeAnswer> {
@@ -239,5 +263,146 @@ test("porta da telefonia: sem linha, recusa; a linha libera só o endereço dela
     if (trunkId) await page.request.delete(`/api/v1/trunks/${trunkId}`);
     if (registerId) await page.request.delete(`/api/v1/trunks/${registerId}`);
     if (switchId) await page.request.delete(`/api/v1/trunks/${switchId}`);
+  }
+});
+
+// DESA-544, fatia 1: a ligação de uma linha já reconhecida cujo destino não é número ("abc", o
+// usuário da conta) entra no `[from-trunk]` e segue a regra do `s`: a linha de um número atende pelo
+// agente dele; a de vários recusa, com o aviso. Antes, a central respondia 404 antes da Stasis, sem
+// chamada nem aviso. Contra o Asterisk de verdade da instalação do runner.
+test("porta da telefonia: o destino que não é número chega à linha reconhecida, e o desligamento não volta à Stasis", async ({ page }) => {
+  test.setTimeout(300_000);
+  const host = sipHost();
+  const name = `Destino ${unique()}`;
+  const probe = await SipProbe.open(host);
+  const registrar = await SipProbe.open(bridgeAddress());
+  const trunks: string[] = [];
+  const numbers: string[] = [];
+  const pending: InviteAnswer[] = [];
+  // O número, guardado para sair antes da linha: a linha com número não se apaga (409).
+  const addNumber = async (trunkId: string, number: string, agentId: string): Promise<void> => {
+    const added = await page.request.post("/api/v1/phone-numbers", { data: { trunkId, number, agentId } });
+    expect(added.status()).toBe(200);
+    numbers.push(((await added.json()) as { data: { id: string } }).data.id);
+  };
+  await signIn(page);
+  const callsFrom = async (from: string): Promise<CallRow[]> =>
+    ((await (await page.request.get("/api/v1/calls")).json()) as { data: CallRow[] }).data.filter((call) => call.from === from);
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 4000));
+  // Liga até a central levar a ligação à Stasis (a linha nova leva uns segundos para valer na
+  // central): cada tentativa com quem liga diferente, para a contagem de chamadas ser só dela.
+  const dial = async (from: SipProbe, to: string, line: () => string | undefined, accept: (answer: InviteAnswer, calls: CallRow[]) => boolean): Promise<{ answer: InviteAnswer; caller: string; calls: CallRow[] }> => {
+    let last: { answer: InviteAnswer; caller: string; calls: CallRow[] } | null = null;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const caller = mobile();
+      // O `line` mais novo a cada tentativa: a central refaz o registro numa recarga, com outro `line`.
+      const answer = await from.invite(host, { to, from: caller, line: line() });
+      pending.push(answer);
+      let calls = await callsFrom(caller);
+      for (let wait = 0; wait < 6 && calls.length === 0 && answer.answered; wait++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        calls = await callsFrom(caller);
+      }
+      last = { answer, caller, calls };
+      if (accept(answer, calls)) return last;
+      await answer.hangup();
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    if (!last) throw new Error("no attempt was made");
+    return last;
+  };
+  try {
+    // O dialplan de verdade: "abc" cai só na extensão nova; o número continua só em _+X. e _X.; o
+    // desligamento (h) não casa com nada, e por isso não volta à Stasis.
+    const abc = fromTrunkMatches("abc");
+    if (abc === null) {
+      expect(process.env.CI, "in CI, the telephony server's dialplan must be readable through Docker").toBeFalsy();
+      test.info().annotations.push({ type: "dialplan", description: "não lido: esta máquina não alcança o Docker da instalação" });
+    } else {
+      expect.soft(abc).toEqual(["_[a-zA-Z*#]."]);
+      expect.soft(fromTrunkMatches("*123")).toEqual(["_[a-zA-Z*#]."]);
+      expect.soft(fromTrunkMatches("+553133334444")).toEqual(["_+X."]);
+      expect.soft(fromTrunkMatches("553133334444")).toEqual(["_X."]);
+      expect.soft(fromTrunkMatches("s")).toEqual(["s"]);
+      for (const special of ["h", "i", "t", "T", "e", "a", "o"]) expect.soft(fromTrunkMatches(special), special).toEqual([]);
+    }
+
+    const agent = await page.request.post("/api/v1/agents", { data: { name: `${name} agente`, engine: "simulated" } });
+    expect(agent.status()).toBe(200);
+    const agentId = ((await agent.json()) as { data: { id: string } }).data.id;
+
+    // T4: de um endereço que não é de linha nenhuma, "abc" continua recusado, sem chamada.
+    const strangerCaller = mobile();
+    const stranger = await probe.invite(host, { to: "abc", from: strangerCaller });
+    pending.push(stranger);
+    measured("T4 endereço desconhecido, destino abc", stranger);
+    expect(stranger.answered, "the telephony server did not answer the INVITE at all").toBe(true);
+    expect(stranger.status).toBeGreaterThanOrEqual(300);
+    await settle();
+    expect(await callsFrom(strangerCaller)).toEqual([]);
+
+    // A linha por registro de um número só, reconhecida pelo `line` do registro, como a operadora o
+    // devolve. O registro vai para a segunda sonda, e a ligação sai da primeira com o `line` dela e o
+    // filtro de entrada da linha desligado: o caminho que o teste acima mede com o OPTIONS. Aqui o
+    // que se mede é o dialplan, e não o filtro.
+    const single = await page.request.post("/api/v1/trunks", {
+      data: { name: `${name} um número`, host: `${registrar.local.address}:${registrar.local.port}`, username: "sonda", password: `sonda-${unique()}${unique()}`, authMode: "register" },
+    });
+    expect(single.status()).toBe(200);
+    const singleId = ((await single.json()) as { data: { id: string } }).data.id;
+    trunks.push(singleId);
+    const singleNumber = mobile();
+    await addNumber(singleId, singleNumber, agentId);
+    const lineToken = (): string | undefined => registrar.seen.filter((request) => request.method === "REGISTER" && request.line !== undefined).at(-1)?.line;
+    await expect.poll(lineToken, { timeout: 60_000 }).toBeDefined();
+    expect((await page.request.patch(`/api/v1/trunks/${singleId}/inbound-filter`, { data: { enabled: false } })).status()).toBe(200);
+
+    // T1: "abc" pela linha de um número é atendido pelo agente do número (antes: 404).
+    const answered = await dial(probe, "abc", lineToken, (answer) => answer.status === 200);
+    measured("T1 linha de um número, destino abc", answered.answer);
+    expect(answered.answer.status, "the call to 'abc' on a one-number line was not answered").toBe(200);
+    expect(answered.calls).toMatchObject([{ direction: "inbound", agentId, to: singleNumber }]);
+    // T3: a chamada atendida desliga, e nenhuma outra nasce dela.
+    await answered.answer.hangup();
+    await settle();
+    expect.soft(await callsFrom(answered.caller)).toHaveLength(1);
+
+    // T5: o número da linha, com "+", continua igual: atendido pelo mesmo agente, no mesmo número.
+    const numeric = await dial(probe, singleNumber, lineToken, (answer) => answer.status === 200);
+    measured("T5 linha de um número, destino numérico", numeric.answer);
+    expect(numeric.answer.status).toBe(200);
+    expect(numeric.calls).toMatchObject([{ direction: "inbound", agentId, to: singleNumber }]);
+    await numeric.answer.hangup();
+    await settle();
+    expect.soft(await callsFrom(numeric.caller)).toHaveLength(1);
+
+    // T2: a linha por IP de dois números, os dois com agente. "abc" não diz qual: recusa
+    // `no_agent`, e o aviso no painel mostra o destino que veio.
+    const double = await page.request.post("/api/v1/trunks", { data: { name: `${name} dois números`, host: `${host}:${probe.local.port}`, authMode: "ip" } });
+    expect(double.status()).toBe(200);
+    const doubleId = ((await double.json()) as { data: { id: string } }).data.id;
+    trunks.push(doubleId);
+    for (const number of [mobile(), mobile()]) await addNumber(doubleId, number, agentId);
+    const refused = await dial(probe, "abc", () => undefined, (_answer, calls) => calls.length > 0);
+    measured("T2 linha de dois números, destino abc", refused.answer);
+    expect(refused.calls, "the call to 'abc' on a two-number line never reached the voice process").toMatchObject([{ status: "refused", endReason: "no_agent", to: null }]);
+    expect(refused.answer.status).toBeGreaterThanOrEqual(300);
+    const callId = refused.calls[0]?.id;
+    const notices = ((await (await page.request.get("/api/v1/notifications")).json()) as { data: NoticeRow[] }).data.filter((notice) => notice.callId === callId);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.body).toContain("“abc”");
+    expect(notices[0]?.body).not.toMatch(/null|undefined/);
+    // T3 também na recusa: o canal desligado dentro do `[from-trunk]` não entra de novo na Stasis.
+    await settle();
+    expect.soft(await callsFrom(refused.caller)).toHaveLength(1);
+  } finally {
+    for (const answer of pending) await answer.hangup().catch(() => undefined);
+    await probe.close();
+    await registrar.close();
+    // Linha esquecida aqui fica "com falha" na saúde do sistema, e o teste da saúde vem depois.
+    const left: string[] = [];
+    for (const id of numbers) if ((await page.request.delete(`/api/v1/phone-numbers/${id}`)).status() !== 200) left.push(`number ${id}`);
+    for (const id of trunks) if ((await page.request.delete(`/api/v1/trunks/${id}`)).status() !== 200) left.push(`line ${id}`);
+    expect(left, "what this test created must be removed").toEqual([]);
   }
 });

@@ -125,6 +125,13 @@ export interface VoiceSessionEvents {
    * emite não muda nada.
    */
   pipelineTurnLatency(latency: PipelineTurnLatency): void;
+  /**
+   * A transcrição de quem ligou devolveu um trecho que o motor descartou: não sai em `transcript` nem
+   * vira turno. Hoje, só o eco do vocabulário do agente (o `gpt-4o-mini-transcribe` devolve o próprio
+   * `prompt` com áudio ambíguo). Sem o texto. O custo do trecho sai como sempre. Opcional: motor que não
+   * descarta não emite.
+   */
+  transcriptDiscarded(discarded: TranscriptDiscarded): void;
   closed(reason: string): void;
 }
 
@@ -488,6 +495,18 @@ export interface TranscriptPiece {
   /** Milissegundos desde o início do fluxo, segundo o serviço. Ausente se ele não diz. */
   startMs?: number;
   endMs?: number;
+  /**
+   * Só no final: o serviço devolveu um texto que não é fala de quem ligou, e o trecho sai vazio. Hoje,
+   * só `echoed_vocabulary`: a transcrição repetia o `prompt` com o vocabulário do agente. `words` é o
+   * número de palavras do texto descartado, que não vai junto. Os transcritores sem `prompt` não emitem.
+   */
+  discarded?: TranscriptDiscarded;
+}
+
+/** Um trecho de quem ligou que a transcrição devolveu e o motor descartou. Sem o texto: só o motivo e o tamanho. */
+export interface TranscriptDiscarded {
+  reason: "echoed_vocabulary";
+  words: number;
 }
 
 export interface StreamingTranscriptionEvents {

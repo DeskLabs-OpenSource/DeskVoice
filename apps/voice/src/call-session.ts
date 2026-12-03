@@ -97,6 +97,7 @@ import { createSilenceGuard, type SilenceGuard } from "./silence-guard";
 import {
   composeInstructions,
   enabledToolsFor,
+  sessionMcpServers,
   engineKeySetting,
   handoffItems,
   inboundOpening,
@@ -1304,10 +1305,12 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
 
   /**
    * As ferramentas que o motor recebe para o agente (`session-config.ts`, a mesma escolha do teste do
-   * agente). O canal e a volta da transferência são os desta ligação, lidos na hora.
+   * agente). O canal e a volta da transferência são os desta ligação, lidos na hora. Os servidores MCP
+   * são os da organização da ligação, lidos aqui pelo `q` dela, uma vez por trecho (a abertura e a
+   * passagem): a chamada da ferramenta não lê de novo, e nada fica para a ligação seguinte.
    */
-  const toolsFor = (names: readonly string[], targets: readonly HandoffTarget[]): Map<string, Tool> =>
-    enabledToolsFor({ installed: deps.tools, names, targets, canTransfer, returned: returned !== undefined, log });
+  const toolsFor = async (names: readonly string[], targets: readonly HandoffTarget[]): Promise<Map<string, Tool>> =>
+    enabledToolsFor({ installed: deps.tools, names, targets, canTransfer, returned: returned !== undefined, mcpServers: await sessionMcpServers(q, deps.secretKey, log), log });
 
   /**
    * `pipeline_piece_unpriced` (3b-2): uma peça do pipeline sem preço conhecido. É motivo da linha do
@@ -1678,6 +1681,11 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
         .finally(() => readingsRunning.delete(reading));
       readingsRunning.add(reading);
     });
+    // O trecho que o motor descartou (o eco do vocabulário do agente): fica o registro, sem o texto, que é a
+    // própria lista do agente. Sem texto, o evento fica fora do apagamento e da retenção.
+    session.on("transcriptDiscarded", (discarded) => {
+      event("transcript_discarded", { reason: discarded.reason, words: discarded.words }).catch(logFailure("could not record a discarded transcript"));
+    });
     session.on("toolCall", (toolCall) => {
       // Ferramenta em curso, aprovação em espera inclusive: a guarda não age até ela acabar.
       silenceGuard.toolStarted();
@@ -1797,7 +1805,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       const next = await q.one<AgentRow>(`select ${AGENT_COLUMNS} from agents where id = $1`, [target.id]);
       if (!next) return { ok: false, problem: "unavailable", detail: "the target agent was not found in this organization" };
       const targets = await targetsOf(next);
-      const enabled = toolsFor(next.tools, targets);
+      const enabled = await toolsFor(next.tools, targets);
       // O teto de 1 500 vale para o bloco inteiro, com o motivo e o resumo: o corte é refeito a partir
       // da memória lida no começo da ligação, e nunca em cima do corte de uma passagem anterior.
       const handoff = { fromName: from.agent.name, reason: input.reason, summary: input.summary };
@@ -2044,7 +2052,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     resolveRecordingDecided();
 
     const targets = await targetsOf(first);
-    const enabled = toolsFor(overrides?.tools ?? first.tools, targets);
+    const enabled = await toolsFor(overrides?.tools ?? first.tools, targets);
     // A religação da ligação que caiu (desenho 2026-11-16-follow-up-da-ligacao-que-caiu, seção 3.6): uma
     // linha fixa, na língua do agente, somada às instruções. Nada da conversa anterior entra por aqui.
     const ownInstructions = overrides?.instructions ?? first.instructions;

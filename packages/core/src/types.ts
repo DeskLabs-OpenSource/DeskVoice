@@ -30,6 +30,9 @@ export const CALL_EVENT_KINDS = [
   "recording_notice",
   "transcript_user",
   "transcript_agent",
+  // A transcrição de quem ligou repetia o vocabulário do agente e saiu da conversa: `{ reason, words }`,
+  // sem o texto (DESA-588).
+  "transcript_discarded",
   "transcription_failed",
   "tool_called",
   "tool_result",
@@ -47,6 +50,8 @@ export const CALL_EVENT_KINDS = [
   "engine_resumed",
   "turn_latency",
   "call_refused",
+  // A ligação pelo WhatsApp passou 10 s conectada sem nenhuma amostra diferente de zero de quem ligou (DESA-591).
+  "caller_audio_missing",
   "voicemail_left",
   "voicemail_failed",
   "cost_ceiling_reached",
@@ -79,6 +84,10 @@ export const CALL_EVENT_KINDS = [
   "ivr_ended",
   "webhook_delivered",
   "webhook_failed",
+  "crm_note_sent",
+  "crm_note_failed",
+  // O conector deixou de ser o `deskcomm` com o CRM: a opção vale como desligada, e nada foi enviado.
+  "crm_note_skipped",
   "transcriber_failed",
   // Uma peça do motor pipeline (R5) falhou sem encerrar a ligação: o cérebro num pedido, ou o aviso da transcrição.
   "pipeline_turn_failed",

@@ -1,5 +1,6 @@
 // Só tipos: o compilador os apaga, e nada do servidor chega ao navegador.
 import type { StoredCallAnalysis } from "@deskvoice/core";
+import type { InboundSeen } from "@deskvoice/core/inbound-seen";
 import type { EngineVoice, ProcessingLocation } from "@deskvoice/voice-engine";
 import type { KeyCheckView } from "../server/engine-key";
 import type { HealthLine, HealthStatus } from "../server/health";
@@ -214,6 +215,11 @@ export interface Trunk {
    * registro que já existia antes do filtro; a linha por IP filtra sempre.
    */
   inboundFilter: boolean;
+  /**
+   * De onde vieram as ligações recebidas pela linha (endereço → última e quantas), como o processo
+   * de voz gravou. Só a linha por registro grava; a tela mostra os últimos 30 dias.
+   */
+  inboundSeen?: InboundSeen;
   status: string;
   lastCheckAt: string | null;
   lastError: string | null;
