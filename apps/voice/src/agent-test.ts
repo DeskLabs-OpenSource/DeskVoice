@@ -27,7 +27,7 @@ import {
 import { handoffTargetsOf, type Tool } from "@deskvoice/tools";
 import { estimateCostMicrocents, MICROCENTS_PER_CENT, type Usage, type VoiceEngine, type VoiceSession, type VoiceSessionConfig } from "@deskvoice/voice-engine";
 import { messageOf, silentLogger, type Logger } from "./log";
-import { composeInstructions, enabledToolsFor, engineKeySetting, inboundOpening, RECORDING_NOTICE_SETTING, recordingNoticeOf, sessionConfig, type SessionAgent } from "./session-config";
+import { composeInstructions, enabledToolsFor, engineKeySetting, inboundOpening, RECORDING_NOTICE_SETTING, recordingNoticeOf, sessionConfig, sessionMcpServers, type SessionAgent } from "./session-config";
 import { realSchedule, type Schedule } from "./transport";
 
 /** Quanto um turno espera a resposta do agente terminar. Estourou: `error`, `turn_timeout`. */
@@ -114,7 +114,7 @@ interface AssembledAgent extends SessionAgent {
  */
 async function assemble(
   q: OrgQuery,
-  deps: Pick<AgentTestDeps, "tools" | "log">,
+  deps: Pick<AgentTestDeps, "tools" | "secretKey" | "log">,
   organizationId: string,
   agentId: string,
   agent: AssembledAgent,
@@ -123,7 +123,10 @@ async function assemble(
 ): Promise<{ config: VoiceSessionConfig; hash: string }> {
   const { targets } = await handoffTargetsOf(q, agentId);
   const instructions = composeInstructions(instructionsOverride ?? agent.instructions, targets);
-  const enabled = enabledToolsFor({ installed: deps.tools, names: agent.agent_tools, targets, canTransfer: true, returned: false, log: deps.log ?? silentLogger });
+  const log = deps.log ?? silentLogger;
+  // Os servidores MCP como a ligação os lê (`sessionMcpServers`): o teste recebe as mesmas ferramentas.
+  const mcpServers = await sessionMcpServers(q, deps.secretKey, log);
+  const enabled = enabledToolsFor({ installed: deps.tools, names: agent.agent_tools, targets, canTransfer: true, returned: false, mcpServers, log });
   const notice = await q.one<{ value: unknown }>("select value from settings where organization_id = $1 and key = $2", [organizationId, RECORDING_NOTICE_SETTING]);
   const config = sessionConfig(agent, instructions, inboundOpening(recordingNoticeOf(notice?.value), agent.greeting), enabled, "text");
   return { config, hash: configHash({ instructions, tools: config.tools, engine: engine.id, model: null, language: agent.language }) };
@@ -136,7 +139,7 @@ export type AgentTestState = { textMode: boolean; configHash: string | null } | 
  * Se o motor do agente roda teste e o retrato da configuração de agora. Só lê: não grava rodada,
  * não abre o motor e não lê a chave. Motor sem `textMode` não tem retrato (`configHash: null`).
  */
-export async function agentTestState(deps: Pick<AgentTestDeps, "db" | "engines" | "tools" | "log">, input: { organizationId: string; agentId: string }): Promise<AgentTestState> {
+export async function agentTestState(deps: Pick<AgentTestDeps, "db" | "engines" | "tools" | "secretKey" | "log">, input: { organizationId: string; agentId: string }): Promise<AgentTestState> {
   return withOrg(deps.db, input.organizationId, async (q) => {
     const agent = await q.one<AssembledAgent & { engine: string }>(
       `select instructions, greeting, engine, language, tools as agent_tools, voice_id, vocabulary, listening_environment from agents where id = $1`,

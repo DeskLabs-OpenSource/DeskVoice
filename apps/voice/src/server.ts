@@ -264,7 +264,7 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
         started.done.catch((error: unknown) => log("error", "could not finish an agent test run", { runId: started.runId, error: messageOf(error) }));
         return { runId: started.runId };
       },
-      agentTestState: (input) => agentTestState({ db, engines: deps.engines, tools: deps.tools, log }, input),
+      agentTestState: (input) => agentTestState({ db, engines: deps.engines, tools: deps.tools, secretKey: deps.secretKey, log }, input),
       async simulate(input) {
         const started = await startSimulatedCall(sessionDeps, input);
         if (!("callId" in started)) return started;
