@@ -220,6 +220,11 @@ export interface Trunk {
    * de voz gravou. Só a linha por registro grava; a tela mostra os últimos 30 dias.
    */
   inboundSeen?: InboundSeen;
+  /**
+   * De onde vieram as ligações que o filtro de entrada da linha recusou, na mesma forma. Só a linha
+   * por registro grava (a por IP nem reconhece o endereço fora da lista).
+   */
+  inboundRefused?: InboundSeen;
   status: string;
   lastCheckAt: string | null;
   lastError: string | null;
