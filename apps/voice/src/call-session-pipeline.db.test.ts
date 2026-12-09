@@ -1014,9 +1014,10 @@ async function expectNothingAfterEnd(scene: Awaited<ReturnType<typeof returnScen
   for (const row of ledgerAtEnd) late.splice(late.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(row)), 1);
   expect(late.every((row) => row.engine === "synthesizer:simulated")).toBe(true);
   await expectVoiceLedgerMatchesSynthesis(made.callId, voice);
-  // O custo da ligação é o do extrato inteiro, com o que chegou depois do fim.
+  // O custo da ligação é o do extrato inteiro, com o que chegou depois do fim. A linha e o total da
+  // ligação são duas gravações em sequência: a linha pode já estar no extrato e o total ainda não.
   const total = ledger.reduce((sum, row) => sum + Number(row.cost_microcents), 0);
-  expect((await callOf(app, made.callId)).cost_cents).toBe(Math.round(total / 1_000_000));
+  await waitFor(async () => (await callOf(app, made.callId)).cost_cents === Math.round(total / 1_000_000), "the call cost to reach the ledger total");
   return { kinds, late };
 }
 
@@ -1158,7 +1159,7 @@ describe("a interrupção numa ligação (fatia 4)", { timeout: 120_000 }, () =>
     // O pedido cortado e o seguinte, os dois no extrato, e o total da ligação (o que o teto confere) é o do extrato.
     expect(ledger.filter((row) => row.engine === "brain:openai")).toHaveLength(2);
     const total = ledger.reduce((sum, row) => sum + Number(row.cost_microcents), 0);
-    expect((await callOf(app, made.callId)).cost_cents).toBe(Math.round(total / 1_000_000));
+    await waitFor(async () => (await callOf(app, made.callId)).cost_cents === Math.round(total / 1_000_000), "the call cost to reach the ledger total");
     // Nada aberto: nenhuma fala viva, e nenhum evento depois do fim.
     expect(voice.live()).toBe(0);
     const kinds = events.map((event) => event.kind);
