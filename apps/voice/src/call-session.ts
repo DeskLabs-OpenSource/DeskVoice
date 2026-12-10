@@ -14,6 +14,7 @@ import {
   recordingPath,
   rememberedBlock,
   spokenLanguageOf,
+  withOrg,
   type CallerMemory,
   type CallEventKind,
   type CallStatus,
@@ -1307,10 +1308,20 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
    * As ferramentas que o motor recebe para o agente (`session-config.ts`, a mesma escolha do teste do
    * agente). O canal e a volta da transferência são os desta ligação, lidos na hora. Os servidores MCP
    * são os da organização da ligação, lidos aqui pelo `q` dela, uma vez por trecho (a abertura e a
-   * passagem): a chamada da ferramenta não lê de novo, e nada fica para a ligação seguinte.
+   * passagem): a chamada da ferramenta só lê de novo o token OAuth vencido, e nada fica para a ligação seguinte.
    */
   const toolsFor = async (names: readonly string[], targets: readonly HandoffTarget[]): Promise<Map<string, Tool>> =>
-    enabledToolsFor({ installed: deps.tools, names, targets, canTransfer, returned: returned !== undefined, mcpServers: await sessionMcpServers(q, deps.secretKey, log), log });
+    enabledToolsFor({
+      installed: deps.tools,
+      names,
+      targets,
+      canTransfer,
+      returned: returned !== undefined,
+      mcpServers: await sessionMcpServers(q, deps.secretKey, log),
+      // A renovação do token grava numa transação curta própria: o `q` da ligação confirma cada consulta sozinha.
+      mcpTokenStore: { secretKey: deps.secretKey, transaction: (fn) => withOrg(deps.db, organizationId, fn) },
+      log,
+    });
 
   /**
    * `pipeline_piece_unpriced` (3b-2): uma peça do pipeline sem preço conhecido. É motivo da linha do

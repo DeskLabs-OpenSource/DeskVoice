@@ -1,7 +1,7 @@
 import { encryptSecret, storableJsonText, withOrg, type OrgQuery } from "@deskvoice/core";
 import { McpHttpError, McpProtocolError, listTools, type DiscoveredTool, type McpEndpoint, type McpToolList } from "@deskvoice/tools/mcp-client";
 import { mcpToolName } from "@deskvoice/tools/mcp-schema";
-import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, encryptOAuthTokens, loadMcpServers, type McpOAuthTokens, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
+import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, encryptOAuthTokens, loadMcpServers, lockMcpServers, type McpOAuthTokens, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
 import { SafeFetchTimeoutError, UnsafeDestinationError } from "@deskvoice/tools/safe-fetch";
 import { WEBHOOK_DEFAULT_TIMEOUT_SECONDS, WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_MIN_TIMEOUT_SECONDS } from "@deskvoice/tools/webhook-timeout";
 import { z } from "zod";
@@ -152,7 +152,8 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
       oauth?.tokens === undefined && {
         secret: encryptSecret(secret, deps.secretKey),
       }),
-    // O token do OAuth nunca chega à linha sem cifra: quem cifra é aqui, o único ponto que grava a lista.
+    // O token do OAuth nunca chega à linha sem cifra: quem cifra é aqui. O outro escritor da lista é o
+    // `saveRenewedTokens` (packages/tools), que só troca os tokens renovados, cifrados, sob a mesma trava.
     ...(oauth !== undefined && {
       oauth: { ...oauth, ...(oauth.tokens !== undefined && { tokens: encryptOAuthTokens(oauth.tokens, deps.secretKey) }) },
     }),
@@ -212,13 +213,8 @@ const loadOne = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
   return { servers, server: servers.find((item) => item.slug === slug) };
 };
 
-/**
- * Serializa as gravações dos servidores MCP de uma organização até o fim da transação. Um `FOR UPDATE`
- * na leitura não bastaria: antes do primeiro servidor a linha de `settings` não existe, e duas
- * criações leriam a lista vazia e a segunda sobrescreveria a primeira. A trava vale também sem linha.
- */
-export const lockServers = (q: OrgQuery): Promise<number> =>
-  q.exec("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`deskvoice:${MCP_SERVERS_KEY}:${q.organizationId}`]);
+/** A trava das gravações da lista, a mesma da renovação do token na ligação (`lockMcpServers`). */
+export const lockServers = lockMcpServers;
 
 /** A lista e o servidor, lidos depois da trava: quem grava a partir dela não perde a gravação de outro pedido. */
 const loadLocked = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
