@@ -68,6 +68,7 @@ export const SUPPORT_SESSION_ROUTES: SupportSessionRoute[] = [
   forbid("mcp-servers/discover", "POST", "manda um segredo digitado a um destino de fora"),
   forbid("mcp-servers/[slug]", "PUT", "grava uma credencial e um destino de saída que sobrevivem à sessão de suporte"),
   forbid("mcp-servers/[slug]/refresh", "POST", "usa o segredo guardado contra o servidor de fora"),
+  forbid("mcp-servers/[slug]/oauth/start", "POST", "começa uma autorização que guarda um token de acesso com validade além da sessão de suporte"),
   forbid("mcp-servers/[slug]", "DELETE", "descadastra o servidor e tira as ferramentas dele de todo agente da organização"),
   forbid("whatsapp/connect", "POST", "pareia um número por QR Code: canal de saída que sobrevive à sessão"),
   allow("whatsapp/disconnect", "POST", "desliga o canal, não cria acesso"),
