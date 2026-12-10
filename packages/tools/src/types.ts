@@ -85,6 +85,13 @@ export interface ToolResult {
    * é falha: a `message` manda o modelo não repetir sem confirmar. A linha do tempo grava o desfecho.
    */
   outcome?: "unknown";
+  /**
+   * Quanto o servidor de fora levou para responder, medido por quem fala com ele (o MCP), sem contar a
+   * espera da aprovação humana. Com este número, o `tool_result` grava ele em `durationMs`, e não o
+   * tempo total da chamada: a aprovação espera dentro do `run`, e não é o servidor de fora que gasta
+   * esse tempo. Sem ele, a reserva é o tempo total da chamada.
+   */
+  serverMs?: number;
 }
 
 export interface Tool<Input = unknown> {

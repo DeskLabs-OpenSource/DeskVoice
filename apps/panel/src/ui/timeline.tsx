@@ -253,6 +253,11 @@ export function Timeline({
       case "tool_result": {
         const outcome = event.kind === "tool_result" ? event : result;
         const failed = outcome?.payload.ok === false;
+        // Quem respondeu de fora (o servidor MCP) e quanto levou: o `runTool` grava os dois, e o tempo
+        // já vem sem a espera da aprovação humana. Sem os dois, a linha do tempo não inventa número.
+        const server = text(outcome?.payload.server);
+        const remoteMs = outcome?.payload.durationMs;
+        const remote = server !== "" && typeof remoteMs === "number" && Number.isFinite(remoteMs) && remoteMs >= 0 ? fill(e.tool_remote, { server, seconds: pipelineSeconds(remoteMs) }) : null;
         // Ferramenta cujos argumentos são texto sobre quem ligou: a linha do tempo não os guarda.
         const omitted = event.kind === "tool_called" && typeof p.args === "object" && p.args !== null && "omitted" in p.args;
         const hasArgs = event.kind === "tool_called" && !omitted && p.args !== null && p.args !== undefined && Object.keys(p.args).length > 0;
@@ -263,6 +268,7 @@ export function Timeline({
           body: (
             <Card tone={failed ? "fail" : undefined} title={<>{e.tool} <span className="font-medium">{t.names[text(p.name)] ?? text(p.name)}</span></>}>
               <p className={failed ? "text-fail" : "text-muted"}>{outcome ? text(outcome.payload.message) : e.tool_running}</p>
+              {remote ? <p className="text-[0.87rem] text-muted">{remote}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
               {omitted ? <p className="text-[0.87rem] text-muted">{e.tool_args_omitted}</p> : null}
               {p.erased === true || outcome?.payload.erased === true ? <Erased>{e.erased}</Erased> : null}

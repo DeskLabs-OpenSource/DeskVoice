@@ -156,7 +156,10 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
   }
 
   // Quem respondeu de fora e quanto demorou: só da ferramenta que declara `server`, e só se ela rodou.
-  const remote = tool.server === undefined ? {} : { server: tool.server, ...(startedAt !== undefined && { durationMs: Math.round(performance.now() - startedAt) }) };
+  // O tempo do servidor, contado por quem fala com ele, vale antes do tempo total da chamada: a
+  // aprovação humana espera dentro do `run`, e não é o servidor de fora que gasta esse tempo.
+  const measured = result.serverMs ?? (startedAt === undefined ? undefined : Math.round(performance.now() - startedAt));
+  const remote = tool.server === undefined ? {} : { server: tool.server, ...(measured !== undefined && { durationMs: measured }) };
   try {
     await recordEvent(
       ctx.q,
