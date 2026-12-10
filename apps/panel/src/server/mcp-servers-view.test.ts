@@ -1,6 +1,7 @@
 import type { RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
 import { describe, expect, it } from "vitest";
-import { serverView } from "./mcp-servers";
+import { ApiError } from "./context";
+import { lookTools, refreshView, serverView } from "./mcp-servers";
 
 const NOW = new Date("2026-12-10T12:00:00.000Z");
 const plain: RegisteredMcpServer = { slug: "erp", label: "ERP da loja", url: "https://mcp.example.com/mcp", fetchedAt: NOW.toISOString(), tools: [] };
@@ -39,5 +40,40 @@ describe("serverView com OAuth", () => {
     expect(view.secret).toEqual({ configured: true });
     expect(view).not.toHaveProperty("oauth");
     expect(serverView(plain, [], NOW).secret).toEqual({ configured: false });
+  });
+});
+
+describe("a busca diante do servidor que pede OAuth", () => {
+  const URL = "https://mcp.example.com/mcp";
+  const BEARER = 'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"';
+  /** Um servidor que responde a todo pedido com o status e o `WWW-Authenticate` dados. */
+  const refusing = (status: number, challenge?: string) => ({
+    fetch: (async () => new Response("", { status, headers: challenge === undefined ? {} : { "www-authenticate": challenge } })) as typeof fetch,
+    lookup: async () => ["93.184.216.34"],
+  });
+  const failure = (deps: ReturnType<typeof refusing>, secret?: string) =>
+    lookTools(deps, { slug: "erp", url: URL, ...(secret !== undefined && { secret }) }).then(
+      () => undefined,
+      (error: unknown) => (error instanceof ApiError ? [error.status, error.code] : error),
+    );
+
+  it("sem credencial, o 401 com desafio Bearer devolve a lista vazia marcada, e a busca de novo leva a marca", async () => {
+    const list = await lookTools(refusing(401, BEARER), { slug: "erp", url: URL });
+    expect(list).toEqual({ tools: [], omitted: 0, incomplete: false, oauthRequired: true });
+    expect(refreshView(plain, list)).toMatchObject({ tools: [], changes: [], oauthRequired: true });
+  });
+
+  it("com segredo ou token, o mesmo 401 continua falha: a credencial foi recusada", async () => {
+    expect(await failure(refusing(401, BEARER), "Bearer tok-velho")).toEqual([502, "mcp_http_error"]);
+  });
+
+  it("401 sem desafio Bearer, e outro status, continuam falha", async () => {
+    expect(await failure(refusing(401))).toEqual([502, "mcp_http_error"]);
+    expect(await failure(refusing(401, 'Basic realm="mcp"'))).toEqual([502, "mcp_http_error"]);
+    expect(await failure(refusing(403, BEARER))).toEqual([502, "mcp_http_error"]);
+  });
+
+  it("a busca comum não leva a marca", () => {
+    expect(refreshView(plain, { tools: [], omitted: 0, incomplete: false })).not.toHaveProperty("oauthRequired");
   });
 });

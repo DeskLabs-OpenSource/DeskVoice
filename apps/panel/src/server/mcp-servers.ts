@@ -125,7 +125,7 @@ export function oauthView(server: Pick<RegisteredMcpServer, "oauth">, now: Date)
   };
 }
 
-const netOf = (deps: ServerDeps) => ({
+const netOf = (deps: Pick<ServerDeps, "fetch" | "lookup">) => ({
   fetch: deps.fetch,
   lookup: deps.lookup,
 });
@@ -141,11 +141,21 @@ function lookupFailure(error: unknown): never {
   throw new ApiError(502, "mcp_unreachable", "The MCP server could not be reached.");
 }
 
-/** Busca as ferramentas no servidor, pela mesma via da ligação. */
-export async function lookTools(deps: ServerDeps, endpoint: McpEndpoint): Promise<McpToolList> {
+/** A busca das ferramentas. `oauthRequired`: o servidor pede login OAuth antes de listar, e a lista veio vazia. */
+export interface ToolLookup extends McpToolList {
+  oauthRequired?: true;
+}
+
+/**
+ * Busca as ferramentas no servidor, pela mesma via da ligação. Sem credencial, o 401 com desafio `Bearer` não
+ * é falha: o servidor pede OAuth, e a lista vem vazia para ele poder ser cadastrado e conectado. Com segredo
+ * ou token, o 401 continua falha: a credencial foi recusada, e gravar a lista vazia apagaria as marcas.
+ */
+export async function lookTools(deps: Pick<ServerDeps, "fetch" | "lookup">, endpoint: McpEndpoint): Promise<ToolLookup> {
   try {
     return await listTools(endpoint, netOf(deps));
   } catch (error) {
+    if (error instanceof McpHttpError && error.asksForOAuth && endpoint.secret === undefined) return { tools: [], omitted: 0, incomplete: false, oauthRequired: true };
     lookupFailure(error);
   }
 }
@@ -378,7 +388,7 @@ export type ToolChange = "new" | "changed" | "gone" | "same";
  * Compara a busca nova com o retrato gravado, sem gravar. A ferramenta que mudou e a nova voltam
  * desmarcadas; a igual guarda as marcas. Quem grava é o `PUT`, com a confirmação dele.
  */
-export function refreshView(server: RegisteredMcpServer, list: McpToolList) {
+export function refreshView(server: RegisteredMcpServer, list: ToolLookup) {
   const before = new Map(server.tools.map((tool) => [tool.name, tool]));
   const changes: Array<{ name: string; change: ToolChange }> = [];
   const tools = list.tools.map((tool) => {
@@ -401,6 +411,7 @@ export function refreshView(server: RegisteredMcpServer, list: McpToolList) {
     tools,
     omitted: list.omitted,
     incomplete: list.incomplete,
+    ...(list.oauthRequired && { oauthRequired: true }),
   };
 }
 

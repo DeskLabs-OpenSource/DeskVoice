@@ -48,6 +48,7 @@ const mcp = {
   inUseBody: "Estas ferramentas deixam de valer e saem dos agentes que as usam: {tools}. Agentes: {agents}.",
   inUseYes: "Salvar e tirar dos agentes",
   secretOAuth: "Com a conexão OAuth, o servidor usa o acesso dela. Digitar um segredo troca a conexão pelo segredo.",
+  oauthRequired: "O servidor pede login OAuth antes de mostrar as ferramentas. Salve o cadastro assim, sem ferramentas, conecte o servidor pelo botão Conectar com OAuth da lista e depois use Buscar de novo.",
   oauthConnect: "Conectar com OAuth",
   oauthReconnect: "Reconectar",
   oauthConnected: "Conectado por OAuth em {issuer}",
@@ -55,7 +56,8 @@ const mcp = {
   oauthExpired: "A conexão OAuth venceu e não pode ser renovada. Reconecte o servidor para as ferramentas dele voltarem a funcionar.",
   oauthSupport: "A sessão de suporte não conecta servidores: a conexão continuaria valendo depois que ela terminar. Peça a um dono ou administrador da equipe.",
   oauthBackConnected: "O servidor {label} foi conectado por OAuth.",
-  oauthBackConnectedUnknown: "O servidor foi conectado por OAuth.",
+  oauthBackUnconfirmed: "Não foi possível confirmar a conexão OAuth: o servidor não aparece conectado na lista. Confira o servidor abaixo e conecte de novo se preciso.",
+  oauthBackLookTools: "Para trazer as ferramentas dele, clique em Editar e depois em Buscar de novo.",
   /** A volta do servidor de autorização (`?mcp=erro&motivo=`): uma frase por motivo conhecido. O motivo nunca aparece cru. */
   oauthBack: {
     invalid_state: "A autorização venceu ou já tinha sido usada, e nada foi conectado. Conecte de novo.",

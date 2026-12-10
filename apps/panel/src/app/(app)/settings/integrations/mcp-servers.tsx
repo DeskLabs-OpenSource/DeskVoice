@@ -11,7 +11,7 @@ import { useDict } from "../../../../i18n/provider";
 import { ApiFailure, api, useApi } from "../../../../ui/api";
 import { ActionStatus, useAction, useErrorText } from "../../../../ui/errors";
 import { Badge, Button, Field, Notice, Panel, TextInput } from "../../../../ui/kit";
-import { McpOAuthConnect, McpOAuthReturnNotice, readOAuthReturn, type McpOAuthReturn } from "../../../../ui/mcp-oauth";
+import { McpNoTools, McpOAuthConnect, McpOAuthReturnNotice, readOAuthReturn, type McpOAuthReturn } from "../../../../ui/mcp-oauth";
 import { useSupportSession } from "../../../../ui/me";
 import type { McpLookup, McpServer, McpTool } from "../../../../ui/types";
 import { URL_PREFIX } from "../setting-api";
@@ -37,6 +37,8 @@ interface Draft {
   gone: string[];
   omitted: number;
   incomplete: boolean;
+  /** A última busca deu com um servidor que pede login OAuth antes de listar. */
+  oauthRequired: boolean;
 }
 
 const blank = (): Draft => ({
@@ -52,6 +54,7 @@ const blank = (): Draft => ({
   gone: [],
   omitted: 0,
   incomplete: false,
+  oauthRequired: false,
 });
 
 const fromServer = (server: McpServer): Draft => ({
@@ -152,6 +155,7 @@ export function McpServers() {
         gone: (lookup.changes ?? []).filter((item) => item.change === "gone").map((item) => item.name),
         omitted: lookup.omitted,
         incomplete: lookup.incomplete,
+        oauthRequired: lookup.oauthRequired === true,
       });
     });
   };
@@ -214,7 +218,7 @@ export function McpServers() {
   return (
     <Panel title={t.title} description={t.lead}>
       <div className="grid gap-4" data-testid="mcp-servers">
-        {oauthBack ? <McpOAuthReturnNotice back={oauthBack} servers={servers.data ?? []} /> : null}
+        {oauthBack ? <McpOAuthReturnNotice back={oauthBack} servers={servers.data} /> : null}
         {servers.error ? <Notice tone="fail">{errorText(servers.error)}</Notice> : null}
         {servers.data?.length === 0 && draft === null ? <p className="text-muted">{t.empty}</p> : null}
         <ul className="grid gap-3">
@@ -370,6 +374,7 @@ export function McpServers() {
                       tools: null,
                       changes: {},
                       gone: [],
+                      oauthRequired: false,
                     })
                   }
                   required
@@ -412,7 +417,7 @@ export function McpServers() {
             {draft.tools !== null ? (
               <fieldset className="grid gap-2">
                 <legend className="mb-2 font-medium">{t.toolsTitle}</legend>
-                {draft.tools.length === 0 ? <p className="text-muted">{t.toolsNone}</p> : null}
+                {draft.oauthRequired || draft.tools.length === 0 ? <McpNoTools oauthRequired={draft.oauthRequired} /> : null}
                 <ul className="grid gap-1">
                   {draft.tools.map((tool) => {
                     const change = changeText(draft.changes[tool.name]);
