@@ -152,7 +152,8 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
       oauth?.tokens === undefined && {
         secret: encryptSecret(secret, deps.secretKey),
       }),
-    // O token do OAuth nunca chega à linha sem cifra: quem cifra é aqui, o único ponto que grava a lista.
+    // O token do OAuth nunca chega à linha sem cifra: quem cifra é aqui. O outro escritor da lista é o
+    // `saveRenewedTokens` (packages/tools), que só troca os tokens renovados, cifrados, sob a mesma trava.
     ...(oauth !== undefined && {
       oauth: { ...oauth, ...(oauth.tokens !== undefined && { tokens: encryptOAuthTokens(oauth.tokens, deps.secretKey) }) },
     }),

@@ -189,6 +189,9 @@ const storedTokensOf = (store: McpTokenStore, server: RegisteredMcpServer): Prom
     return found?.url === server.url ? found.oauth?.tokens : undefined;
   });
 
+const disconnected = (server: RegisteredMcpServer): McpTokenRenewalError =>
+  new McpTokenRenewalError(`the OAuth connection of MCP server "${server.slug}" was removed or changed during the call; it was not renewed`);
+
 /** O motivo da recusa, para o operador: do erro de OAuth a mensagem e o código, de outro só o nome. */
 const reasonOf = (error: unknown): string =>
   error instanceof McpOAuthError ? `${error.message}${error.code === undefined ? "" : ` (${error.code})`}` : error instanceof Error ? error.name : "unknown error";
@@ -201,8 +204,11 @@ const reasonOf = (error: unknown): string =>
  */
 export async function renewMcpTokens(server: RegisteredMcpServer, store: McpTokenStore, net: OAuthNet, now: Date): Promise<RegisteredMcpServer> {
   const oauth = server.oauth;
-  const read = (await storedTokensOf(store, server)) ?? oauth?.tokens;
-  if (oauth === undefined || read === undefined) return server;
+  if (oauth === undefined) return server;
+  // Vale só a conexão que ainda está na linha: apagado, endereço mudado ou OAuth trocado por segredo durante
+  // a ligação, a ferramenta para aqui, sem renovar o que o operador desligou.
+  const read = await storedTokensOf(store, server);
+  if (read === undefined) throw disconnected(server);
   if (!tokenExpired(read, now)) return withTokens(server, oauth, read);
   const refreshToken = read.refreshToken;
   if (refreshToken === undefined) throw new McpTokenRenewalError(`the OAuth token of MCP server "${server.slug}" expired and there is no refresh token; connect the server again`);
@@ -216,6 +222,8 @@ export async function renewMcpTokens(server: RegisteredMcpServer, store: McpToke
     if (after !== undefined && after.accessToken !== read.accessToken && !tokenExpired(after, now)) return withTokens(server, oauth, after);
     throw new McpTokenRenewalError(`the OAuth token of MCP server "${server.slug}" expired and could not be renewed: ${reasonOf(error)}`);
   }
-  await store.transaction((q) => saveRenewedTokens(q, store.secretKey, server, read, renewed, now));
+  const saved = await store.transaction((q) => saveRenewedTokens(q, store.secretKey, server, read, renewed, now));
+  // Não gravou: outra ligação renovou antes (o token desta vale igual) ou a conexão saiu da linha no meio.
+  if (!saved && (await storedTokensOf(store, server)) === undefined) throw disconnected(server);
   return withTokens(server, oauth, renewed);
 }

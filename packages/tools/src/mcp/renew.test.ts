@@ -1,6 +1,6 @@
 // A renovação do token OAuth ligada ao uso (fatia 3 de 4 do PR #714), sem banco: a linha de `settings`
 // mora num objeto, e a transação é uma fila. A trava e a gravação de verdade estão em `tool.db.test.ts`.
-import { decryptSecret, type OrgQuery } from "@deskvoice/core";
+import { decryptSecret, encryptSecret, type OrgQuery } from "@deskvoice/core";
 import { describe, expect, it } from "vitest";
 import { fakeLookup, secretKey, t0 } from "../../test/helpers";
 import { fakeMcp, tool } from "../../test/mcp-server";
@@ -167,6 +167,28 @@ describe("renovação do token OAuth no uso da ferramenta MCP", () => {
     const second = network(() => json({ access_token: "nunca" }));
     await expect((await toolOf(noStore, second.net, false)).run({ pedido: "1" }, contextOf(noStore.q))).rejects.toThrow(McpTokenRenewalError);
     expect([...first.mcp.requests, ...second.mcp.requests, ...first.tokenForms, ...second.tokenForms]).toHaveLength(0);
+  });
+
+  it("a conexão que saiu da linha durante a ligação não é renovada: apagado, endereço mudado ou OAuth trocado por segredo", async () => {
+    const changes: ((row: Record<string, unknown>) => unknown[])[] = [
+      () => [],
+      (row) => [{ ...row, url: "https://outro.example.com/mcp" }],
+      (row) => {
+        const { oauth: _gone, ...rest } = row;
+        return [{ ...rest, secret: encryptSecret("Bearer digitado", secretKey) }];
+      },
+    ];
+    for (const change of changes) {
+      const db = fakeDb({ accessToken: "velho", refreshToken: "R1", expiresAt: expired });
+      const { mcp, tokenForms, net } = network(() => json({ access_token: "nunca", refresh_token: "R2", expires_in: 3600 }));
+      // A ferramenta foi montada na abertura do trecho; o operador muda a linha depois.
+      const target = await toolOf(db, net);
+      const [row] = db.state.value as Record<string, unknown>[];
+      db.state.value = change(row ?? {});
+      await expect(target.run({ pedido: "1" }, contextOf(db.q))).rejects.toThrow(McpTokenRenewalError);
+      expect(tokenForms).toHaveLength(0);
+      expect(mcp.requests).toHaveLength(0);
+    }
   });
 
   it("chamadas em paralelo do mesmo servidor renovam uma vez só", async () => {
