@@ -127,6 +127,7 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
   let release: ((spent: boolean) => void) | undefined;
   // Na dúvida, a vaga fica gasta: só a recusa marcada com `noEffect` a devolve.
   let spent = false;
+  let startedAt: number | undefined;
   const parsed = tool.inputSchema.safeParse(args);
   if (!parsed.success) {
     const problems = parsed.error.issues.map((issue) => `${issue.path.join(".") || "argumentos"}: ${issue.message}`).join("; ");
@@ -143,6 +144,7 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
       } else {
         release = slot;
         spent = true;
+        startedAt = performance.now();
         result = await tool.run(parsed.data, ctx);
         spent = result.ok || result.noEffect !== true;
       }
@@ -153,11 +155,14 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
     }
   }
 
-  // Quem respondeu de fora e quanto demorou: só da ferramenta que declara `server`. O tempo é o que
-  // ela mediu falando com o servidor (`serverMs`). Sem essa medida (aprovação negada, teto, erro antes
-  // da resposta), o servidor não respondeu, e o tempo total da chamada contaria a espera da aprovação:
-  // nenhum número é gravado.
-  const remote = tool.server === undefined ? {} : { server: tool.server, ...(result.serverMs !== undefined && { durationMs: result.serverMs }) };
+  // Quem respondeu de fora e quanto demorou: só da ferramenta que declara `server`, e só se ela rodou.
+  // `durationMs` é o tempo total da chamada, com a espera da aprovação, como sempre foi gravado.
+  // `serverMs` só existe quando o servidor respondeu, medido por quem fala com ele: é ele que a linha
+  // do tempo mostra. Aprovação negada, teto, prazo estourado e erro antes da resposta ficam sem ele.
+  const remote =
+    tool.server === undefined
+      ? {}
+      : { server: tool.server, ...(startedAt !== undefined && { durationMs: Math.round(performance.now() - startedAt) }), ...(result.serverMs !== undefined && { serverMs: result.serverMs }) };
   try {
     await recordEvent(
       ctx.q,

@@ -433,7 +433,7 @@ describe("linha do tempo", () => {
       createElement(Timeline, {
         events: [
           { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__consultar_pedido", args: { omitted: "personal_text" } } },
-          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:02.000Z", payload: { name: "erp__consultar_pedido", ok: true, message: "O servidor respondeu.", server: "erp", durationMs: 1400 } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:02.000Z", payload: { name: "erp__consultar_pedido", ok: true, message: "O servidor respondeu.", server: "erp", durationMs: 41000, serverMs: 1400 } },
         ],
         live: false,
         agentName: "Ana",
@@ -468,13 +468,28 @@ describe("linha do tempo", () => {
       createElement(Timeline, {
         events: [
           { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__abrir_chamado", args: { omitted: "personal_text" } } },
-          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:40.000Z", payload: { name: "erp__abrir_chamado", ok: false, message: "O responsável negou.", budget: "mcp:erp", server: "erp" } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:40.000Z", payload: { name: "erp__abrir_chamado", ok: false, message: "O responsável negou.", budget: "mcp:erp", server: "erp", durationMs: 40000 } },
         ],
         live: false,
         agentName: "Ana",
       }),
     );
     expect(html).toContain("O responsável negou.");
+    expect(html).not.toContain("Respondeu o servidor");
+  });
+
+  it("a ferramenta de fora que estourou o prazo não ganha linha de servidor: ele não respondeu", () => {
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [
+          { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__consultar_pedido", args: { omitted: "personal_text" } } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:10.000Z", payload: { name: "erp__consultar_pedido", ok: false, outcome: "unknown", message: "A integração não respondeu a tempo.", spent: true, budget: "mcp:erp", server: "erp", durationMs: 10000 } },
+        ],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain("A integração não respondeu a tempo.");
     expect(html).not.toContain("Respondeu o servidor");
   });
 });

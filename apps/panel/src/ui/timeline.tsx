@@ -253,10 +253,11 @@ export function Timeline({
       case "tool_result": {
         const outcome = event.kind === "tool_result" ? event : result;
         const failed = outcome?.payload.ok === false;
-        // Quem respondeu de fora (o servidor MCP) e quanto levou: o `runTool` grava os dois, e o tempo
-        // já vem sem a espera da aprovação humana. Sem os dois, a linha do tempo não inventa número.
+        // Quem respondeu de fora (o servidor MCP) e quanto levou: só com `serverMs`, gravado quando o
+        // servidor respondeu, sem a espera da aprovação. O `durationMs` conta essa espera e existe também
+        // na negada, no teto e no prazo estourado, então não é lido. Sem os dois, a linha não inventa número.
         const server = text(outcome?.payload.server);
-        const remoteMs = outcome?.payload.durationMs;
+        const remoteMs = outcome?.payload.serverMs;
         const remote = server !== "" && typeof remoteMs === "number" && Number.isFinite(remoteMs) && remoteMs >= 0 ? fill(e.tool_remote, { server, seconds: pipelineSeconds(remoteMs) }) : null;
         // Ferramenta cujos argumentos são texto sobre quem ligou: a linha do tempo não os guarda.
         const omitted = event.kind === "tool_called" && typeof p.args === "object" && p.args !== null && "omitted" in p.args;

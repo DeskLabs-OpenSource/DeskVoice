@@ -31,7 +31,7 @@ describe("runTool", () => {
     ]);
   });
 
-  it("grava o tempo do servidor de fora, e não o tempo total da chamada, quando a ferramenta o mede", async () => {
+  it("grava o tempo do servidor de fora em serverMs, à parte do tempo total da chamada, quando a ferramenta o mede", async () => {
     // O servidor de fora respondeu em 7 ms, e a chamada levou ~40 ms: a aprovação humana e o resto do
     // caminho acontecem dentro do `run`, e o número que vai à linha do tempo é o do servidor.
     const remote = defineTool({
@@ -46,10 +46,11 @@ describe("runTool", () => {
     });
     expect((await runTool(remote, {}, ctx)).ok).toBe(true);
     const [, finished] = await lastTwo();
-    expect(finished).toMatchObject({ kind: "tool_result", payload: { name: "remote_medido", ok: true, server: "erp", durationMs: 7 } });
+    expect(finished).toMatchObject({ kind: "tool_result", payload: { name: "remote_medido", ok: true, server: "erp", serverMs: 7 } });
+    expect((finished?.payload as { durationMs?: number } | undefined)?.durationMs).toBeGreaterThanOrEqual(25);
   });
 
-  it("sem a medida da ferramenta, nenhum tempo é gravado: o tempo total contaria a espera da aprovação", async () => {
+  it("sem a medida da ferramenta, não há serverMs: o tempo total, que conta a espera da aprovação, fica só em durationMs", async () => {
     const remote = defineTool({
       name: "remote_sem_medida",
       description: "Ferramenta de teste",
@@ -62,8 +63,8 @@ describe("runTool", () => {
     });
     expect((await runTool(remote, {}, ctx)).ok).toBe(true);
     const [, finished] = await lastTwo();
-    expect(finished?.payload).toMatchObject({ name: "remote_sem_medida", server: "erp" });
-    expect(finished?.payload).not.toHaveProperty("durationMs");
+    expect(finished?.payload).toMatchObject({ name: "remote_sem_medida", server: "erp", durationMs: expect.any(Number) });
+    expect(finished?.payload).not.toHaveProperty("serverMs");
   });
 
   it("devolve ok: false explicando o que corrigir quando a entrada é inválida, sem executar nem lançar", async () => {

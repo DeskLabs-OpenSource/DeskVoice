@@ -173,7 +173,8 @@ export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}): Tool[] 
             result = await callTool(server, snapshot.name, input, net);
           } catch (error) {
             if (!(error instanceof SafeFetchTimeoutError)) throw error;
-            return { ok: false, outcome: "unknown", message: unknownMessage(server.label, ctx.offeredTools), serverMs: Math.round(performance.now() - askedAt) };
+            // Prazo estourado: o servidor não respondeu, e não há tempo de resposta a mostrar.
+            return { ok: false, outcome: "unknown", message: unknownMessage(server.label, ctx.offeredTools) };
           }
           const serverMs = Math.round(performance.now() - askedAt);
           const truncated = result.text.length > MCP_TEXT_MAX;

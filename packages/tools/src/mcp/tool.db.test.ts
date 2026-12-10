@@ -67,7 +67,7 @@ describe.each(["json", "sse"] as const)("ferramenta MCP na ligação, resposta %
       data: { text: "Pedido enviado", truncated: false, dropped: 1 },
       serverMs: expect.any(Number),
     });
-    expect(recorded).toMatchObject({ name: "erp__consultar_pedido", ok: true, spent: true, budget: "mcp:erp", server: "erp", durationMs: expect.any(Number) });
+    expect(recorded).toMatchObject({ name: "erp__consultar_pedido", ok: true, spent: true, budget: "mcp:erp", server: "erp", durationMs: expect.any(Number), serverMs: expect.any(Number) });
     expect(fake.requests[2]?.headers.authorization).toBe("Bearer s3cret");
     // O argumento pode ser texto sobre quem liga: o `tool_called` não o grava.
     const called = (await eventsOf(app, ctx.callId)).find((event) => event.kind === "tool_called");
@@ -82,8 +82,10 @@ describe.each(["json", "sse"] as const)("ferramenta MCP na ligação, resposta %
 
   it("prazo estourado: desfecho desconhecido, com a frase do call_webhook; gasta a vaga", async () => {
     const { result, recorded } = await run(`mcp prazo ${transport}`, { transport, override: (rpc, _index, signal) => (rpc.method === "tools/call" ? drippingPings(signal) : undefined) }, undefined, undefined, 60);
-    expect(result).toEqual({ ok: false, outcome: "unknown", message: unknownMessage("ERP da loja"), serverMs: expect.any(Number) });
+    expect(result).toEqual({ ok: false, outcome: "unknown", message: unknownMessage("ERP da loja") });
     expect(recorded).toMatchObject({ ok: false, outcome: "unknown", spent: true, budget: "mcp:erp", server: "erp", durationMs: expect.any(Number) });
+    // O servidor não respondeu: nenhum tempo de resposta, e a linha do tempo não diz que ele respondeu.
+    expect(recorded).not.toHaveProperty("serverMs");
   });
 
   it("resposta fora do protocolo: a frase de falha, o motivo em error; gasta a vaga", async () => {
