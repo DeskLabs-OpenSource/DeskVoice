@@ -6,8 +6,9 @@ import { MAX_CALL_WEBHOOK_PER_CALL } from "../run-tool";
 import { unknownMessage } from "../tools/call_webhook";
 import type { Tool, ToolContext, ToolResult } from "../types";
 import { callTool, type McpNet } from "./client";
+import { tokenExpired } from "./oauth";
 import { inputSchemaToZod, isSupportedToolName, mcpToolName } from "./schema";
-import type { RegisteredMcpServer } from "./servers";
+import { McpTokenRenewalError, renewMcpTokens, type McpTokenStore, type RegisteredMcpServer } from "./servers";
 
 /** As escritas de um servidor por ligação: o mesmo teto do `call_webhook`. */
 export const MAX_MCP_WRITES_PER_CALL = MAX_CALL_WEBHOOK_PER_CALL;
@@ -123,7 +124,22 @@ export function mcpBudget(slug: string, writes: boolean): { key: string; max: nu
  * esquema que o motor recebe sai do zod convertido por nós, e a descrição leva o prefixo que diz
  * que a ferramenta é de fora. Nada aqui fala com o servidor: só o `run`, quando o modelo pede.
  */
-export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}): Tool[] {
+export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}, tokenStore?: McpTokenStore): Tool[] {
+  // O servidor com o token do trecho, dividido entre as ferramentas dele: o vencido é renovado uma vez
+  // só, mesmo com chamadas em paralelo, e nunca vai vencido no cabeçalho.
+  let current = server;
+  let renewing: Promise<RegisteredMcpServer> | undefined;
+  const usable = (ctx: ToolContext): Promise<RegisteredMcpServer> => {
+    const tokens = current.oauth?.tokens;
+    if (tokens === undefined || !tokenExpired(tokens, ctx.clock.now())) return Promise.resolve(current);
+    if (tokenStore === undefined) return Promise.reject(new McpTokenRenewalError(`the OAuth token of MCP server "${server.slug}" expired and this session cannot renew it`));
+    renewing ??= renewMcpTokens(current, tokenStore, net, ctx.clock.now())
+      .then((renewed) => (current = renewed))
+      .finally(() => {
+        renewing = undefined;
+      });
+    return renewing;
+  };
   const tools: Tool[] = [];
   for (const snapshot of server.tools) {
     if (!snapshot.allowed || !snapshot.supported || !isSupportedToolName(server.slug, snapshot.name)) continue;
@@ -165,12 +181,15 @@ export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}): Tool[] 
               };
             }
           }
+          // Depois da aprovação, que pode levar minutos: o token tem de valer na hora do pedido. A
+          // renovação que falha lança, e quem liga ouve a frase de falha; o motivo vai ao `tool_result`.
+          const endpoint = await usable(ctx);
           let result;
           // O relógio começa aqui, depois da aprovação: o que vai ao `tool_result` é o tempo do
           // servidor, não a espera de até 2 minutos por uma pessoa responder.
           const askedAt = performance.now();
           try {
-            result = await callTool(server, snapshot.name, input, net);
+            result = await callTool(endpoint, snapshot.name, input, net);
           } catch (error) {
             if (!(error instanceof SafeFetchTimeoutError)) throw error;
             // Prazo estourado: o servidor não respondeu, e não há tempo de resposta a mostrar.

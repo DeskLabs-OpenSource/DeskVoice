@@ -6,7 +6,7 @@
 // Este arquivo não roda ferramenta e não importa quem roda (`runTool`): o executor do teste o
 // importa, e a cerca `fences/agent-test-runs-no-tool.test.ts` confere o executor.
 import { rememberedBlock, type OrgQuery, type RememberedItem } from "@deskvoice/core";
-import { loadMcpServers, MCP_SERVERS_KEY, mcpToolFingerprint, mcpTools, TRANSFER_TO_AGENT, toSpec, type HandoffTarget, type RegisteredMcpServer, type Tool } from "@deskvoice/tools";
+import { loadMcpServers, MCP_SERVERS_KEY, mcpToolFingerprint, mcpTools, TRANSFER_TO_AGENT, toSpec, type HandoffTarget, type McpTokenStore, type RegisteredMcpServer, type Tool } from "@deskvoice/tools";
 import { SIMULATED_PREFIX, type VoiceSessionConfig } from "@deskvoice/voice-engine";
 import { messageOf, type Logger } from "./log";
 
@@ -112,6 +112,11 @@ export interface EnabledToolsInput {
    * Ausente, nenhum: a sessão recebe o mesmo de antes.
    */
   mcpServers?: readonly RegisteredMcpServer[];
+  /**
+   * Onde a ferramenta MCP renova o token OAuth vencido e grava o novo. Ausente (o teste do agente, que
+   * não roda ferramenta): o token vencido não é renovado nem mandado.
+   */
+  mcpTokenStore?: McpTokenStore;
   log: Logger;
 }
 
@@ -121,7 +126,7 @@ export interface EnabledToolsInput {
  * que foi marcado. Se o nome, a descrição ou o esquema gravados já não dão a impressão digital
  * gravada, o retrato mudou depois da marca, e a ferramenta fica fora até o operador marcar de novo.
  */
-function markedMcpTools(servers: readonly RegisteredMcpServer[], log: Logger): Map<string, Tool> {
+function markedMcpTools(servers: readonly RegisteredMcpServer[], log: Logger, tokenStore: McpTokenStore | undefined): Map<string, Tool> {
   const tools = new Map<string, Tool>();
   for (const server of servers) {
     const unchanged = server.tools.filter((snapshot) => {
@@ -130,7 +135,7 @@ function markedMcpTools(servers: readonly RegisteredMcpServer[], log: Logger): M
       log("error", "MCP tool changed since the operator marked it; ignoring it", { server: server.slug, tool: snapshot.name });
       return false;
     });
-    for (const tool of mcpTools({ ...server, tools: unchanged })) tools.set(tool.name, tool);
+    for (const tool of mcpTools({ ...server, tools: unchanged }, {}, tokenStore)) tools.set(tool.name, tool);
   }
   return tools;
 }
@@ -138,7 +143,7 @@ function markedMcpTools(servers: readonly RegisteredMcpServer[], log: Logger): M
 /**
  * Os servidores MCP da organização de `q`, para o `mcpServers` do `enabledToolsFor` (seção 5.4 de
  * docs/specs/2026-11-22-ferramentas-de-fora-mcp.md). Quem monta a sessão lê uma vez por trecho, na
- * abertura dele, e nada guarda: a chamada da ferramenta não lê de novo, e a ligação seguinte lê o que
+ * abertura dele, e nada guarda: a chamada da ferramenta só lê de novo o token OAuth vencido, e a ligação seguinte lê o que
  * o operador deixou marcado. A ligação e o teste do agente leem por aqui.
  *
  * A leitura que falha (lista gravada fora da forma, segredo que não abre) não derruba o trecho: ele
@@ -158,11 +163,11 @@ export async function sessionMcpServers(q: OrgQuery, secretKey: Buffer | undefin
 }
 
 /** As ferramentas que o motor recebe para o agente. */
-export function enabledToolsFor({ installed, names, targets, canTransfer, returned, mcpServers = [], log }: EnabledToolsInput): Map<string, Tool> {
+export function enabledToolsFor({ installed, names, targets, canTransfer, returned, mcpServers = [], mcpTokenStore, log }: EnabledToolsInput): Map<string, Tool> {
   const enabled = new Map<string, Tool>();
   // As MCP entram como as da pasta: o nome precisa estar marcado no agente (`agents.tools`) e no
   // servidor. A da pasta vem primeiro; a cerca do `__` garante que nenhuma da pasta tem esse nome.
-  const mcp = markedMcpTools(mcpServers, log);
+  const mcp = markedMcpTools(mcpServers, log, mcpTokenStore);
   for (const name of names) {
     const tool = installed.get(name) ?? mcp.get(name);
     // Sem transferência no canal (ligação pelo WhatsApp), o motor nem a vê: a descrição manda

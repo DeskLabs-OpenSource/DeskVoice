@@ -1,13 +1,13 @@
 import { encryptSecret, withOrg } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { openTestDbs } from "../../../core/test/helpers";
-import { createFixture, eventsOf, fakeLookup, putSetting, secretKey, type FakeContext } from "../../test/helpers";
+import { createFixture, eventsOf, fakeLookup, putSetting, secretKey, t0, type FakeContext } from "../../test/helpers";
 import { drippingPings, fakeMcp, tool, type FakeMcpOptions } from "../../test/mcp-server";
 import { runTool } from "../run-tool";
 import { unknownMessage } from "../tools/call_webhook";
 import type { Tool } from "../types";
 import { listTools, mcpToolFingerprint } from "./client";
-import { encryptOAuthTokens, loadMcpServers, MCP_SERVERS_KEY, type McpToolSnapshot } from "./servers";
+import { encryptOAuthTokens, loadMcpServers, MCP_SERVERS_KEY, saveRenewedTokens, type McpOAuthTokens, type McpToolSnapshot, type McpTokenStore } from "./servers";
 import { MAX_MCP_READS_PER_CALL, MAX_MCP_WRITES_PER_CALL, mcpTools, MCP_TEXT_MAX } from "./tool";
 
 const { app, owner } = openTestDbs();
@@ -260,5 +260,71 @@ describe("mcp.servers", () => {
   ])("lista fora da forma é erro alto: %s", async (_label, servers) => {
     const ctx = await fixture(`mcp forma ${_label}`, servers);
     await expect(loadMcpServers(ctx.q, secretKey)).rejects.toThrow(/mcp\.servers is malformed/);
+  });
+});
+
+// A renovação do token OAuth ligada ao uso (fatia 3 de 4 do PR #714), com o banco de verdade: a trava
+// da lista e a gravação. Sem banco, os mesmos caminhos estão em `renew.test.ts`.
+describe("renovação do token OAuth, no banco", () => {
+  const TOKEN_ENDPOINT = "https://auth.example.com/token";
+  const withOAuth = (tokens: McpOAuthTokens) => {
+    const { secret: _secret, ...server } = stored();
+    return {
+      ...server,
+      oauth: {
+        issuer: "https://auth.example.com",
+        authorizationEndpoint: "https://auth.example.com/authorize",
+        tokenEndpoint: TOKEN_ENDPOINT,
+        clientId: "cliente-1",
+        resource: "https://mcp.example.com/mcp",
+        scopes: [],
+        tokens: encryptOAuthTokens(tokens, secretKey),
+      },
+    };
+  };
+  const expired = { accessToken: "velho", refreshToken: "R1", expiresAt: "2030-05-10T11:59:00.000Z" };
+  const storeOf = (ctx: FakeContext): McpTokenStore => ({ secretKey, transaction: (fn) => withOrg(app, ctx.organizationId, fn) });
+
+  async function renewing(label: string, tokenReply: () => Response) {
+    const ctx = await fixture(label, [withOAuth(expired)]);
+    const mcp = fakeMcp();
+    const fetch: typeof globalThis.fetch = async (input, init) => (String(input) === TOKEN_ENDPOINT ? tokenReply() : mcp.fetch(input, init));
+    const [server] = await loadMcpServers(ctx.q, secretKey);
+    if (server === undefined) throw new Error("no server");
+    const target = mcpTools(server, { fetch, lookup: fakeLookup() }, storeOf(ctx)).find((item) => item.name === "erp__ver_estoque");
+    if (!target) throw new Error("no tool");
+    const result = await runTool(target, { pedido: "1" }, ctx);
+    return { ctx, mcp, result, recorded: await lastResult(ctx) };
+  }
+
+  it("o vencido é renovado, o novo vai no cabeçalho e fica gravado cifrado na linha", async () => {
+    const reply = () => new Response(JSON.stringify({ access_token: "novo", refresh_token: "R2", expires_in: 3600 }), { headers: { "content-type": "application/json" } });
+    const { ctx, mcp, result } = await renewing("mcp oauth renova", reply);
+    expect(result.ok).toBe(true);
+    expect(mcp.requests.map((request) => request.headers.authorization)).toEqual(["Bearer novo", "Bearer novo", "Bearer novo"]);
+    const [server] = await loadMcpServers(ctx.q, secretKey);
+    expect(server?.oauth?.tokens).toEqual({ accessToken: "novo", refreshToken: "R2", expiresAt: "2030-05-10T13:00:00.000Z" });
+    const row = await ctx.q.one<{ value: unknown }>("select value from settings where key = $1", [MCP_SERVERS_KEY]);
+    expect(JSON.stringify(row?.value)).not.toMatch(/novo|R2/);
+  });
+
+  it("o refresh recusado cai na frase de falha sem mandar o Bearer, e o motivo vai ao tool_result sem token", async () => {
+    const reply = () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: { "content-type": "application/json" } });
+    const { ctx, mcp, result, recorded } = await renewing("mcp oauth recusa", reply);
+    expect(mcp.requests).toHaveLength(0);
+    expect(result.message).toMatch(FAILURE);
+    expect(recorded).toMatchObject({ ok: false, error: expect.stringContaining("invalid_grant") });
+    const events = JSON.stringify(await eventsOf(app, ctx.callId));
+    expect(events).not.toMatch(/velho|R1/);
+  });
+
+  it("duas renovações concorrentes do mesmo token lido: a trava deixa só uma gravar", async () => {
+    const ctx = await fixture("mcp oauth concorrente", [withOAuth(expired)]);
+    const save = (accessToken: string) =>
+      withOrg(app, ctx.organizationId, (q) => saveRenewedTokens(q, secretKey, { slug: "erp", url: "https://mcp.example.com/mcp" }, expired, { accessToken, refreshToken: `R-${accessToken}` }, t0));
+    const saved = await Promise.all([save("a"), save("b")]);
+    expect(saved.filter(Boolean)).toHaveLength(1);
+    const winner = saved[0] ? "a" : "b";
+    expect((await loadMcpServers(ctx.q, secretKey))[0]?.oauth?.tokens).toEqual({ accessToken: winner, refreshToken: `R-${winner}` });
   });
 });
