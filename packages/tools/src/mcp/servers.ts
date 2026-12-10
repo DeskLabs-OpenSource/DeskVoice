@@ -1,6 +1,6 @@
 import { decryptSecret, encryptSecret, type OrgQuery } from "@deskvoice/core";
 import { z } from "zod";
-import { MCP_OAUTH_MAX_SCOPES, tokenExpired } from "./oauth";
+import { MCP_OAUTH_MAX_SCOPES } from "./oauth";
 import { WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_MIN_TIMEOUT_SECONDS } from "../connectors/webhook-timeout";
 import { readSetting } from "../settings";
 
@@ -83,8 +83,6 @@ export interface RegisteredMcpServer extends Omit<z.infer<typeof storedServer>, 
   /** Já decifrado: o valor do cabeçalho `headerName`. Com OAuth, é `Bearer <token>`. */
   secret?: string;
   oauth?: RegisteredOAuth;
-  /** `true` quando o token guardado já venceu: a tela oferece reconectar antes de a ligação descobrir. */
-  oauthExpired?: boolean;
 }
 
 const storedTokens = z.object({
@@ -124,7 +122,6 @@ export async function loadMcpServers(q: OrgQuery, secretKey: Buffer): Promise<Re
       secret: bearer ?? secret,
       headerName: bearer === undefined ? server.headerName : MCP_DEFAULT_HEADER,
       oauth: { ...metadata, ...(read !== undefined && { tokens: read }) },
-      ...(read !== undefined && { oauthExpired: tokenExpired(read) }),
     };
   });
 }

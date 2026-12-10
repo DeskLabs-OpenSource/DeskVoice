@@ -17,6 +17,7 @@ import {
   exchangeCode,
   MCP_OAUTH_MAX_SCOPES,
   registerClient,
+  tokenExpired,
   type OAuthServerMetadata,
   type OAuthTokens,
 } from "@deskvoice/tools/mcp-oauth";
@@ -236,11 +237,13 @@ export interface McpOAuthView {
   canRegister: boolean;
 }
 
-export function oauthView(server: { oauth?: { issuer: string; scopes: string[]; tokens?: OAuthTokens; registrationEndpoint?: string }; oauthExpired?: boolean }): McpOAuthView | undefined {
+/** O vencimento é medido com o relógio da instalação (`deps.clock.now()`), nunca com o da máquina. */
+export function oauthView(server: { oauth?: { issuer: string; scopes: string[]; tokens?: OAuthTokens; registrationEndpoint?: string } }, now: Date): McpOAuthView | undefined {
   if (server.oauth === undefined) return undefined;
+  const tokens = server.oauth.tokens;
   return {
-    connected: server.oauth.tokens?.accessToken !== undefined,
-    expired: server.oauthExpired === true,
+    connected: tokens?.accessToken !== undefined,
+    expired: tokens !== undefined && tokenExpired(tokens, now),
     issuer: server.oauth.issuer,
     scopes: server.oauth.scopes,
     canRegister: server.oauth.registrationEndpoint !== undefined,

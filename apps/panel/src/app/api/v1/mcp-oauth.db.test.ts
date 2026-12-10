@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { fakeMcp } from "../../../../../../packages/tools/test/mcp-server";
 import { fakeOAuth, OAUTH_CLIENT_ID, OAUTH_RESOURCE, type FakeOAuth } from "../../../../../../packages/tools/test/oauth-server";
 import { call, createOrganization, createUser, startPanel } from "../../../../test/kit";
+import { oauthView } from "../../../server/mcp-oauth";
 import { GET as callback } from "./mcp-oauth/callback/route";
 import { GET as list } from "./mcp-servers/route";
 import { DELETE as remove, PUT as save } from "./mcp-servers/[slug]/route";
@@ -111,7 +112,8 @@ describe("concluir o fluxo", () => {
     expect(server?.oauth?.tokens).toMatchObject({ accessToken: "tok-de-acesso", refreshToken: "tok-de-renovacao" });
     expect(server?.oauth?.issuer).toBe("https://auth.example.com");
     expect(server?.secret).toBe("Bearer tok-de-acesso");
-    expect(server?.oauthExpired).toBe(false);
+    // O vencimento conta pelo relógio da instalação, que é o mesmo que calculou o `expiresAt`.
+    expect(server === undefined ? undefined : oauthView(server, panel.deps.clock.now())?.expired).toBe(false);
   });
 
   it("o mesmo estado não troca um segundo código", async () => {
