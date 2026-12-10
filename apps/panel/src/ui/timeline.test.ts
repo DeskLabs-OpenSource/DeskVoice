@@ -427,4 +427,69 @@ describe("linha do tempo", () => {
     for (const dict of [ptBR, enTimeline, esTimeline]) expect(dict.events.tool_cancelled).toContain("{tool}");
     expect(new Set([ptBR, enTimeline, esTimeline].map((dict) => dict.events.tool_cancelled)).size).toBe(3);
   });
+
+  it("a ferramenta de fora mostra quem respondeu e quanto levou: o número que diz a espera de quem liga", () => {
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [
+          { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__consultar_pedido", args: { omitted: "personal_text" } } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:02.000Z", payload: { name: "erp__consultar_pedido", ok: true, message: "O servidor respondeu.", server: "erp", durationMs: 41000, serverMs: 1400 } },
+        ],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain("Respondeu o servidor erp em 1,4 s");
+    expect(html).not.toContain(ptBR.events.unknown);
+    for (const dict of [ptBR, enTimeline, esTimeline]) {
+      expect(dict.events.tool_remote).toContain("{server}");
+      expect(dict.events.tool_remote).toContain("{seconds}");
+    }
+    expect(new Set([ptBR, enTimeline, esTimeline].map((dict) => dict.events.tool_remote)).size).toBe(3);
+  });
+
+  it("a ferramenta do produto não ganha linha de servidor: sem os dois campos, a linha do tempo não inventa número", () => {
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [
+          { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "end_call", args: { reason: "a pessoa se despediu" } } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:01.000Z", payload: { name: "end_call", ok: true, message: "Ligação encerrada." } },
+        ],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain(ptBR.names.end_call);
+    expect(html).not.toContain("Respondeu o servidor");
+  });
+
+  it("a ferramenta de fora com a aprovação negada não ganha linha de servidor: ele não foi chamado", () => {
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [
+          { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__abrir_chamado", args: { omitted: "personal_text" } } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:40.000Z", payload: { name: "erp__abrir_chamado", ok: false, message: "O responsável negou.", budget: "mcp:erp", server: "erp", durationMs: 40000 } },
+        ],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain("O responsável negou.");
+    expect(html).not.toContain("Respondeu o servidor");
+  });
+
+  it("a ferramenta de fora que estourou o prazo não ganha linha de servidor: ele não respondeu", () => {
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [
+          { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__consultar_pedido", args: { omitted: "personal_text" } } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:10.000Z", payload: { name: "erp__consultar_pedido", ok: false, outcome: "unknown", message: "A integração não respondeu a tempo.", spent: true, budget: "mcp:erp", server: "erp", durationMs: 10000 } },
+        ],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain("A integração não respondeu a tempo.");
+    expect(html).not.toContain("Respondeu o servidor");
+  });
 });
