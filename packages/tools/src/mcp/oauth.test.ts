@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { fakeLookup } from "../../test/helpers";
 import { OAUTH_CLIENT_ID, OAUTH_ISSUER, OAUTH_REDIRECT, OAUTH_RESOURCE, fakeOAuth } from "../../test/oauth-server";
-import { UnsafeDestinationError } from "../net/safe-fetch";
+import { SafeFetchRedirectError, UnsafeDestinationError } from "../net/safe-fetch";
 import {
   McpOAuthError,
   MCP_OAUTH_MAX_SCOPES,
@@ -192,6 +192,75 @@ describe("troca e renovação", () => {
     const lookup = fakeLookup({ "mcp.example.com": ["10.0.0.5"] });
     await expect(discoverProtectedResource(OAUTH_RESOURCE, { fetch: fake.fetch, lookup, timeoutMs: 2000 })).rejects.toBeInstanceOf(UnsafeDestinationError);
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+describe("quem publicou os metadados", () => {
+  it.each(["issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint"])("recusa %s sem https", async (field) => {
+    const fake = fakeOAuth({ serverPatch: { [field]: `http://auth.example.com/${field}` } });
+    await expect(discoverAuthorizationServer(OAUTH_ISSUER, net(fake))).rejects.toThrow(`expected shape (${field})`);
+  });
+
+  it("recusa o `resource` sem https", async () => {
+    const fake = fakeOAuth({ resourcePatch: { resource: "http://mcp.example.com/mcp" } });
+    await expect(discoverProtectedResource(OAUTH_RESOURCE, net(fake))).rejects.toThrow("expected shape (resource)");
+  });
+
+  it.each([
+    ["outra origem", "https://outro.example.com/mcp"],
+    ["caminho que não cobre o do servidor", "https://mcp.example.com/outro"],
+    ["prefixo que não fecha um segmento", "https://mcp.example.com/mc"],
+  ])("recusa o `resource` de %s, sem pedido seguinte", async (_case, resource) => {
+    const fake = fakeOAuth({ resourcePatch: { resource } });
+    await expect(discoverAuthorization(OAUTH_RESOURCE, net(fake))).rejects.toMatchObject({ name: "McpOAuthError", code: "resource_mismatch" });
+    expect(fake.requests.map((request) => request.url)).toEqual([wellKnownUrl(OAUTH_RESOURCE, "oauth-protected-resource")]);
+  });
+
+  it("recusa o `resource` alheio também quando o metadado veio do 401", async () => {
+    const fake = fakeOAuth({ resourcePatch: { resource: "https://outro.example.com/mcp" }, metadataOnlyInHeader: true });
+    await expect(discoverAuthorization(OAUTH_RESOURCE, net(fake))).rejects.toMatchObject({ code: "resource_mismatch" });
+    expect(fake.requests.some((request) => request.url.startsWith(OAUTH_ISSUER))).toBe(false);
+  });
+
+  it("recusa o `resource_metadata` do 401 fora da origem do servidor, antes de pedi-lo", async () => {
+    const fake = fakeOAuth({ metadataOnlyInHeader: true });
+    const elsewhere = "https://outro.example.com/.well-known/oauth-protected-resource/mcp";
+    const announcing = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await fake.fetch(input, init);
+      if (response.status !== 401) return response;
+      return new Response("", { status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${elsewhere}"` } });
+    }) as typeof fetch;
+    await expect(discoverProtectedResource(OAUTH_RESOURCE, net({ fetch: announcing }))).rejects.toMatchObject({ name: "McpOAuthError", code: "resource_metadata_origin" });
+    expect(fake.requests.map((request) => request.url)).not.toContain(elsewhere);
+  });
+
+  it("aceita o `resource` que cobre o caminho do servidor", async () => {
+    const fake = fakeOAuth({ resourcePatch: { resource: "https://mcp.example.com/" } });
+    await expect(discoverProtectedResource(OAUTH_RESOURCE, net(fake))).resolves.toMatchObject({ resource: "https://mcp.example.com/" });
+  });
+
+  it.each([
+    ["RFC 8414", false],
+    ["OpenID Discovery", true],
+  ])("recusa o `issuer` diferente do consultado (%s)", async (_case, oidcOnly) => {
+    const fake = fakeOAuth({ serverPatch: { issuer: "https://outro.example.com" }, oidcOnly });
+    await expect(discoverAuthorizationServer(OAUTH_ISSUER, net(fake))).rejects.toMatchObject({ name: "McpOAuthError", code: "issuer_mismatch" });
+  });
+
+  it("não segue redirecionamento, nem no metadado nem no token", async () => {
+    const fake = fakeOAuth();
+    const elsewhere = "https://outro.example.com/metadado";
+    const redirecting = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === wellKnownUrl(OAUTH_RESOURCE, "oauth-protected-resource") || url === `${OAUTH_ISSUER}/token`) {
+        return new Response("", { status: 302, headers: { location: elsewhere } });
+      }
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+    await expect(discoverProtectedResource(OAUTH_RESOURCE, net({ fetch: redirecting }))).rejects.toBeInstanceOf(SafeFetchRedirectError);
+    const server = await discoverAuthorizationServer(OAUTH_ISSUER, net({ fetch: redirecting }));
+    await expect(refreshAccessToken(server, { clientId: "c", refreshToken: "r", resource: OAUTH_RESOURCE }, net({ fetch: redirecting }))).rejects.toBeInstanceOf(SafeFetchRedirectError);
+    expect(fake.requests.map((request) => request.url)).not.toContain(elsewhere);
   });
 });
 

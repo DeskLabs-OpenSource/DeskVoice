@@ -27,14 +27,18 @@ export class McpOAuthError extends Error {
   override name = "McpOAuthError";
   constructor(
     message: string,
-    /** O `error` que o servidor devolveu, quando veio: nunca o corpo inteiro, nunca um token. */
+    /**
+     * O `error` que o servidor devolveu, quando veio (nunca o corpo inteiro, nunca um token), ou o motivo
+     * da recusa local: `resource_mismatch`, `resource_metadata_origin` e `issuer_mismatch`.
+     */
     readonly code?: string,
   ) {
     super(message);
   }
 }
 
-const url = z.url({ protocol: /^https?$/ });
+// Metadado e endpoint de autorização só por https (OAuth 2.1, RFC 8414 e RFC 9728).
+const url = z.url({ protocol: /^https$/ });
 
 const resourceMetadata = z.object({
   resource: url,
@@ -135,10 +139,7 @@ function parseJson<T>(body: string, schema: z.ZodType<T>, what: string): T {
 export async function discoverProtectedResource(resourceUrl: string, net: OAuthNet = {}): Promise<ProtectedResource> {
   const wellKnown = wellKnownUrl(resourceUrl, "oauth-protected-resource");
   const direct = await getJson(wellKnown, net, "protected resource metadata");
-  if (direct.status === 200) {
-    const parsed = parseJson(direct.body, resourceMetadata, "protected resource metadata");
-    return { resource: parsed.resource, authorizationServers: parsed.authorization_servers, scopesSupported: parsed.scopes_supported ?? [] };
-  }
+  if (direct.status === 200) return protectedResourceFor(resourceUrl, direct.body);
   if (direct.status !== 404 && direct.status !== 401) throw new McpOAuthError(`protected resource metadata answered HTTP ${direct.status}`);
   // Sem metadado publicado: o 401 do MCP diz onde ele está. O pedido em si é recusado de propósito,
   // porque o cliente ainda não tem token.
@@ -156,9 +157,26 @@ export async function discoverProtectedResource(resourceUrl: string, net: OAuthN
   });
   const announced = resourceMetadataFromHeader(probe.headers?.["www-authenticate"]);
   if (probe.status !== 401 || announced === undefined) throw new McpOAuthError(`the MCP server did not publish authorization metadata (HTTP ${probe.status})`);
+  // O 401 só aponta para metadado na origem do próprio servidor cadastrado.
+  if (!URL.canParse(announced) || new URL(announced).origin !== new URL(resourceUrl).origin) {
+    throw new McpOAuthError(`the MCP server announced resource metadata outside its origin (${announced})`, "resource_metadata_origin");
+  }
   const fromHeader = await getJson(announced, net, "protected resource metadata");
   if (fromHeader.status !== 200) throw new McpOAuthError(`protected resource metadata answered HTTP ${fromHeader.status}`);
-  const parsed = parseJson(fromHeader.body, resourceMetadata, "protected resource metadata");
+  return protectedResourceFor(resourceUrl, fromHeader.body);
+}
+
+/**
+ * O metadado só vale se descreve o servidor cadastrado (RFC 9728 §3.3): mesma origem, e o caminho do
+ * servidor dentro do caminho do `resource`, segmento a segmento.
+ */
+function protectedResourceFor(resourceUrl: string, body: string): ProtectedResource {
+  const parsed = parseJson(body, resourceMetadata, "protected resource metadata");
+  const resource = new URL(parsed.resource);
+  const server = new URL(resourceUrl);
+  const prefix = resource.pathname.replace(/\/+$/, "");
+  const covers = resource.origin === server.origin && (server.pathname === prefix || server.pathname.startsWith(`${prefix}/`));
+  if (!covers) throw new McpOAuthError(`protected resource metadata describes ${parsed.resource}, not ${resourceUrl}`, "resource_mismatch");
   return { resource: parsed.resource, authorizationServers: parsed.authorization_servers, scopesSupported: parsed.scopes_supported ?? [] };
 }
 
@@ -170,6 +188,8 @@ export async function discoverAuthorizationServer(issuer: string, net: OAuthNet 
     if (response.status === 404) continue;
     if (response.status !== 200) throw new McpOAuthError(`authorization server metadata answered HTTP ${response.status}`);
     const parsed = parseJson(response.body, authorizationServer, "authorization server metadata");
+    // RFC 8414 §3.3 (e OpenID Discovery §4.3): o `issuer` publicado é idêntico ao consultado.
+    if (parsed.issuer !== issuer) throw new McpOAuthError(`authorization server metadata names issuer ${parsed.issuer}, not ${issuer}`, "issuer_mismatch");
     return {
       issuer: parsed.issuer,
       authorizationEndpoint: parsed.authorization_endpoint,

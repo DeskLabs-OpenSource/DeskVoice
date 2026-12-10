@@ -29,6 +29,10 @@ export interface FakeOAuthOptions {
   issueRefresh?: boolean;
   /** Recusa a renovação com `invalid_grant`. */
   refreshFails?: boolean;
+  /** Campos trocados no metadado do recurso protegido. */
+  resourcePatch?: Record<string, unknown>;
+  /** Campos trocados no metadado do servidor de autorização. */
+  serverPatch?: Record<string, unknown>;
 }
 
 export interface SeenOAuthRequest {
@@ -55,6 +59,7 @@ export function fakeOAuth(options: FakeOAuthOptions = {}): FakeOAuth {
     resource: OAUTH_RESOURCE,
     authorization_servers: [OAUTH_ISSUER],
     scopes_supported: ["mcp:read", "mcp:write"],
+    ...options.resourcePatch,
   };
   const serverMetadata = {
     issuer: OAUTH_ISSUER,
@@ -62,6 +67,7 @@ export function fakeOAuth(options: FakeOAuthOptions = {}): FakeOAuth {
     token_endpoint: `${OAUTH_ISSUER}/token`,
     scopes_supported: ["mcp:read", "mcp:write"],
     ...(options.noRegistration !== true && { registration_endpoint: `${OAUTH_ISSUER}/register` }),
+    ...options.serverPatch,
   };
 
   state.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
