@@ -48,6 +48,7 @@ const mcp: McpDictionary = {
   inUseBody: "These tools stop counting and leave the agents that use them: {tools}. Agents: {agents}.",
   inUseYes: "Save and remove from agents",
   secretOAuth: "With the OAuth connection, the server uses its access. Typing a secret replaces the connection with the secret.",
+  oauthRequired: "The server asks for an OAuth login before showing its tools. Save it as it is, without tools, connect it with the Connect with OAuth button in the list, and then use Look up again.",
   oauthConnect: "Connect with OAuth",
   oauthReconnect: "Reconnect",
   oauthConnected: "Connected by OAuth at {issuer}",
@@ -55,7 +56,8 @@ const mcp: McpDictionary = {
   oauthExpired: "The OAuth connection expired and cannot be renewed. Reconnect the server for its tools to work again.",
   oauthSupport: "The support session does not connect servers: the connection would stay valid after it ends. Ask an owner or administrator on the team.",
   oauthBackConnected: "The {label} server was connected by OAuth.",
-  oauthBackConnectedUnknown: "The server was connected by OAuth.",
+  oauthBackUnconfirmed: "The OAuth connection could not be confirmed: the server does not show as connected in the list. Check the server below and connect it again if needed.",
+  oauthBackLookTools: "To bring in its tools, click Edit and then Look up again.",
   oauthBack: {
     invalid_state: "The authorization expired or had already been used, and nothing was connected. Connect again.",
     session_mismatch: "The authorization came back to another panel account, and nothing was connected. Sign in with the account that started it and connect again.",

@@ -449,4 +449,6 @@ export interface McpLookup {
   incomplete: boolean;
   /** Só na busca de novo: o que mudou por ferramenta. */
   changes?: Array<{ name: string; change: "new" | "changed" | "gone" | "same" }>;
+  /** O servidor pede login OAuth antes de listar: a lista vem vazia, e ele é conectado depois de gravado. */
+  oauthRequired?: boolean;
 }

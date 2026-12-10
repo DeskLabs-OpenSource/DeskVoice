@@ -72,9 +72,13 @@ Use quando o servidor pede login OAuth em vez de uma chave fixa. Cada servidor d
 de autorizar, ele volta para **Configurações → Integrações** com a confirmação "O servidor … foi
 conectado por OAuth". Se algo falhar, a tela diz o que aconteceu e nada é conectado.
 
-**O servidor precisa estar cadastrado antes.** O cadastro busca as ferramentas sem login: um
-servidor que recusa a lista de ferramentas a quem não autorizou ainda não passa da busca, e por isso
-ainda não chega ao botão.
+**O servidor que pede login já na lista de ferramentas.** Cadastre-o sem segredo. Se ele responde
+à busca com 401 e o cabeçalho `WWW-Authenticate: Bearer`, a tela diz que ele pede login OAuth antes
+de mostrar as ferramentas, e ele pode ser salvo assim, sem ferramentas. Depois de salvo, clique em
+**Conectar com OAuth** na lista. Na volta, a confirmação pede o passo seguinte: clique em **Editar** e
+em **Buscar de novo**, que agora busca com o acesso do OAuth, marque as ferramentas e salve. Com um
+segredo digitado, o mesmo 401 continua sendo recusa: o segredo foi recusado. Um 401 sem o desafio
+`Bearer` também continua sendo recusa.
 
 O que o servidor precisa oferecer, tudo por **https**:
 
@@ -101,10 +105,11 @@ Regras da conexão:
 - Descadastrar o servidor apaga o acesso guardado junto.
 
 **Quando o acesso vence.** O acesso tem validade definida pelo servidor de autorização. Se ele
-mandou um código de renovação, o DeskVoice renova o acesso sozinho na hora de usar, tanto na ligação
-quanto em **Buscar de novo**, e guarda o novo cifrado. Sem código de renovação, a tela avisa que a
-conexão venceu e não pode ser renovada, e as ferramentas do servidor falham até você clicar em
-**Reconectar**. Se a renovação for recusada, **Buscar de novo** diz que é preciso reconectar.
+mandou um código de renovação, o DeskVoice renova o acesso sozinho na hora de usar, na ligação, em
+**Buscar de novo** e ao salvar a edição do servidor, e guarda o novo cifrado. Sem código de
+renovação, a tela avisa que a conexão venceu e não pode ser renovada, e as ferramentas do servidor
+falham até você clicar em **Reconectar**. Se a renovação for recusada, **Buscar de novo** e **Salvar servidor** dizem que é
+preciso reconectar.
 
 ## Limites
 

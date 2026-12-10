@@ -1,6 +1,6 @@
 import { ApiError, handle, notFound } from "../../../../../server/context";
 import { dropPendingOAuth } from "../../../../../server/mcp-oauth";
-import { MCP_SLUG, deleteBody, lookTools, refuseTaken, removeServer, saveBody, saveServer, storedServer, type Looked } from "../../../../../server/mcp-servers";
+import { MCP_SLUG, deleteBody, lookTools, refuseTaken, removeServer, saveBody, saveServer, storedServer, usableServer, type Looked } from "../../../../../server/mcp-servers";
 
 const slugOf = (params: Record<string, string>): string => {
   const slug = params.slug ?? "";
@@ -12,8 +12,8 @@ const slugOf = (params: Record<string, string>): string => {
  * Grava o servidor com o retrato e as marcas. A busca no servidor vem antes, fora da transação, e a
  * impressão digital de cada ferramenta da tela tem de bater com ela. Endereço novo sem segredo novo
  * fica sem segredo: o antigo nunca vai a outro destino. O pedido de criação (`create`) com um `slug`
- * que já existe é recusado com 409 antes da busca, e nada muda. A sessão de suporte não grava: é uma
- * credencial que sobrevive a ela.
+ * que já existe é recusado com 409 antes da busca, e nada muda. Com OAuth, o token vencido é renovado antes
+ * da busca, como no `refresh`. A sessão de suporte não grava: é uma credencial que sobrevive a ela.
  */
 const looked = new WeakMap<object, Looked>();
 export const PUT = handle(
@@ -25,7 +25,9 @@ export const PUT = handle(
       const slug = slugOf(params);
       const previous = await storedServer(deps, session, slug);
       refuseTaken(body.create, previous);
-      const secret = body.secret ?? (previous?.url === body.url ? previous.secret : undefined);
+      // O segredo guardado só vale no mesmo endereço; com OAuth, o token vencido é renovado aqui, fora da transação.
+      const kept = body.secret === undefined && previous?.url === body.url ? await usableServer(deps, session, previous) : undefined;
+      const secret = body.secret ?? kept?.secret;
       const list = await lookTools(deps, {
         slug,
         url: body.url,

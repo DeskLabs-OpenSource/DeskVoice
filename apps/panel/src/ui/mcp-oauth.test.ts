@@ -5,7 +5,7 @@ import en from "../i18n/en/mcp";
 import es from "../i18n/es/mcp";
 import { LocaleProvider } from "../i18n/provider";
 import ptBR from "../i18n/pt-BR/mcp";
-import { McpOAuthConnect, McpOAuthReturnNotice, oauthState, readOAuthReturn, type McpOAuthReturn } from "./mcp-oauth";
+import { McpNoTools, McpOAuthConnect, McpOAuthReturnNotice, oauthState, readOAuthReturn, type McpOAuthReturn } from "./mcp-oauth";
 import type { McpServer } from "./types";
 
 const LOCALES = [["pt-BR", ptBR], ["en", en], ["es", es]] as const;
@@ -31,8 +31,13 @@ const fill = (template: string, values: Record<string, string>): string => templ
 const text = (html: string): string => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 const connectHtml = (locale: "pt-BR" | "en" | "es", server: McpServer, support = false): string =>
   renderToStaticMarkup(createElement(LocaleProvider, { locale, children: createElement(McpOAuthConnect, { server, support, busy: false, onConnect: () => undefined }) }));
-const backText = (locale: "pt-BR" | "en" | "es", back: McpOAuthReturn): string =>
-  text(renderToStaticMarkup(createElement(LocaleProvider, { locale, children: createElement(McpOAuthReturnNotice, { back, servers: [connected] }) })));
+const withTool: McpServer = {
+  ...connected,
+  tools: [{ name: "consultar", description: "", inputSchema: {}, fingerprint: "f".repeat(64), allowed: true, writes: false, needsApproval: false, supported: true }],
+};
+/** `servers: null`: a lista ainda não chegou. */
+const backText = (locale: "pt-BR" | "en" | "es", back: McpOAuthReturn, servers: McpServer[] | null = [withTool]): string =>
+  text(renderToStaticMarkup(createElement(LocaleProvider, { locale, children: createElement(McpOAuthReturnNotice, { back, servers: servers ?? undefined }) })));
 
 describe("o botão do OAuth em cada estado", () => {
   it("sem conexão: Conectar com OAuth, sem aviso de vencido", () => {
@@ -93,12 +98,35 @@ describe("a volta do OAuth", () => {
     expect(readOAuthReturn("https://painel.example.com/settings/integrations?mcp=outro&motivo=x")).toBeNull();
   });
 
-  it("a confirmação nomeia o servidor da lista; slug desconhecido não vira texto na tela", () => {
+  it("a confirmação nomeia o servidor da lista; slug desconhecido não confirma nem vira texto na tela", () => {
     for (const [locale, t] of LOCALES) {
-      expect(backText(locale, { connected: true, slug: "erp" })).toContain(fill(t.oauthBackConnected, { label: "ERP da loja" }));
+      const shown = backText(locale, { connected: true, slug: "erp" });
+      expect(shown).toContain(fill(t.oauthBackConnected, { label: "ERP da loja" }));
+      expect(shown).not.toContain(t.oauthBackUnconfirmed);
       const spoofed = backText(locale, { connected: true, slug: "<b>golpe</b>" });
-      expect(spoofed).toContain(t.oauthBackConnectedUnknown);
+      expect(spoofed).toContain(t.oauthBackUnconfirmed);
+      expect(spoofed).not.toContain(fill(t.oauthBackConnected, { label: "ERP da loja" }));
       expect(spoofed).not.toContain("golpe");
+    }
+  });
+
+  it("a confirmação só aparece se o servidor da lista está conectado; antes da lista, nada", () => {
+    for (const [locale, t] of LOCALES) {
+      for (const server of [base, { ...base, oauth: { ...oauth, connected: false } }]) {
+        const shown = backText(locale, { connected: true, slug: "erp" }, [server]);
+        expect(shown).toContain(t.oauthBackUnconfirmed);
+        expect(shown).not.toContain(fill(t.oauthBackConnected, { label: "ERP da loja" }));
+      }
+      expect(backText(locale, { connected: true, slug: "erp" }, null).trim()).toBe("");
+      // A falha não depende da lista.
+      expect(backText(locale, { connected: false, reason: "access_denied" }, null)).toContain(t.oauthBack.access_denied);
+    }
+  });
+
+  it("conectado sem ferramentas no retrato: a confirmação diz para buscar de novo", () => {
+    for (const [locale, t] of LOCALES) {
+      expect(backText(locale, { connected: true, slug: "erp" }, [connected])).toContain(t.oauthBackLookTools);
+      expect(backText(locale, { connected: true, slug: "erp" }, [withTool])).not.toContain(t.oauthBackLookTools);
     }
   });
 
@@ -141,6 +169,20 @@ describe("a volta do OAuth", () => {
         expect(shown).toContain(t.oauthBackUnknown);
         if (reason !== "") expect(shown).not.toContain(reason);
       }
+    }
+  });
+});
+
+describe("a busca sem ferramentas", () => {
+  const noToolsText = (locale: "pt-BR" | "en" | "es", oauthRequired: boolean): string =>
+    text(renderToStaticMarkup(createElement(LocaleProvider, { locale, children: createElement(McpNoTools, { oauthRequired }) })));
+
+  it("o servidor que pede OAuth diz para salvar, conectar e buscar de novo, e não que não oferece ferramentas", () => {
+    for (const [locale, t] of LOCALES) {
+      expect(noToolsText(locale, true)).toContain(t.oauthRequired);
+      expect(noToolsText(locale, true)).not.toContain(t.toolsNone);
+      expect(noToolsText(locale, false)).toContain(t.toolsNone);
+      expect(noToolsText(locale, false)).not.toContain(t.oauthRequired);
     }
   });
 });

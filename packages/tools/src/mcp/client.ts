@@ -53,8 +53,17 @@ export class McpProtocolError extends Error {
 /** O servidor respondeu com HTTP de erro. */
 export class McpHttpError extends Error {
   override name = "McpHttpError";
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    /** O `WWW-Authenticate` da resposta, quando veio. */
+    readonly wwwAuthenticate?: string,
+  ) {
     super(`MCP server answered HTTP ${status}`);
+  }
+
+  /** 401 com um desafio `Bearer`: o servidor pede login OAuth (a autorização da especificação MCP). */
+  get asksForOAuth(): boolean {
+    return this.status === 401 && /(?:^|,)\s*Bearer(?:\s|,|$)/i.test(this.wwwAuthenticate ?? "");
   }
 }
 
@@ -174,7 +183,7 @@ class Session {
           timeoutMs: this.remainingMs(),
           ...(maxBytes !== undefined && { maxBytes }),
           redirect: "error",
-          responseHeaders: ["content-type", "mcp-session-id"],
+          responseHeaders: ["content-type", "mcp-session-id", "www-authenticate"],
           ...(id !== undefined && { stopWhen: (body: string) => looksLikeSse(body) && findSseResponse(body, id, false) !== undefined }),
         },
       );
@@ -188,7 +197,7 @@ class Session {
   async request(method: string, params: Record<string, unknown>, maxBytes?: number): Promise<{ result: Record<string, unknown>; bytes: number; sessionId?: string }> {
     const id = this.nextId++;
     const response = await this.post({ id, method, params }, maxBytes, id);
-    if (!response.ok) throw new McpHttpError(response.status);
+    if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"]);
     // Nunca se lê JSON pela metade.
     if (response.truncated) throw new McpProtocolError(`MCP response to ${method} is larger than the limit`);
     const sse = (response.headers?.["content-type"] ?? "").toLowerCase().startsWith("text/event-stream");
@@ -224,7 +233,7 @@ class Session {
     this.sessionId = sessionId;
     this.protocolVersion = init.data.protocolVersion;
     const response = await this.post({ method: "notifications/initialized" }, undefined, undefined);
-    if (!response.ok) throw new McpHttpError(response.status);
+    if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"]);
   }
 }
 

@@ -53,12 +53,29 @@ export function McpOAuthConnect({ server, support, busy, onConnect }: { server: 
   );
 }
 
-/** A confirmação ou a falha da volta do OAuth. O motivo de fora nunca aparece: só a frase do dicionário. */
-export function McpOAuthReturnNotice({ back, servers }: { back: McpOAuthReturn; servers: McpServer[] }) {
+/** A busca sem ferramentas: o servidor não oferece nenhuma, ou pede login OAuth antes de listar. */
+export function McpNoTools({ oauthRequired }: { oauthRequired: boolean }) {
+  const t = useDict(ptBR, en, es);
+  return oauthRequired ? <Notice tone="warn">{t.oauthRequired}</Notice> : <p className="text-muted">{t.toolsNone}</p>;
+}
+
+/**
+ * A confirmação ou a falha da volta do OAuth. O motivo de fora nunca aparece: só a frase do dicionário. A
+ * confirmação só vale se a lista mostra o servidor conectado; antes de a lista chegar, nada aparece. O servidor
+ * conectado sem ferramentas no retrato ganha o passo seguinte: buscar de novo.
+ */
+export function McpOAuthReturnNotice({ back, servers }: { back: McpOAuthReturn; servers: McpServer[] | undefined }) {
   const t = useDict(ptBR, en, es);
   if (back.connected) {
-    const label = servers.find((server) => server.slug === back.slug)?.label;
-    return <Notice tone="ok">{label === undefined ? t.oauthBackConnectedUnknown : fill(t.oauthBackConnected, { label })}</Notice>;
+    if (servers === undefined) return null;
+    const server = servers.find((item) => item.slug === back.slug);
+    if (server?.oauth?.connected !== true) return <Notice tone="warn">{t.oauthBackUnconfirmed}</Notice>;
+    return (
+      <Notice tone="ok">
+        {fill(t.oauthBackConnected, { label: server.label })}
+        {server.tools.length === 0 ? ` ${t.oauthBackLookTools}` : null}
+      </Notice>
+    );
   }
   return <Notice tone="fail">{Object.hasOwn(t.oauthBack, back.reason) ? t.oauthBack[back.reason as keyof typeof t.oauthBack] : t.oauthBackUnknown}</Notice>;
 }
