@@ -49,7 +49,7 @@ describe("runTool", () => {
     expect(finished).toMatchObject({ kind: "tool_result", payload: { name: "remote_medido", ok: true, server: "erp", durationMs: 7 } });
   });
 
-  it("sem a medida da ferramenta, o tempo do servidor de fora é o tempo total da chamada", async () => {
+  it("sem a medida da ferramenta, nenhum tempo é gravado: o tempo total contaria a espera da aprovação", async () => {
     const remote = defineTool({
       name: "remote_sem_medida",
       description: "Ferramenta de teste",
@@ -62,9 +62,8 @@ describe("runTool", () => {
     });
     expect((await runTool(remote, {}, ctx)).ok).toBe(true);
     const [, finished] = await lastTwo();
-    const payload = finished?.payload as { durationMs?: number } | undefined;
-    expect(payload).toMatchObject({ name: "remote_sem_medida", server: "erp" });
-    expect(payload?.durationMs).toBeGreaterThanOrEqual(25);
+    expect(finished?.payload).toMatchObject({ name: "remote_sem_medida", server: "erp" });
+    expect(finished?.payload).not.toHaveProperty("durationMs");
   });
 
   it("devolve ok: false explicando o que corrigir quando a entrada é inválida, sem executar nem lançar", async () => {

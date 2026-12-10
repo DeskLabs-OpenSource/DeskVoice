@@ -462,4 +462,19 @@ describe("linha do tempo", () => {
     expect(html).toContain(ptBR.names.end_call);
     expect(html).not.toContain("Respondeu o servidor");
   });
+
+  it("a ferramenta de fora com a aprovação negada não ganha linha de servidor: ele não foi chamado", () => {
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [
+          { id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "erp__abrir_chamado", args: { omitted: "personal_text" } } },
+          { id: "2", kind: "tool_result", at: "2026-12-09T12:00:40.000Z", payload: { name: "erp__abrir_chamado", ok: false, message: "O responsável negou.", budget: "mcp:erp", server: "erp" } },
+        ],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain("O responsável negou.");
+    expect(html).not.toContain("Respondeu o servidor");
+  });
 });

@@ -87,9 +87,8 @@ export interface ToolResult {
   outcome?: "unknown";
   /**
    * Quanto o servidor de fora levou para responder, medido por quem fala com ele (o MCP), sem contar a
-   * espera da aprovação humana. Com este número, o `tool_result` grava ele em `durationMs`, e não o
-   * tempo total da chamada: a aprovação espera dentro do `run`, e não é o servidor de fora que gasta
-   * esse tempo. Sem ele, a reserva é o tempo total da chamada.
+   * espera da aprovação humana. O `tool_result` grava este número em `durationMs`. Sem ele, o servidor
+   * não chegou a responder (aprovação negada, teto, erro antes da resposta) e nenhum tempo é gravado.
    */
   serverMs?: number;
 }
@@ -129,7 +128,8 @@ export interface Tool<Input = unknown> {
   budget?: { key: string; max: number };
   /**
    * Quem responde por ela do lado de fora (o `slug` do servidor MCP). Com ele, o `tool_result` grava
-   * `server` e `durationMs`, para a linha do tempo mostrar quem respondeu e quanto demorou.
+   * `server`, e `durationMs` quando o `run` devolve `serverMs`, para a linha do tempo mostrar quem
+   * respondeu e quanto demorou.
    */
   server?: string;
   run(input: Input, ctx: ToolContext): Promise<ToolResult>;
