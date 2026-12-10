@@ -31,6 +31,42 @@ describe("runTool", () => {
     ]);
   });
 
+  it("grava o tempo do servidor de fora, e não o tempo total da chamada, quando a ferramenta o mede", async () => {
+    // O servidor de fora respondeu em 7 ms, e a chamada levou ~40 ms: a aprovação humana e o resto do
+    // caminho acontecem dentro do `run`, e o número que vai à linha do tempo é o do servidor.
+    const remote = defineTool({
+      name: "remote_medido",
+      description: "Ferramenta de teste",
+      inputSchema: z.object({}),
+      server: "erp",
+      async run() {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return { ok: true, message: "respondeu", serverMs: 7 };
+      },
+    });
+    expect((await runTool(remote, {}, ctx)).ok).toBe(true);
+    const [, finished] = await lastTwo();
+    expect(finished).toMatchObject({ kind: "tool_result", payload: { name: "remote_medido", ok: true, server: "erp", durationMs: 7 } });
+  });
+
+  it("sem a medida da ferramenta, o tempo do servidor de fora é o tempo total da chamada", async () => {
+    const remote = defineTool({
+      name: "remote_sem_medida",
+      description: "Ferramenta de teste",
+      inputSchema: z.object({}),
+      server: "erp",
+      async run() {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return { ok: true, message: "respondeu" };
+      },
+    });
+    expect((await runTool(remote, {}, ctx)).ok).toBe(true);
+    const [, finished] = await lastTwo();
+    const payload = finished?.payload as { durationMs?: number } | undefined;
+    expect(payload).toMatchObject({ name: "remote_sem_medida", server: "erp" });
+    expect(payload?.durationMs).toBeGreaterThanOrEqual(25);
+  });
+
   it("devolve ok: false explicando o que corrigir quando a entrada é inválida, sem executar nem lançar", async () => {
     const before = ctx.hangups;
     for (const bad of [{}, { reason: 42 }, undefined, "texto solto"]) {
