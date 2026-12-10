@@ -20,6 +20,8 @@ import {
   wellKnownUrl,
 } from "./oauth";
 
+const FIXED_NOW = new Date("2030-01-01T00:00:00.000Z");
+
 const net = (fake: { fetch: typeof fetch }, timeouts: { timeoutMs?: number } = {}) => ({ fetch: fake.fetch, lookup: fakeLookup(), timeoutMs: timeouts.timeoutMs ?? 2000 });
 const base64url = (value: Buffer) => value.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -167,7 +169,7 @@ describe("troca e renovação", () => {
   it("código recusado vira erro com o código do servidor, sem o corpo inteiro", async () => {
     const fake = fakeOAuth({ expectCode: "codigo-1" });
     const { server } = await discoverAuthorization(OAUTH_RESOURCE, net(fake));
-    const failure = exchangeCode(server, { clientId: "c", code: "codigo-errado", verifier: "v".repeat(64), redirectUri: OAUTH_REDIRECT, resource: OAUTH_RESOURCE }, net(fake));
+    const failure = exchangeCode(server, { clientId: "c", code: "codigo-errado", verifier: "v".repeat(64), redirectUri: OAUTH_REDIRECT, resource: OAUTH_RESOURCE }, net(fake), FIXED_NOW);
     await expect(failure).rejects.toBeInstanceOf(McpOAuthError);
     await expect(failure).rejects.toMatchObject({ code: "invalid_grant" });
   });
@@ -184,7 +186,7 @@ describe("troca e renovação", () => {
   it("renovação recusada vira erro com o código do servidor", async () => {
     const fake = fakeOAuth({ refreshFails: true });
     const { server } = await discoverAuthorization(OAUTH_RESOURCE, net(fake));
-    await expect(refreshAccessToken(server, { clientId: "c", refreshToken: "velho", resource: OAUTH_RESOURCE }, net(fake))).rejects.toMatchObject({ name: "McpOAuthError", code: "invalid_grant" });
+    await expect(refreshAccessToken(server, { clientId: "c", refreshToken: "velho", resource: OAUTH_RESOURCE }, net(fake), FIXED_NOW)).rejects.toMatchObject({ name: "McpOAuthError", code: "invalid_grant" });
   });
 
   it("endereço privado nos metadados é recusado antes de qualquer pedido", async () => {
@@ -259,7 +261,7 @@ describe("quem publicou os metadados", () => {
     }) as typeof fetch;
     await expect(discoverProtectedResource(OAUTH_RESOURCE, net({ fetch: redirecting }))).rejects.toBeInstanceOf(SafeFetchRedirectError);
     const server = await discoverAuthorizationServer(OAUTH_ISSUER, net({ fetch: redirecting }));
-    await expect(refreshAccessToken(server, { clientId: "c", refreshToken: "r", resource: OAUTH_RESOURCE }, net({ fetch: redirecting }))).rejects.toBeInstanceOf(SafeFetchRedirectError);
+    await expect(refreshAccessToken(server, { clientId: "c", refreshToken: "r", resource: OAUTH_RESOURCE }, net({ fetch: redirecting }), FIXED_NOW)).rejects.toBeInstanceOf(SafeFetchRedirectError);
     expect(fake.requests.map((request) => request.url)).not.toContain(elsewhere);
   });
 });

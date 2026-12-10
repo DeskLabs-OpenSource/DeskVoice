@@ -1,4 +1,5 @@
 import { ApiError, handle, notFound } from "../../../../../server/context";
+import { dropPendingOAuth } from "../../../../../server/mcp-oauth";
 import { MCP_SLUG, deleteBody, lookTools, refuseTaken, removeServer, saveBody, saveServer, storedServer, type Looked } from "../../../../../server/mcp-servers";
 
 const slugOf = (params: Record<string, string>): string => {
@@ -38,7 +39,11 @@ export const PUT = handle(
   async ({ q, deps, body, params }) => {
     const found = looked.get(body);
     if (!found) throw new Error("the MCP lookup did not run");
-    return saveServer(q, deps, slugOf(params), body, found);
+    const slug = slugOf(params);
+    const saved = await saveServer(q, deps, slug, body, found);
+    // Uma autorização começada antes desta gravação não vale para o servidor gravado agora.
+    await dropPendingOAuth(q, deps, slug);
+    return saved;
   },
 );
 
@@ -49,5 +54,7 @@ export const PUT = handle(
 export const DELETE = handle({ support: false, configure: true, body: deleteBody }, async ({ q, deps, body, params }) => {
   const slug = slugOf(params);
   if (body.confirm !== slug) throw new ApiError(400, "confirm_mismatch", "Type the server slug to confirm the removal.");
-  return removeServer(q, deps, slug);
+  const removed = await removeServer(q, deps, slug);
+  await dropPendingOAuth(q, deps, slug);
+  return removed;
 });

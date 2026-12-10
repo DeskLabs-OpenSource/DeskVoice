@@ -296,7 +296,7 @@ async function tokenRequest(server: OAuthServerMetadata, form: Record<string, st
 }
 
 /** Troca o código de autorização pelo token. O `resource` vai no pedido (RFC 8707). */
-export async function exchangeCode(server: OAuthServerMetadata, params: { clientId: string; code: string; verifier: string; redirectUri: string; resource: string }, net: OAuthNet = {}, now: Date = new Date()): Promise<OAuthTokens> {
+export async function exchangeCode(server: OAuthServerMetadata, params: { clientId: string; code: string; verifier: string; redirectUri: string; resource: string }, net: OAuthNet, now: Date): Promise<OAuthTokens> {
   return tokenRequest(server, {
     grant_type: "authorization_code",
     code: params.code,
@@ -308,7 +308,7 @@ export async function exchangeCode(server: OAuthServerMetadata, params: { client
 }
 
 /** Renova o token de acesso. Sem `refresh_token`, o servidor responde erro e a tela pede reconexão. */
-export async function refreshAccessToken(server: OAuthServerMetadata, params: { clientId: string; refreshToken: string; resource: string }, net: OAuthNet = {}, now: Date = new Date()): Promise<OAuthTokens> {
+export async function refreshAccessToken(server: OAuthServerMetadata, params: { clientId: string; refreshToken: string; resource: string }, net: OAuthNet, now: Date): Promise<OAuthTokens> {
   return tokenRequest(server, {
     grant_type: "refresh_token",
     refresh_token: params.refreshToken,
@@ -317,8 +317,8 @@ export async function refreshAccessToken(server: OAuthServerMetadata, params: { 
   }, net, "token refresh", now);
 }
 
-/** O token venceu (ou vence dentro de `marginMs`): hora de renovar antes de usar. */
-export function tokenExpired(tokens: Pick<OAuthTokens, "expiresAt">, now: Date = new Date(), marginMs = 30_000): boolean {
+/** O token venceu (ou vence dentro de `marginMs`): hora de renovar antes de usar. `now` vem do `Clock` de quem chama. */
+export function tokenExpired(tokens: Pick<OAuthTokens, "expiresAt">, now: Date, marginMs = 30_000): boolean {
   if (tokens.expiresAt === undefined) return false;
   const at = Date.parse(tokens.expiresAt);
   return !Number.isFinite(at) || at - marginMs <= now.getTime();

@@ -7,7 +7,7 @@ import { runTool } from "../run-tool";
 import { unknownMessage } from "../tools/call_webhook";
 import type { Tool } from "../types";
 import { listTools, mcpToolFingerprint } from "./client";
-import { loadMcpServers, MCP_SERVERS_KEY, type McpToolSnapshot } from "./servers";
+import { encryptOAuthTokens, loadMcpServers, MCP_SERVERS_KEY, type McpToolSnapshot } from "./servers";
 import { MAX_MCP_READS_PER_CALL, MAX_MCP_WRITES_PER_CALL, mcpTools, MCP_TEXT_MAX } from "./tool";
 
 const { app, owner } = openTestDbs();
@@ -108,6 +108,29 @@ describe.each(["json", "sse"] as const)("ferramenta MCP na ligação, resposta %
     expect(fake.requests.map((request) => request.url)).toEqual(Array(3).fill("https://mcp.example.com/mcp"));
   });
 });
+
+  it("servidor com OAuth leva o token no cabeçalho, e o segredo digitado sai de cena", async () => {
+    // A linha guarda o token cifrado; quem o transforma em cabeçalho é a carga, sem o cliente saber de OAuth.
+    const ctx = await fixture("oauth-no-cabecalho", [
+      stored({
+        secret: undefined,
+        oauth: {
+          issuer: "https://auth.example.com",
+          authorizationEndpoint: "https://auth.example.com/authorize",
+          tokenEndpoint: "https://auth.example.com/token",
+          clientId: "cliente-do-teste",
+          resource: "https://mcp.example.com/mcp",
+          scopes: ["mcp:read"],
+          tokens: encryptOAuthTokens({ accessToken: "tok-do-oauth" }, secretKey),
+        },
+      }),
+    ]);
+    const fake = fakeMcp();
+    const target = (await toolsOf(ctx, fake)).get("erp__consultar_pedido");
+    if (!target) throw new Error("no tool");
+    await runTool(target, { pedido: "1234" }, ctx);
+    expect(fake.requests[0]?.headers.authorization).toBe("Bearer tok-do-oauth");
+  });
 
 describe("ferramenta MCP: o resto da tabela e os tetos", () => {
   it("destino recusado pela guarda: a frase de falha; gasta a vaga, e nenhum pedido sai", async () => {

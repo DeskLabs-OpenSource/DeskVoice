@@ -1,7 +1,7 @@
 import { encryptSecret, storableJsonText, withOrg, type OrgQuery } from "@deskvoice/core";
 import { McpHttpError, McpProtocolError, listTools, type DiscoveredTool, type McpEndpoint, type McpToolList } from "@deskvoice/tools/mcp-client";
 import { mcpToolName } from "@deskvoice/tools/mcp-schema";
-import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, loadMcpServers, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
+import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, encryptOAuthTokens, loadMcpServers, type McpOAuthTokens, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
 import { SafeFetchTimeoutError, UnsafeDestinationError } from "@deskvoice/tools/safe-fetch";
 import { WEBHOOK_DEFAULT_TIMEOUT_SECONDS, WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_MIN_TIMEOUT_SECONDS } from "@deskvoice/tools/webhook-timeout";
 import { z } from "zod";
@@ -145,10 +145,16 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
     await q.exec("delete from settings where key = $1", [MCP_SERVERS_KEY]);
     return;
   }
-  const stored = servers.map(({ secret, ...server }) => ({
+  const stored = servers.map(({ secret, oauth, ...server }) => ({
     ...server,
-    ...(secret !== undefined && {
-      secret: encryptSecret(secret, deps.secretKey),
+    // Com token do OAuth, o `secret` lido é o cabeçalho que a carga montou com ele: não volta à linha como segredo.
+    ...(secret !== undefined &&
+      oauth?.tokens === undefined && {
+        secret: encryptSecret(secret, deps.secretKey),
+      }),
+    // O token do OAuth nunca chega à linha sem cifra: quem cifra é aqui, o único ponto que grava a lista.
+    ...(oauth !== undefined && {
+      oauth: { ...oauth, ...(oauth.tokens !== undefined && { tokens: encryptOAuthTokens(oauth.tokens, deps.secretKey) }) },
     }),
   }));
   await q.exec(
@@ -157,6 +163,34 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
     [q.organizationId, MCP_SERVERS_KEY, storableJsonText(stored), deps.clock.now()],
   );
   await loadMcpServers(q, deps.secretKey);
+}
+
+/** O que o fluxo OAuth grava na linha do servidor: metadados públicos e o token, que `writeServers` cifra. */
+export interface OAuthConnection {
+  issuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  clientId: string;
+  resource: string;
+  scopes: string[];
+  registrationEndpoint?: string;
+  tokens: McpOAuthTokens;
+}
+
+/**
+ * Grava a conexão OAuth. O segredo digitado sai da linha: um servidor autentica de um jeito só, e quem decide
+ * qual é o que está gravado — com `oauth`, o token; sem ele, o cabeçalho do operador. `url` é o endereço do
+ * servidor quando a autorização começou: o token só é gravado se o servidor ainda existir com ele.
+ */
+export async function saveOAuth(q: OrgQuery, deps: ServerDeps, slug: string, url: string, oauth: OAuthConnection): Promise<void> {
+  const { servers, server } = await loadLocked(q, deps, slug);
+  if (server === undefined || server.url !== url) throw new ApiError(409, "mcp_server_changed", "The server was removed or its address changed during the authorization. Start it again.");
+  const next = servers.map((item) => {
+    if (item.slug !== slug) return item;
+    const { secret: _old, ...keep } = item;
+    return { ...keep, oauth: { ...oauth } };
+  });
+  await writeServers(q, deps, next);
 }
 
 /** Tira de todo agente da organização os nomes dados. Devolve os agentes que mudaram, pelo nome. */
@@ -183,7 +217,7 @@ const loadOne = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
  * na leitura não bastaria: antes do primeiro servidor a linha de `settings` não existe, e duas
  * criações leriam a lista vazia e a segunda sobrescreveria a primeira. A trava vale também sem linha.
  */
-const lockServers = (q: OrgQuery): Promise<number> =>
+export const lockServers = (q: OrgQuery): Promise<number> =>
   q.exec("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`deskvoice:${MCP_SERVERS_KEY}:${q.organizationId}`]);
 
 /** A lista e o servidor, lidos depois da trava: quem grava a partir dela não perde a gravação de outro pedido. */
@@ -269,6 +303,9 @@ export async function saveServer(q: OrgQuery, deps: ServerDeps, slug: string, bo
         headerName: body.headerName,
       }),
     ...(keptSecret !== undefined && { secret: keptSecret }),
+    // A tela não edita o OAuth: salvar o resto mantém a conexão, desde que o endereço seja o mesmo e
+    // nenhum segredo novo tenha sido digitado. O segredo digitado troca o OAuth pelo cabeçalho do operador.
+    ...(previous?.url === body.url && body.secret === undefined && previous.oauth !== undefined && { oauth: previous.oauth }),
     ...(body.timeoutSeconds !== undefined && {
       timeoutSeconds: body.timeoutSeconds,
     }),
