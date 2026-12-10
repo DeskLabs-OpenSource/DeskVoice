@@ -1,9 +1,12 @@
 import { encryptSecret, storableJsonText, withOrg } from "@deskvoice/core";
 import { MCP_SERVERS_KEY, loadMcpServers } from "@deskvoice/tools/mcp-servers";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { fakeMcp } from "../../../../../../packages/tools/test/mcp-server";
 import { fakeOAuth, OAUTH_CLIENT_ID, OAUTH_RESOURCE, type FakeOAuth } from "../../../../../../packages/tools/test/oauth-server";
 import { call, createOrganization, createUser, startPanel } from "../../../../test/kit";
 import { GET as callback } from "./mcp-oauth/callback/route";
+import { GET as list } from "./mcp-servers/route";
+import { DELETE as remove, PUT as save } from "./mcp-servers/[slug]/route";
 import { POST as start } from "./mcp-servers/[slug]/oauth/start/route";
 
 /**
@@ -22,6 +25,11 @@ const serve = (fake: FakeOAuth): void => {
 };
 beforeEach(() => serve(fakeOAuth({ expectCode: "codigo-1", issueRefresh: true, expiresIn: 3600 })));
 
+/** O navegador voltando do servidor de autorização, com o cookie da sessão do painel (SameSite=Lax o leva). */
+const backTo = (state: string, cookie: string | undefined, code = "codigo-1") =>
+  callback(new Request(`${AUTH}?code=${code}&state=${encodeURIComponent(state)}`, { headers: cookie === undefined ? {} : { cookie } }));
+const tokenRequests = () => oauth.requests.filter((request) => request.url === "https://auth.example.com/token");
+const pendingOf = (org: string) => withOrg(panel.app, org, (q) => q.one<{ value: unknown }>("select value from settings where key = $1", ["mcp.oauthPending"]));
 const settingsOf = (org: string) => withOrg(panel.app, org, (q) => q.one<{ value: unknown }>("select value from settings where key = $1", [MCP_SERVERS_KEY]));
 const serversOf = (org: string) => withOrg(panel.app, org, (q) => loadMcpServers(q, panel.deps.secretKey));
 
@@ -60,10 +68,8 @@ describe("começar o fluxo", () => {
     });
     expect(target.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(state.endsWith(`.${org}`)).toBe(true);
-    // O verificador fica guardado cifrado: nem no pendente ele aparece em claro.
-    const pending = (await withOrg(panel.app, org, (q) => q.one<{ value: unknown }>("select value from settings where key = $1", ["mcp.oauthPending"])))?.value;
+    const pending = (await pendingOf(org))?.value;
     expect(JSON.stringify(pending)).not.toContain(target.searchParams.get("code_challenge"));
-    expect(JSON.stringify(pending)).not.toContain('"verifier":"[A-Za-z0-9_-]{43}"');
   });
 
   it("operador não começa o fluxo", async () => {
@@ -85,7 +91,8 @@ describe("concluir o fluxo", () => {
   it("troca o código, grava o token cifrado e o servidor passa a usá-lo", async () => {
     const { org, admin } = await scene("conclusão", "segredo-antigo");
     const { state } = await started(admin);
-    const response = await callback(new Request(`${AUTH}?code=codigo-1&state=${encodeURIComponent(state)}`));
+    const pending = JSON.stringify((await pendingOf(org))?.value);
+    const response = await backTo(state, admin.cookie);
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toContain("mcp=conectado");
     expect(response.headers.get("location")).toContain("servidor=erp");
@@ -93,6 +100,9 @@ describe("concluir o fluxo", () => {
     const exchange = new URLSearchParams(oauth.requests.find((request) => request.url === "https://auth.example.com/token")?.body ?? "");
     expect(Object.fromEntries(exchange)).toMatchObject({ grant_type: "authorization_code", code: "codigo-1", resource: OAUTH_RESOURCE });
     expect(exchange.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{64}$/);
+    // O verificador ficou guardado cifrado: o pendente não o tinha em claro, e ele saiu da lista depois da volta.
+    expect(pending).not.toContain(exchange.get("code_verifier"));
+    expect(await pendingOf(org)).toBeNull();
     // Na linha, nada de token em claro.
     const stored = JSON.stringify((await settingsOf(org))?.value);
     expect(stored).not.toContain("tok-de-acesso");
@@ -107,18 +117,54 @@ describe("concluir o fluxo", () => {
   it("o mesmo estado não troca um segundo código", async () => {
     const { admin } = await scene("uso-único");
     const { state } = await started(admin);
-    const first = await callback(new Request(`${AUTH}?code=codigo-1&state=${encodeURIComponent(state)}`));
+    const first = await backTo(state, admin.cookie);
     expect(first.headers.get("location")).toContain("mcp=conectado");
-    const again = await callback(new Request(`${AUTH}?code=codigo-1&state=${encodeURIComponent(state)}`));
+    const again = await backTo(state, admin.cookie);
     expect(again.status).toBe(303);
     expect(again.headers.get("location")).toContain("motivo=invalid_state");
-    expect(oauth.requests.filter((request) => request.url === "https://auth.example.com/token")).toHaveLength(1);
+    expect(tokenRequests()).toHaveLength(1);
+  });
+
+  it("o estado vale uma vez mesmo quando a primeira troca falhou: o operador recomeça", async () => {
+    const { org, admin } = await scene("falhou-uma-vez");
+    const { state } = await started(admin);
+    const failed = await backTo(state, admin.cookie, "outro-codigo");
+    expect(failed.headers.get("location")).toContain("motivo=oauth_exchange_failed");
+    const again = await backTo(state, admin.cookie);
+    expect(again.headers.get("location")).toContain("motivo=invalid_state");
+    expect(tokenRequests()).toHaveLength(1);
+    expect((await serversOf(org))[0]?.oauth).toBeUndefined();
+  });
+
+  it("dois callbacks ao mesmo tempo com o mesmo estado fazem uma troca só", async () => {
+    const { org, admin } = await scene("simultâneos");
+    const { state } = await started(admin);
+    const back = () => backTo(state, admin.cookie);
+    const locations = (await Promise.all([back(), back()])).map((response) => response.headers.get("location") ?? "");
+    expect(tokenRequests()).toHaveLength(1);
+    expect(locations.filter((location) => location.includes("mcp=conectado"))).toHaveLength(1);
+    expect(locations.filter((location) => location.includes("motivo=invalid_state"))).toHaveLength(1);
+    expect((await serversOf(org))[0]?.oauth?.tokens?.accessToken).toBe("tok-de-acesso");
+  });
+
+  it("o endereço do servidor mudou durante a autorização: o token não é gravado", async () => {
+    const { org, admin } = await scene("endereço-mudou");
+    const { state } = await started(admin);
+    await withOrg(panel.app, org, (q) =>
+      q.exec(
+        "update settings set value = $2 where key = $1",
+        [MCP_SERVERS_KEY, storableJsonText([{ slug: "erp", label: "ERP da loja", url: "https://outro.example.com/mcp", fetchedAt: panel.clock.at.toISOString(), tools: [] }])],
+      ),
+    );
+    const response = await backTo(state, admin.cookie);
+    expect(response.headers.get("location")).toContain("motivo=mcp_server_changed");
+    expect((await serversOf(org))[0]?.oauth).toBeUndefined();
   });
 
   it("estado inventado não troca nada e não grava conexão", async () => {
     const { org, admin } = await scene("estado-falso");
     await started(admin);
-    const response = await callback(new Request(`${AUTH}?code=codigo-1&state=${encodeURIComponent(`inventado.${org}`)}`));
+    const response = await backTo(`inventado.${org}`, admin.cookie);
     expect(response.headers.get("location")).toContain("motivo=invalid_state");
     expect((await serversOf(org))[0]?.oauth).toBeUndefined();
   });
@@ -126,7 +172,7 @@ describe("concluir o fluxo", () => {
   it("servidor de autorização recusando o código vira motivo na volta, sem vazar token", async () => {
     const { org, admin } = await scene("código-errado");
     const { state } = await started(admin);
-    const response = await callback(new Request(`${AUTH}?code=outro-codigo&state=${encodeURIComponent(state)}`));
+    const response = await backTo(state, admin.cookie, "outro-codigo");
     expect(response.headers.get("location")).toContain("motivo=oauth_exchange_failed");
     expect(response.headers.get("location")).not.toContain("tok-");
     expect((await serversOf(org))[0]?.oauth).toBeUndefined();
@@ -140,5 +186,85 @@ describe("concluir o fluxo", () => {
     expect(response.headers.get("location")).toContain("mcp=erro");
     expect(response.headers.get("location")).toContain("motivo=access_denied");
     expect(oauth.requests.length).toBe(before);
+  });
+});
+
+describe("depois de conectado", () => {
+  it("salvar o servidor de novo mantém o OAuth e não grava o token como segredo; a lista não o devolve", async () => {
+    const { org, admin } = await scene("salvar-de-novo", "segredo-antigo");
+    const { state } = await started(admin);
+    await backTo(state, admin.cookie);
+
+    const mcp = fakeMcp({ pages: [[]] });
+    panel.voice.respond = (url, init) => mcp.fetch(url, init);
+    const saved = await call(save, { method: "PUT", cookie: admin.cookie, params: { slug: "erp" }, body: { label: "ERP renomeado", url: OAUTH_RESOURCE, tools: [] } });
+    expect(saved.status).toBe(200);
+    // A busca antes da gravação levou o token do OAuth no cabeçalho.
+    expect(mcp.requests.length).toBeGreaterThan(0);
+    expect(mcp.requests.every((request) => request.headers.authorization === "Bearer tok-de-acesso")).toBe(true);
+    const row = ((await settingsOf(org))?.value as Array<Record<string, unknown>>)[0];
+    expect(row).not.toHaveProperty("secret");
+    expect(row).toHaveProperty("oauth");
+    expect(JSON.stringify(row)).not.toContain("tok-de-acesso");
+    expect((await serversOf(org))[0]?.oauth?.tokens?.accessToken).toBe("tok-de-acesso");
+
+    const listed = await call(list, { cookie: admin.cookie });
+    expect(listed.text).not.toContain("tok-");
+    expect(listed.text).not.toContain("oauth");
+
+    // Um segredo digitado troca o OAuth pelo cabeçalho do operador.
+    panel.voice.respond = (url, init) => fakeMcp({ pages: [[]] }).fetch(url, init);
+    await call(save, { method: "PUT", cookie: admin.cookie, params: { slug: "erp" }, body: { label: "ERP renomeado", url: OAUTH_RESOURCE, secret: "chave-nova", tools: [] } });
+    const replaced = ((await settingsOf(org))?.value as Array<Record<string, unknown>>)[0];
+    expect(replaced).not.toHaveProperty("oauth");
+    expect(replaced).toHaveProperty("secret");
+    expect((await serversOf(org))[0]?.secret).toBe("chave-nova");
+  });
+});
+
+describe("a volta fica presa a quem começou", () => {
+  it("sem sessão, com a sessão de outra pessoa ou de outra organização: recusa sem troca e sem consumir; quem começou conclui", async () => {
+    const { org, admin, operator } = await scene("quem-começou");
+    const other = await scene("outra-organização");
+    const { state } = await started(admin);
+    const pending = JSON.stringify((await pendingOf(org))?.value);
+
+    expect((await backTo(state, undefined)).headers.get("location")).toContain("motivo=unauthenticated");
+    expect((await backTo(state, operator.cookie)).headers.get("location")).toContain("motivo=session_mismatch");
+    expect((await backTo(state, other.admin.cookie)).headers.get("location")).toContain("motivo=session_mismatch");
+    expect(tokenRequests()).toHaveLength(0);
+    expect(JSON.stringify((await pendingOf(org))?.value)).toBe(pending);
+    expect((await serversOf(org))[0]?.oauth).toBeUndefined();
+
+    expect((await backTo(state, admin.cookie)).headers.get("location")).toContain("mcp=conectado");
+    expect(tokenRequests()).toHaveLength(1);
+  });
+});
+
+describe("o token fica preso ao servidor do início", () => {
+  it("servidor apagado durante a autorização: recusa e não grava", async () => {
+    const { org, admin } = await scene("apagado");
+    const { state } = await started(admin);
+    await withOrg(panel.app, org, (q) => q.exec("delete from settings where key = $1", [MCP_SERVERS_KEY]));
+    const response = await backTo(state, admin.cookie);
+    expect(response.headers.get("location")).toContain("motivo=mcp_server_changed");
+    expect(await settingsOf(org)).toBeNull();
+  });
+
+  it("salvar ou apagar o servidor descarta os pendentes dele", async () => {
+    const { org, admin } = await scene("descarta");
+    const first = await started(admin);
+    panel.voice.respond = (url, init) => fakeMcp({ pages: [[]] }).fetch(url, init);
+    expect((await call(save, { method: "PUT", cookie: admin.cookie, params: { slug: "erp" }, body: { label: "ERP", url: OAUTH_RESOURCE, tools: [] } })).status).toBe(200);
+    expect(await pendingOf(org)).toBeNull();
+    expect((await backTo(first.state, admin.cookie)).headers.get("location")).toContain("motivo=invalid_state");
+    expect(tokenRequests()).toHaveLength(0);
+
+    serve(fakeOAuth({ expectCode: "codigo-1" }));
+    const second = await started(admin);
+    expect((await call(remove, { method: "DELETE", cookie: admin.cookie, params: { slug: "erp" }, body: { confirm: "erp" } })).status).toBe(200);
+    expect(await pendingOf(org)).toBeNull();
+    expect((await backTo(second.state, admin.cookie)).headers.get("location")).toContain("motivo=invalid_state");
+    expect(tokenRequests()).toHaveLength(0);
   });
 });
