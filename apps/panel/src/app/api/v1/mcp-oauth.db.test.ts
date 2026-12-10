@@ -1,14 +1,15 @@
 import { encryptSecret, storableJsonText, withOrg } from "@deskvoice/core";
 import { MCP_SERVERS_KEY, loadMcpServers } from "@deskvoice/tools/mcp-servers";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeMcp } from "../../../../../../packages/tools/test/mcp-server";
 import { fakeOAuth, OAUTH_CLIENT_ID, OAUTH_RESOURCE, type FakeOAuth } from "../../../../../../packages/tools/test/oauth-server";
 import { call, createOrganization, createUser, startPanel } from "../../../../test/kit";
-import { oauthView } from "../../../server/mcp-oauth";
+import { oauthView } from "../../../server/mcp-servers";
 import { GET as callback } from "./mcp-oauth/callback/route";
 import { GET as list } from "./mcp-servers/route";
 import { DELETE as remove, PUT as save } from "./mcp-servers/[slug]/route";
 import { POST as start } from "./mcp-servers/[slug]/oauth/start/route";
+import { POST as refresh } from "./mcp-servers/[slug]/refresh/route";
 
 /**
  * O fluxo OAuth dos servidores MCP pelas rotas do painel. O servidor de autorização é o falso de
@@ -16,6 +17,7 @@ import { POST as start } from "./mcp-servers/[slug]/oauth/start/route";
  * passam pela `safeFetch` de verdade.
  */
 const panel = startPanel();
+const START = panel.clock.at;
 afterAll(() => panel.close());
 
 const AUTH = "https://painel.example.com/api/v1/mcp-oauth/callback";
@@ -85,6 +87,13 @@ describe("começar o fluxo", () => {
     const result = await call(start, { method: "POST", cookie: admin.cookie, params: { slug: "erp" }, body: {} });
     expect(result.status).toBe(400);
     expect(result.code).toBe("oauth_unavailable");
+  });
+
+  it("metadado que descreve outro endereço volta com o código da recusa, para a tela ter a frase dela", async () => {
+    const { admin } = await scene("outro-recurso");
+    serve(fakeOAuth({ resourcePatch: { resource: "https://outro.example.com/mcp" } }));
+    const result = await call(start, { method: "POST", cookie: admin.cookie, params: { slug: "erp" }, body: {} });
+    expect([result.status, result.code]).toEqual([400, "resource_mismatch"]);
   });
 });
 
@@ -212,7 +221,11 @@ describe("depois de conectado", () => {
 
     const listed = await call(list, { cookie: admin.cookie });
     expect(listed.text).not.toContain("tok-");
-    expect(listed.text).not.toContain("oauth");
+    // A lista mostra a conexão, não o segredo: o cabeçalho montado com o token não conta como segredo configurado.
+    expect((listed.data as Array<Record<string, unknown>>)[0]).toMatchObject({
+      secret: { configured: false },
+      oauth: { connected: true, expired: false, renewable: true, issuer: "https://auth.example.com", canRegister: true },
+    });
 
     // Um segredo digitado troca o OAuth pelo cabeçalho do operador.
     panel.voice.respond = (url, init) => fakeMcp({ pages: [[]] }).fetch(url, init);
@@ -268,5 +281,62 @@ describe("o token fica preso ao servidor do início", () => {
     expect(await pendingOf(org)).toBeNull();
     expect((await backTo(second.state, admin.cookie)).headers.get("location")).toContain("motivo=invalid_state");
     expect(tokenRequests()).toHaveLength(0);
+  });
+});
+
+describe("buscar de novo pelo painel renova o token vencido", () => {
+  /** O servidor MCP falso atende no endereço dele; o resto vai ao servidor de autorização falso. */
+  const both = (fake: FakeOAuth, mcp: ReturnType<typeof fakeMcp>): void => {
+    oauth = fake;
+    panel.voice.respond = (url, init) => (String(url).startsWith(OAUTH_RESOURCE) ? mcp.fetch(url, init) : fake.fetch(url, init));
+  };
+  const connectedScene = async (label: string, options: Parameters<typeof fakeOAuth>[0]) => {
+    const found = await scene(label);
+    serve(fakeOAuth(options));
+    const { state } = await started(found.admin);
+    expect((await backTo(state, found.admin.cookie)).headers.get("location")).toContain("mcp=conectado");
+    return found;
+  };
+  afterEach(() => void (panel.clock.at = START));
+
+  it("vencido com refresh_token: renova antes da busca, grava o novo cifrado e a busca leva o token novo", async () => {
+    const { org, admin } = await connectedScene("renova", { expectCode: "codigo-1", issueRefresh: true, expiresIn: 3600 });
+    panel.clock.at = new Date(START.getTime() + 2 * 3600_000);
+    const mcp = fakeMcp({ pages: [[]] });
+    both(fakeOAuth({ issueRefresh: true, expiresIn: 3600 }), mcp);
+
+    const result = await call(refresh, { method: "POST", cookie: admin.cookie, params: { slug: "erp" } });
+    expect(result.status).toBe(200);
+    expect(new URLSearchParams(tokenRequests()[0]?.body ?? "").get("grant_type")).toBe("refresh_token");
+    expect(mcp.requests.length).toBeGreaterThan(0);
+    expect(mcp.requests.every((request) => request.headers.authorization === "Bearer tok-renovado")).toBe(true);
+    expect((await serversOf(org))[0]?.oauth?.tokens?.accessToken).toBe("tok-renovado");
+    expect(JSON.stringify((await settingsOf(org))?.value)).not.toContain("tok-renovado");
+  });
+
+  it("dentro da validade: nenhum pedido de renovação", async () => {
+    const { admin } = await connectedScene("valido", { expectCode: "codigo-1", issueRefresh: true, expiresIn: 3600 });
+    const mcp = fakeMcp({ pages: [[]] });
+    both(fakeOAuth({ issueRefresh: true, expiresIn: 3600 }), mcp);
+    expect((await call(refresh, { method: "POST", cookie: admin.cookie, params: { slug: "erp" } })).status).toBe(200);
+    expect(tokenRequests()).toHaveLength(0);
+    expect(mcp.requests.every((request) => request.headers.authorization === "Bearer tok-de-acesso")).toBe(true);
+  });
+
+  it("vencido sem renovação possível: pede para reconectar, sem chamar o servidor MCP e sem token na resposta", async () => {
+    for (const [label, options] of [
+      ["sem-refresh", { expectCode: "codigo-1", expiresIn: 3600 }],
+      ["refresh-recusado", { expectCode: "codigo-1", issueRefresh: true, expiresIn: 3600 }],
+    ] as const) {
+      const { admin } = await connectedScene(label, options);
+      panel.clock.at = new Date(START.getTime() + 2 * 3600_000);
+      const mcp = fakeMcp({ pages: [[]] });
+      both(fakeOAuth({ refreshFails: true }), mcp);
+      const result = await call(refresh, { method: "POST", cookie: admin.cookie, params: { slug: "erp" } });
+      expect([result.status, result.code]).toEqual([409, "mcp_oauth_reconnect"]);
+      expect(result.text).not.toContain("tok-");
+      expect(mcp.requests).toHaveLength(0);
+      panel.clock.at = START;
+    }
   });
 });

@@ -9,6 +9,9 @@ export const MeContext = createContext<Me | null>(null);
 /** Se quem está na tela pode alterar configuração. A API confere de novo; isto só evita o botão que falharia. */
 export const useCanConfigure = (): boolean => useContext(MeContext)?.role !== "operator";
 
+/** Se a sessão é de suporte da instalação. A API confere de novo; isto só evita o botão que falharia. */
+export const useSupportSession = (): boolean => useContext(MeContext)?.support === true;
+
 /** Quem está na tela, para as regras que dependem do papel (o que oferecer na tela de equipe). */
 export const useMe = (): Me | null => useContext(MeContext);
 

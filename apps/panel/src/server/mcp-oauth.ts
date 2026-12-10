@@ -16,10 +16,9 @@ import {
   discoverAuthorization,
   exchangeCode,
   MCP_OAUTH_MAX_SCOPES,
+  McpOAuthError,
   registerClient,
-  tokenExpired,
   type OAuthServerMetadata,
-  type OAuthTokens,
 } from "@deskvoice/tools/mcp-oauth";
 import { z } from "zod";
 import { ApiError, type ServerDeps, type Session } from "./context";
@@ -33,6 +32,8 @@ export const MCP_OAUTH_TTL_MS = 10 * 60 * 1000;
 export const MCP_OAUTH_MAX_PENDING = 5;
 /** O caminho público do callback, montado sobre `publicUrl`. */
 export const MCP_OAUTH_CALLBACK_PATH = "/api/v1/mcp-oauth/callback";
+/** As recusas locais da descoberta (`McpOAuthError.code`): cada uma volta com o próprio código, e a tela tem a frase dela. */
+const DISCOVERY_REFUSALS = new Set(["resource_mismatch", "issuer_mismatch", "resource_metadata_origin"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const pendingSchema = z.object({
@@ -109,7 +110,8 @@ export async function prepareOAuth(deps: ServerDeps, session: Session, input: { 
   const server = await storedServer(deps, session, input.slug);
   if (server === undefined) throw new ApiError(404, "not_found", "Not found.");
   const { resource, server: authorization } = await discoverAuthorization(server.url, deps).catch((error: unknown) => {
-    throw new ApiError(400, "oauth_unavailable", error instanceof Error ? error.message : "the MCP server does not publish authorization metadata");
+    const refusal = error instanceof McpOAuthError && error.code !== undefined && DISCOVERY_REFUSALS.has(error.code) ? error.code : "oauth_unavailable";
+    throw new ApiError(400, refusal, error instanceof Error ? error.message : "the MCP server does not publish authorization metadata");
   });
   const previous = server.oauth?.issuer === authorization.issuer ? server.oauth : undefined;
   const clientId =
@@ -225,29 +227,6 @@ export async function finishOAuth(deps: ServerDeps, session: Session, input: { c
     }),
   );
   return { slug: flow.slug };
-}
-
-/** O que a tela mostra do OAuth de um servidor: nunca o token. */
-export interface McpOAuthView {
-  connected: boolean;
-  expired: boolean;
-  issuer?: string;
-  scopes: string[];
-  /** `true` quando o servidor oferece registro dinâmico: a tela pode oferecer "conectar" sem cadastro manual. */
-  canRegister: boolean;
-}
-
-/** O vencimento é medido com o relógio da instalação (`deps.clock.now()`), nunca com o da máquina. */
-export function oauthView(server: { oauth?: { issuer: string; scopes: string[]; tokens?: OAuthTokens; registrationEndpoint?: string } }, now: Date): McpOAuthView | undefined {
-  if (server.oauth === undefined) return undefined;
-  const tokens = server.oauth.tokens;
-  return {
-    connected: tokens?.accessToken !== undefined,
-    expired: tokens !== undefined && tokenExpired(tokens, now),
-    issuer: server.oauth.issuer,
-    scopes: server.oauth.scopes,
-    canRegister: server.oauth.registrationEndpoint !== undefined,
-  };
 }
 
 /** A chave do teste de fumaça: o caminho público que a tela usa. */
