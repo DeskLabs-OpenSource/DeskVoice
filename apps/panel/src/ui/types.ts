@@ -4,6 +4,7 @@ import type { InboundSeen } from "@deskvoice/core/inbound-seen";
 import type { EngineVoice, ProcessingLocation } from "@deskvoice/voice-engine";
 import type { KeyCheckView } from "../server/engine-key";
 import type { HealthLine, HealthStatus } from "../server/health";
+import type { McpOAuthView } from "../server/mcp-servers";
 export type Role = "owner" | "admin" | "operator";
 export interface Me {
   name: string;
@@ -17,6 +18,8 @@ export interface Me {
   organizationLanguage?: "pt-BR" | "en" | "es" | null;
   /** Se a conta administra a instalação (`isInstallationAdmin`, seção 3.2 do desenho do R8). */
   installationAdmin?: boolean;
+  /** A sessão é de suporte da instalação: a tela não oferece o que a API recusa a ela. */
+  support?: boolean;
 }
 
 export interface Agent {
@@ -435,6 +438,8 @@ export interface McpServer {
   tools: McpTool[];
   /** Os agentes que usam ferramenta deste servidor, pelo nome. */
   agents: Array<{ id: string; name: string; tools: string[] }>;
+  /** A conexão OAuth, quando o servidor tem uma. */
+  oauth?: McpOAuthView;
 }
 
 /** O que a descoberta e a busca de novo devolvem. */

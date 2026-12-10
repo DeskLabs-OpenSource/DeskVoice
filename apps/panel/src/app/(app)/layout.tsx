@@ -17,7 +17,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const deps = serverDeps();
   const accountId = await accountOfMember(deps.db, session.userId);
   const installationAdmin = accountId !== null && (await isInstallationAdmin(deps.db, accountId));
-  const me = { name: session.name, email: session.email, role: session.role, installationAdmin };
+  // A sessão de suporte também: a tela não oferece o que a API recusa a ela.
+  const me = { name: session.name, email: session.email, role: session.role, installationAdmin, support: session.support };
   // Organização suspensa: o nome, o motivo e mais nada; quem administra a instalação ainda chega lá (seção 3.3).
   const suspended = await suspendedOrganization(deps, session);
   if (suspended) {

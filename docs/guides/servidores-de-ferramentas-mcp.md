@@ -65,6 +65,47 @@ desmarcada de fábrica. Com ela marcada:
   resposta**. De fábrica é **negar**. Com "Aprovar por omissão", a ferramenta roda sem ninguém ter
   aprovado.
 
+## 5. Conectar com OAuth
+
+Use quando o servidor pede login OAuth em vez de uma chave fixa. Cada servidor da lista tem o botão
+**Conectar com OAuth**. Ao clicar, o navegador vai para a página de autorização do servidor; depois
+de autorizar, ele volta para **Configurações → Integrações** com a confirmação "O servidor … foi
+conectado por OAuth". Se algo falhar, a tela diz o que aconteceu e nada é conectado.
+
+**O servidor precisa estar cadastrado antes.** O cadastro busca as ferramentas sem login: um
+servidor que recusa a lista de ferramentas a quem não autorizou ainda não passa da busca, e por isso
+ainda não chega ao botão.
+
+O que o servidor precisa oferecer, tudo por **https**:
+
+- **Metadado do recurso protegido** (RFC 9728), no caminho bem conhecido do próprio endereço
+  (`/.well-known/oauth-protected-resource/...`) ou indicado na resposta 401 do servidor, sempre no
+  mesmo endereço de origem. O metadado tem de descrever o endereço cadastrado.
+- **Metadado do servidor de autorização** (RFC 8414 ou OpenID Connect), com o mesmo emissor que o
+  servidor MCP indicou.
+- **Registro dinâmico de cliente** (RFC 7591) na primeira conexão. O DeskVoice se registra sozinho,
+  como cliente sem segredo e com PKCE, e reaproveita o registro ao reconectar no mesmo servidor de
+  autorização. O endereço de volta é o endereço público do painel seguido de
+  `/api/v1/mcp-oauth/callback`.
+
+Regras da conexão:
+
+- A autorização tem de ser concluída em até 10 minutos, entrando no painel com a mesma conta que
+  clicou em conectar.
+- Conectado, o servidor usa o acesso do OAuth no lugar do segredo, e a tela mostra "Conectado por
+  OAuth em …", com as permissões pedidas quando houver. Digitar um segredo no cadastro troca a
+  conexão pelo segredo. Trocar o endereço do servidor também tira a conexão.
+- Com a conexão feita, o botão vira **Reconectar**: ele refaz a autorização e troca o acesso guardado.
+- A sessão de suporte da instalação vê o botão desativado: a conexão continuaria valendo depois que
+  ela terminasse.
+- Descadastrar o servidor apaga o acesso guardado junto.
+
+**Quando o acesso vence.** O acesso tem validade definida pelo servidor de autorização. Se ele
+mandou um código de renovação, o DeskVoice renova o acesso sozinho na hora de usar, tanto na ligação
+quanto em **Buscar de novo**, e guarda o novo cifrado. Sem código de renovação, a tela avisa que a
+conexão venceu e não pode ser renovada, e as ferramentas do servidor falham até você clicar em
+**Reconectar**. Se a renovação for recusada, **Buscar de novo** diz que é preciso reconectar.
+
 ## Limites
 
 - **Resposta:** a resposta de uma ferramenta acima de 16 KiB é recusada. Prefira ferramentas que

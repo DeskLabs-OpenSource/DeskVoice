@@ -1,7 +1,19 @@
 import { encryptSecret, storableJsonText, withOrg, type OrgQuery } from "@deskvoice/core";
 import { McpHttpError, McpProtocolError, listTools, type DiscoveredTool, type McpEndpoint, type McpToolList } from "@deskvoice/tools/mcp-client";
 import { mcpToolName } from "@deskvoice/tools/mcp-schema";
-import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, encryptOAuthTokens, loadMcpServers, lockMcpServers, type McpOAuthTokens, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
+import { tokenExpired } from "@deskvoice/tools/mcp-oauth";
+import {
+  MCP_DEFAULT_HEADER,
+  MCP_SERVERS_KEY,
+  McpTokenRenewalError,
+  encryptOAuthTokens,
+  loadMcpServers,
+  lockMcpServers,
+  renewMcpTokens,
+  type McpOAuthTokens,
+  type McpToolSnapshot,
+  type RegisteredMcpServer,
+} from "@deskvoice/tools/mcp-servers";
 import { SafeFetchTimeoutError, UnsafeDestinationError } from "@deskvoice/tools/safe-fetch";
 import { WEBHOOK_DEFAULT_TIMEOUT_SECONDS, WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_MIN_TIMEOUT_SECONDS } from "@deskvoice/tools/webhook-timeout";
 import { z } from "zod";
@@ -83,6 +95,34 @@ export interface McpServerView {
   tools: McpToolSnapshot[];
   /** Os agentes da organização que usam alguma ferramenta deste servidor. */
   agents: McpAgentUse[];
+  /** A conexão OAuth, quando o servidor tem uma. Nunca o token. */
+  oauth?: McpOAuthView;
+}
+
+/** O que a tela mostra do OAuth de um servidor: nunca o token. */
+export interface McpOAuthView {
+  connected: boolean;
+  expired: boolean;
+  /** Há `refresh_token`: o vencido é renovado no uso, sem o operador reconectar. */
+  renewable: boolean;
+  issuer?: string;
+  scopes: string[];
+  /** `true` quando o servidor oferece registro dinâmico: a tela pode oferecer "conectar" sem cadastro manual. */
+  canRegister: boolean;
+}
+
+/** O vencimento é medido com o relógio da instalação (`deps.clock.now()`), nunca com o da máquina. */
+export function oauthView(server: Pick<RegisteredMcpServer, "oauth">, now: Date): McpOAuthView | undefined {
+  if (server.oauth === undefined) return undefined;
+  const tokens = server.oauth.tokens;
+  return {
+    connected: tokens?.accessToken !== undefined,
+    expired: tokens !== undefined && tokenExpired(tokens, now),
+    renewable: tokens?.refreshToken !== undefined,
+    issuer: server.oauth.issuer,
+    scopes: server.oauth.scopes,
+    canRegister: server.oauth.registrationEndpoint !== undefined,
+  };
 }
 
 const netOf = (deps: ServerDeps) => ({
@@ -120,23 +160,26 @@ async function agentsUsing(q: OrgQuery, slug: string): Promise<McpAgentUse[]> {
   return rows;
 }
 
-export function serverView(server: RegisteredMcpServer, agents: McpAgentUse[]): McpServerView {
+export function serverView(server: RegisteredMcpServer, agents: McpAgentUse[], now: Date): McpServerView {
+  const oauth = oauthView(server, now);
   return {
     slug: server.slug,
     label: server.label,
     url: server.url,
     headerName: server.headerName ?? MCP_DEFAULT_HEADER,
-    secret: { configured: server.secret !== undefined },
+    // Com token do OAuth, o `secret` lido é o cabeçalho montado com ele: o que a tela mostra é a conexão.
+    secret: { configured: server.secret !== undefined && server.oauth?.tokens === undefined },
     timeoutSeconds: server.timeoutSeconds ?? WEBHOOK_DEFAULT_TIMEOUT_SECONDS,
     fetchedAt: server.fetchedAt,
     tools: server.tools,
     agents,
+    ...(oauth !== undefined && { oauth }),
   };
 }
 
 export async function listServers(q: OrgQuery, deps: ServerDeps): Promise<McpServerView[]> {
   const servers = await loadMcpServers(q, deps.secretKey);
-  return Promise.all(servers.map(async (server) => serverView(server, await agentsUsing(q, server.slug))));
+  return Promise.all(servers.map(async (server) => serverView(server, await agentsUsing(q, server.slug), deps.clock.now())));
 }
 
 /** Grava a lista inteira e a relê pela mesma conferência da ligação: forma errada desfaz a transação. */
@@ -226,6 +269,22 @@ const loadLocked = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
 export const storedServer = (deps: ServerDeps, session: Session, slug: string): Promise<RegisteredMcpServer | undefined> =>
   withOrg(deps.db, session.organizationId, async (q) => (await loadOne(q, deps, slug)).server);
 
+/**
+ * O servidor com um token que vale agora, pela mesma renovação da ligação (`renewMcpTokens`): a leitura e a
+ * gravação do token correm em transações curtas, e o pedido ao servidor de autorização sai fora delas. Sem
+ * token do OAuth, o servidor volta como está.
+ */
+export async function usableServer(deps: ServerDeps, session: Session, server: RegisteredMcpServer): Promise<RegisteredMcpServer> {
+  if (server.oauth?.tokens === undefined) return server;
+  const store = { secretKey: deps.secretKey, transaction: <T>(fn: (q: OrgQuery) => Promise<T>) => withOrg(deps.db, session.organizationId, fn) };
+  try {
+    return await renewMcpTokens(server, store, netOf(deps), deps.clock.now());
+  } catch (error) {
+    if (error instanceof McpTokenRenewalError) throw new ApiError(409, "mcp_oauth_reconnect", "The OAuth connection of this server expired and could not be renewed. Connect it again.");
+    throw error;
+  }
+}
+
 /** O pedido de criação não cai em cima de um servidor gravado: o `slug` é único na organização. */
 export const refuseTaken = (create: boolean | undefined, previous: RegisteredMcpServer | undefined): void => {
   if (create === true && previous !== undefined)
@@ -310,7 +369,7 @@ export async function saveServer(q: OrgQuery, deps: ServerDeps, slug: string, bo
   };
   await writeServers(q, deps, previous ? servers.map((item) => (item.slug === slug ? saved : item)) : [...servers, saved]);
   const droppedFrom = await dropAgentTools(q, deps, leaving);
-  return { ...serverView(saved, await agentsUsing(q, slug)), droppedFrom };
+  return { ...serverView(saved, await agentsUsing(q, slug), deps.clock.now()), droppedFrom };
 }
 
 export type ToolChange = "new" | "changed" | "gone" | "same";
