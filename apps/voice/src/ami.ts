@@ -2,7 +2,7 @@
 // publica. O usuário `deskvoice` do `manager.conf` gerado só lê (`read = security`, `write =` vazio)
 // e a porta 5038 nunca sai da rede interna do Compose. O protocolo é texto: `Chave: valor` por linha,
 // e uma linha em branco fecha o bloco. Nada aqui pode derrubar o processo de voz nem atrasar uma
-// ligação: a AMI corre num socket à parte, e quem trata os eventos não toca a ligação.
+// ligação: a AMI corre num socket à parte, e quem a lê só grava em lote (`inbound-refused.ts`).
 import { connect as netConnect, type Socket } from "node:net";
 import { messageOf, silentLogger, type Logger } from "./log";
 import { realSchedule, type Schedule } from "./transport";

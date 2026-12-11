@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { connect } from "node:net";
 import { randomInt } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
@@ -434,5 +435,113 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     for (const id of numbers) if ((await page.request.delete(`/api/v1/phone-numbers/${id}`)).status() !== 200) left.push(`number ${id}`);
     for (const id of trunks) if ((await page.request.delete(`/api/v1/trunks/${id}`)).status() !== 200) left.push(`line ${id}`);
     expect(left, "what this test created must be removed").toEqual([]);
+  }
+});
+
+/** O id do contêiner do Asterisk da instalação, ou `null` quando esta máquina não alcança o Docker dela. */
+function asteriskContainer(): string | null {
+  try {
+    return execFileSync("docker", ["ps", "-q", "--filter", "label=com.docker.compose.service=asterisk"], { encoding: "utf8" }).trim().split("\n")[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tenta entrar na AMI de `host:port` com `secret`: devolve a resposta ao login (`Response: …`), ou o
+ * erro da conexão (`ECONNREFUSED`, `timeout`).
+ */
+function amiLogin(host: string, port: number, secret: string): Promise<string> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port });
+    let text = "";
+    const done = (value: string): void => {
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(5000, () => done("timeout"));
+    socket.on("error", (error: NodeJS.ErrnoException) => done(error.code ?? error.message));
+    socket.on("connect", () => socket.write(`Action: Login\r\nUsername: deskvoice\r\nSecret: ${secret}\r\n\r\n`));
+    socket.on("data", (chunk) => {
+      text += chunk.toString("latin1");
+      const response = /Response: (\w+)/.exec(text);
+      if (response) done(`Response: ${response[1]}`);
+    });
+  });
+}
+
+// DESA-544, fatia 2a: a linha por registro com o filtro ligado recusa, antes do plano de discagem, a
+// ligação que chega pelo `line` dela de um endereço fora da lista. O Asterisk publica a recusa na
+// AMI interna, e o processo de voz grava de onde ela veio em `inbound_refused`, uma ligação por
+// Call-ID, mesmo com o INVITE retransmitido. Contra o Asterisk de verdade da instalação do runner.
+test("porta da telefonia: a ligação que o filtro da linha recusa fica gravada com o endereço de onde veio, uma vez por ligação", async ({ page }) => {
+  test.setTimeout(300_000);
+  const host = sipHost();
+  const name = `Recusa ${unique()}`;
+  const probe = await SipProbe.open(host);
+  const registrar = await SipProbe.open(bridgeAddress());
+  let trunkId: string | null = null;
+  await signIn(page);
+  try {
+    // A AMI não sai da máquina: pelo endereço publicado da central, a 5038 não responde.
+    const published = await amiLogin(host, 5038, "qualquer");
+    test.info().annotations.push({ type: "AMI pelo endereço publicado", description: published });
+    expect(published, "the AMI port must never be published").toMatch(/^(ECONNREFUSED|timeout|EHOSTUNREACH)$/);
+    const container = asteriskContainer();
+    if (container === null) {
+      expect(process.env.CI, "in CI, the telephony server must be reachable through Docker").toBeFalsy();
+    } else {
+      // O manager.conf desta versão está montado, recarrega pelo módulo manager, e só aceita a senha certa.
+      const reload = execFileSync("docker", ["exec", container, "asterisk", "-rx", "module reload manager"], { encoding: "utf8" });
+      process.stdout.write(`[sonda] module reload manager: ${reload}\n`);
+      expect(reload).toContain("reloaded successfully");
+      const user = execFileSync("docker", ["exec", container, "asterisk", "-rx", "manager show user deskvoice"], { encoding: "utf8" });
+      process.stdout.write(`[sonda] manager show user deskvoice:\n${user}\n`);
+      expect(user).toMatch(/read perm:\s*security\b/);
+      expect(user).toMatch(/write perm:\s*<none>/);
+      const inside = execFileSync("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", container], { encoding: "utf8" }).trim().split(/\s+/)[0] ?? "";
+      expect(await amiLogin(inside, 5038, `errada-${unique()}`)).toBe("Response: Error");
+    }
+
+    // A linha por registro nasce com o filtro ligado; a lista é o endereço da segunda sonda, onde ela
+    // registra. A primeira sonda liga pelo `line` do registro, de fora da lista.
+    const created = await page.request.post("/api/v1/trunks", {
+      data: { name, host: `${registrar.local.address}:${registrar.local.port}`, username: "sonda", password: `sonda-${unique()}${unique()}`, authMode: "register" },
+    });
+    expect(created.status()).toBe(200);
+    const born = ((await created.json()) as { data: { id: string; inboundFilter: boolean } }).data;
+    trunkId = born.id;
+    expect(born.inboundFilter).toBe(true);
+    const lineToken = (): string | undefined => registrar.seen.filter((request) => request.method === "REGISTER" && request.line !== undefined).at(-1)?.line;
+    await expect.poll(lineToken, { timeout: 60_000 }).toBeDefined();
+    // O REGISTER chegou: a central já tem o endpoint da linha, com o filtro. Uma ligação pelo `line`
+    // do registro, de fora da lista, com o INVITE retransmitido duas vezes (e o ACK de cada resposta):
+    // tudo com o mesmo Call-ID. Nada mais é mandado à central antes, para a conta ser só desta ligação.
+    const call = await probe.invite(host, { to: "abc", from: mobile(), line: lineToken(), retransmit: 2 });
+    measured("filtro ligado, INVITE pelo line, retransmitido", call);
+    expect(call.answered).toBe(true);
+    expect(call.status).toBeGreaterThanOrEqual(400);
+    asteriskSaid([call]);
+
+    type Row = { id: string; inboundRefused?: Record<string, { at: string; calls: number }>; inboundSeen?: Record<string, unknown> };
+    const row = async (): Promise<Row | undefined> => ((await (await page.request.get("/api/v1/trunks")).json()) as { data: Row[] }).data.find((entry) => entry.id === trunkId);
+    // A voz grava em lote, no máximo uma vez por minuto por linha.
+    await expect.poll(async () => (await row())?.inboundRefused?.[host]?.calls, { timeout: 150_000, intervals: [5_000] }).toBe(1);
+    const first = await row();
+    test.info().annotations.push({ type: "inbound_refused", description: JSON.stringify(first?.inboundRefused) });
+    process.stdout.write(`[sonda] inbound_refused: ${JSON.stringify(first?.inboundRefused)}\n`);
+    expect(Object.keys(first?.inboundRefused ?? {})).toEqual([host]);
+    // Recusada antes do plano de discagem, a ligação não entrou: nada em `inbound_seen`.
+    expect(first?.inboundSeen).toEqual({});
+
+    // Mais uma ligação retransmitida, no minuto seguinte: soma exatamente uma.
+    const again = await probe.invite(host, { to: "abc", from: mobile(), line: lineToken(), retransmit: 2 });
+    measured("filtro ligado, segunda ligação retransmitida", again);
+    expect(again.status).toBeGreaterThanOrEqual(400);
+    await expect.poll(async () => (await row())?.inboundRefused?.[host]?.calls, { timeout: 150_000, intervals: [5_000] }).toBe(2);
+  } finally {
+    await probe.close();
+    await registrar.close();
+    if (trunkId) expect((await page.request.delete(`/api/v1/trunks/${trunkId}`)).status()).toBe(200);
   }
 });
