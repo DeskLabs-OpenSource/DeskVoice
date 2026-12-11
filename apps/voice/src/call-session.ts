@@ -481,6 +481,9 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
   /** Os agentes por onde a ligação passou: os limites da ligação são os menores entre eles. */
   const visited: AgentRow[] = [];
   let handoffs = 0;
+  // A fala que não se interrompe do primeiro agente, a que começa pelo aviso (#743): quando começou a
+  // tocar e até quando toca. Só o motor que a marca (`uninterruptible`) a preenche.
+  let notice: { startedAt: number; until: number } | undefined;
   let handingOff = false;
   /**
    * A transferência com volta (Vapi · fatia 5a) está tocando: o motor fechou, as ferramentas foram
@@ -584,6 +587,10 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     // transporte, que desliga como antes se ninguém atender.
     const end: Ending = transferring && pendingTransfer && !requested.released ? { ...pendingTransfer, released: true } : requested;
     ending = true;
+    // Quem desligou com o aviso tocando não o ouviu inteiro, e a linha do tempo diz quanto tocou. Nos
+    // outros fins a fila toca antes de soltar a linha (`hangup` e `transfer`), e o aviso sai inteiro.
+    const now = clock.now().getTime();
+    const noticeCut = end.callerGone && notice && now < notice.until ? { heardMs: Math.max(0, now - notice.startedAt) } : undefined;
     guard?.stop();
     // A ligação que encerra (a transferência para a equipe inclusive) não pergunta mais "ainda está
     // aí?". Um estado de espera da transferência que não encerre a sessão para esta guarda ao entrar nele.
@@ -602,6 +609,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       await voice?.close();
       // A peça do trecho também entrega o último consumo ao fechar; sem peça, nada muda aqui.
       if (leg?.piece) await closePiece(leg);
+      if (noticeCut) await event("recording_notice_cut", noticeCut);
       for (const [kind, payload] of end.events ?? []) await event(kind, payload);
       if (end.notice) await panelNotice(q, clock, callId, end.notice);
       // O trecho de volta terminou sem ninguém ficar com o próximo passo: o aviso "retorne a ligação"
@@ -1658,8 +1666,12 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       // O áudio sai na cadência real, um pedaço atrás do outro: o fim do que já foi entregue é o fim
       // da fala na linha. O da fala que não se interrompe (o aviso, #743) segura a interrupção.
       const ms = pcm.length / PCM16_8K_BYTES_PER_MS;
-      speakingUntil = Math.max(clock.now().getTime(), speakingUntil) + ms;
-      if (speech?.uninterruptible) unbrokenUntil = speakingUntil;
+      const startsAt = Math.max(clock.now().getTime(), speakingUntil);
+      speakingUntil = startsAt + ms;
+      if (speech?.uninterruptible) {
+        unbrokenUntil = speakingUntil;
+        if (handoffs === 0) notice = { startedAt: notice?.startedAt ?? startsAt, until: speakingUntil };
+      }
       silenceGuard.agentAudio(ms);
       idle?.agentAudio(ms);
       if (ending) return;

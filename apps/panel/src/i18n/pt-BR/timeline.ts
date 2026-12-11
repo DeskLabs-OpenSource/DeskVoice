@@ -124,6 +124,7 @@ const timeline = {
     call_started_outbound: "O agente iniciou a ligação",
     call_answered: "O agente atendeu",
     recording_notice: "Aviso de gravação",
+    recording_notice_cut: "Quem ligou desligou depois de {seconds} s da fala que começa pelo aviso de gravação, antes do fim dela.",
     tool: "Ferramenta",
     tool_running: "Em execução.",
     tool_args: "Dados enviados",

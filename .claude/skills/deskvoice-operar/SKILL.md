@@ -106,6 +106,7 @@ aconteceu nessa ligação?".
 |---|---|
 | `call_started`, `call_answered` | A ligação chegou e o agente atendeu |
 | `recording_notice` | O aviso de gravação foi falado |
+| `recording_notice_cut` | Quem ligou desligou com o aviso ainda tocando; `heardMs` diz quanto da fala que começa por ele tocou (só com o OpenAI Realtime) |
 | `transcript_user`, `transcript_agent` | O que cada lado disse |
 | `tool_called`, `tool_result` | O agente usou uma ferramenta, e o que ela devolveu |
 | `approval_requested`, `approval_decided` | O agente pediu autorização à equipe, e a resposta (ou o prazo que venceu) |

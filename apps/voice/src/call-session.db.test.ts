@@ -1333,7 +1333,7 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
   }
 
   it("o aviso da abertura não se interrompe: a fala por cima dele não descarta o áudio, e a de depois descarta (#743)", async () => {
-    const { transport, session, harness } = await openaiCall("notice-unbroken-openai", false);
+    const { callId, transport, session, harness } = await openaiCall("notice-unbroken-openai", false);
     const turnDetection = (message: Record<string, unknown>) =>
       (message.session as { audio: { input: { turn_detection: { interrupt_response: boolean } } } }).audio.input.turn_detection.interrupt_response;
 
@@ -1362,6 +1362,25 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
 
     transport.callerHangup();
     await session.done;
+    // Desligou depois do aviso: ele tocou inteiro, e a linha do tempo não diz que foi cortado.
+    expect(await kindsOf(app, callId)).not.toContain("recording_notice_cut");
+  });
+
+  it("quem desliga com o aviso tocando: a linha do tempo diz quanto da fala tocou (#743)", async () => {
+    const { callId, transport, session, harness } = await openaiCall("notice-cut-openai", false);
+    await fake.waitFor((message) => message.type === "response.create");
+    fake.send({ type: "response.created", response: {} });
+    // 2 s do aviso chegam à ponte de uma vez; quem ligou desliga 1,2 s depois.
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(16_000, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 32_000, "the notice audio");
+    harness.clock.advance(1_200);
+    transport.callerHangup();
+    await session.done;
+
+    const kinds = await kindsOf(app, callId);
+    expect(kinds.indexOf("recording_notice_cut")).toBeLessThan(kinds.indexOf("call_ended"));
+    const events = await eventsOf(app, callId);
+    expect(events.filter((event) => event.kind === "recording_notice_cut").map((event) => event.payload)).toEqual([{ heardMs: 1_200 }]);
   });
 
   it("interrupção com o agente tocando: o sinal de fala que vem junto arma a guarda", async () => {
