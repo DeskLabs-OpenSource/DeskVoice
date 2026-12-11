@@ -122,3 +122,25 @@ preciso reconectar.
 
 **Descadastrar** pede para digitar o identificador do servidor. Ao confirmar, as ferramentas dele
 saem de todo agente que as usa, e o segredo é apagado.
+
+## O DeskVoice como servidor MCP
+
+O caminho inverso: um sistema de fora, como um assistente de IA ou um ERP, lê as ligações e os
+agentes da organização pelo protocolo MCP. O acesso é só de leitura.
+
+1. Em **Configurações → Integrações**, na seção **O DeskVoice como servidor MCP**, digite um nome
+   para o token (quem vai usar) e clique em **Criar token**.
+2. Copie o token na hora: ele aparece uma vez só. Quem perder o token cria outro e revoga este.
+3. No sistema de fora, cadastre o **Endereço** que a seção mostra (o endereço público da instalação
+   mais `/mcp`) e o cabeçalho `Authorization: Bearer <token>`.
+
+O sistema de fora encontra três ferramentas:
+
+- `listar_ligacoes`: as ligações da organização;
+- `ler_ligacao`: uma ligação, pelo identificador;
+- `listar_agentes`: os agentes da organização.
+
+Cada token lê só a organização em que foi criado. A lista mostra quando cada token foi criado e
+usado pela última vez. **Revogar** pede confirmação com o nome do token; o sistema que o usa perde
+o acesso na hora, e o token fica na lista, marcado como revogado. A sessão de suporte da
+instalação vê **Criar token** e **Revogar** desativados.
