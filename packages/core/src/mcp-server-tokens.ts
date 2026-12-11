@@ -15,6 +15,11 @@ export interface McpServerPrincipal {
   tokenId: string;
   organizationId: string;
   scopes: string[];
+  /**
+   * A organização dona do token está suspensa (seção 3.3 do desenho do R8). O token continua achado,
+   * para a rota recusar com `organization_suspended`, e volta a valer quando ela for reativada.
+   */
+  suspended: boolean;
 }
 
 /** Token menor que isto não é token nosso: evita uma ida ao banco por palpite de scanner. */
@@ -27,12 +32,14 @@ export const MCP_SERVER_TOKEN_MIN_LENGTH = 24;
 export async function findMcpServerToken(db: Db, token: string): Promise<McpServerPrincipal | null> {
   if (token.length < MCP_SERVER_TOKEN_MIN_LENGTH) return null;
   const found = await withSystem(db, (q) =>
-    q.one<{ id: string; organization_id: string; scopes: string[] }>(
-      "select id, organization_id, scopes from mcp_server_tokens where token_hash = $1 and revoked_at is null",
+    q.one<{ id: string; organization_id: string; scopes: string[]; suspended: boolean }>(
+      `select t.id, t.organization_id, t.scopes, o.suspended_at is not null as suspended
+         from mcp_server_tokens t join organizations o on o.id = t.organization_id
+        where t.token_hash = $1 and t.revoked_at is null`,
       [hashToken(token)],
     ),
   );
-  return found === null ? null : { tokenId: found.id, organizationId: found.organization_id, scopes: found.scopes };
+  return found === null ? null : { tokenId: found.id, organizationId: found.organization_id, scopes: found.scopes, suspended: found.suspended };
 }
 
 /**

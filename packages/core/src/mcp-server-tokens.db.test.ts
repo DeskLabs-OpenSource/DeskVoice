@@ -40,8 +40,8 @@ describe("findMcpServerToken", () => {
   it("cada token encontra a própria organização, e não a vizinha", async () => {
     const a = await issue(orgA);
     const b = await issue(orgB);
-    expect(await findMcpServerToken(app, a.token)).toEqual({ tokenId: a.id, organizationId: orgA, scopes: ["read"] });
-    expect(await findMcpServerToken(app, b.token)).toEqual({ tokenId: b.id, organizationId: orgB, scopes: ["read"] });
+    expect(await findMcpServerToken(app, a.token)).toEqual({ tokenId: a.id, organizationId: orgA, scopes: ["read"], suspended: false });
+    expect(await findMcpServerToken(app, b.token)).toEqual({ tokenId: b.id, organizationId: orgB, scopes: ["read"], suspended: false });
   });
 
   it("revogado, inventado e curto demais não encontram ninguém", async () => {
@@ -49,6 +49,16 @@ describe("findMcpServerToken", () => {
     expect(await findMcpServerToken(app, revoked.token)).toBeNull();
     expect(await findMcpServerToken(app, `dvm_${randomUUID()}`)).toBeNull();
     expect(await findMcpServerToken(app, "curto")).toBeNull();
+  });
+
+  it("o token de organização suspensa é achado como suspenso, e volta a valer na reativação", async () => {
+    const org = await createOrganization(app, "MCP server suspensa");
+    const a = await issue(org, { name: "suspensa" });
+    const suspend = (at: Date | null) => withSystem(app, (q) => q.exec("update organizations set suspended_at = $2 where id = $1", [org, at]));
+    await suspend(now);
+    expect(await findMcpServerToken(app, a.token)).toMatchObject({ tokenId: a.id, organizationId: org, suspended: true });
+    await suspend(null);
+    expect(await findMcpServerToken(app, a.token)).toMatchObject({ tokenId: a.id, organizationId: org, suspended: false });
   });
 
   it("o token em claro não fica no banco", async () => {

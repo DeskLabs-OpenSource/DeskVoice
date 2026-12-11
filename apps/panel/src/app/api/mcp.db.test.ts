@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { hashToken, withOrg } from "@deskvoice/core";
+import { hashToken, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { call, createOrganization, createUser, startPanel } from "../../../test/kit";
 import { GET as get } from "./mcp/route";
@@ -94,6 +94,30 @@ describe("rota MCP: credencial", () => {
       expect(answer.status).toBe(401);
       expect(answer.json?.error?.code).toBe(-32001);
     }
+  });
+
+  it("organização suspensa recusa o token em todo método, sem carimbar o uso, e a reativação o devolve", async () => {
+    const { org, token } = await scene("suspensa");
+    const suspend = (at: Date | null) => withSystem(panel.app, (q) => q.exec("update organizations set suspended_at = $2 where id = $1", [org, at]));
+    const lastUsed = async () => (await withOrg(panel.app, org, (q) => q.one<{ last_used_at: Date | null }>("select last_used_at from mcp_server_tokens")))?.last_used_at ?? null;
+    await suspend(panel.clock.at);
+    for (const body of [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      toolCall("listar_ligacoes"),
+    ]) {
+      const answer = await rpc(token, body);
+      expect(answer.status).toBe(409);
+      expect(answer.json?.error).toMatchObject({ code: -32002, data: { code: "organization_suspended" } });
+      expect(answer.json?.result).toBeUndefined();
+    }
+    expect(await lastUsed()).toBeNull();
+
+    await suspend(null);
+    const back = await rpc(token, toolCall("listar_ligacoes"));
+    expect(back.status).toBe(200);
+    expect(payloadOf(back) as unknown[]).toHaveLength(1);
+    expect(await lastUsed()).not.toBeNull();
   });
 
   it("o uso do token deixa carimbo, sem mudar a resposta", async () => {
