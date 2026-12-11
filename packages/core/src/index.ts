@@ -26,6 +26,7 @@ export * from "./crm-call-note";
 export * from "./organization-defaults";
 export * from "./migrate";
 export * from "./organizations";
+export * from "./mcp-server-tokens";
 export * from "./password";
 export * from "./phone";
 export * from "./public-address";

@@ -30,6 +30,15 @@
 		reverse_proxy voice:8091
 	}
 
+	# O ponto de entrada MCP: cliente MCP pede `/mcp`, a rota do painel é `/api/mcp`. Sem este
+	# atalho, quem integra precisa adivinhar o prefixo do painel — e o desenho da #709 promete `/mcp`.
+	handle /mcp {
+		rewrite * /api/mcp
+		reverse_proxy panel:3000 {
+			flush_interval -1
+		}
+	}
+
 	# A rota do agente de atualização não é para a internet: o agente (install/agent.sh) fala de
 	# dentro do contêiner do painel, sem passar por aqui. Quem pedir por este endereço recebe
 	# "não existe". O painel recusa de novo por conta própria qualquer pedido que veio por proxy.
