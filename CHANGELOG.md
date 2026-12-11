@@ -3,6 +3,14 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.62.2] - 2026-12-11
+
+### Corrigido
+
+- **A linha do tempo diz quando quem ligou desligou com o aviso de gravação tocando** Com o motor OpenAI Realtime, quando quem ligou desliga antes do fim da fala que começa pelo aviso de gravação, a linha do tempo da ligação passa a mostrar, logo antes do fim da ligação, depois de quantos segundos dessa fala a pessoa desligou, contados pelo DeskVoice desde o começo da fala. O que tocou no aparelho dela pode ser um pouco menos. Antes, a linha do tempo mostrava só o "Aviso de gravação", com o texto, mesmo quando a pessoa desligava no meio dele. Na ligação recebida, essa fala é o aviso junto da saudação, então o tempo conta desde o começo do aviso, e a pessoa pode ter desligado já na saudação. No Gemini Live e no pipeline, a linha do tempo segue como antes. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+- **Com o cérebro Anthropic, a resposta cortada pelo desligar cobra a entrada que o provedor informou** Com o motor pipeline e o cérebro Anthropic, quando quem ligou desligava ou falava por cima com a resposta do cérebro já começando, o custo da entrada daquele pedido era estimado em um token por byte do que foi enviado. Em pt-BR, isso ficou em 2,3 a 2,5 vezes o real provável nas duas ligações medidas. Agora, se o provedor já informou quanto de entrada o pedido usou, que ele manda logo no começo da resposta, o custo da entrada é esse, e só a saída fica estimada. A linha do custo segue marcada como estimada. O pedido cortado antes desse começo segue estimado como antes. Esse provavelmente foi o caso da ligação medida em que o pedido cortado pesou 2/3 do custo, e lá nada mudaria. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+- **Nas ligações pelo WhatsApp, o silêncio das pausas de quem ligou chega inteiro à conversa** Nas pausas de quem ligou, o celular para de mandar áudio, e o DeskVoice manda silêncio à conversa no lugar. Antes, esse silêncio só começava depois de 100 ms sem áudio e ficava um pouco mais curto que a pausa. A cada pausa, o áudio que a conversa recebia ficava mais atrás da hora: numa ligação real de pouco mais de um minuto, pela contagem das pausas na gravação, pelo menos 3 segundos atrás. Isso é a causa provável de parte do crescimento, ao longo da ligação, da espera pelo fim da fala que a linha do tempo do motor pipeline mostra, e o detector de fim de fala recebia o silêncio mais tarde. Agora o silêncio cobre a pausa inteira, e o áudio da conversa acompanha a hora. Nas ligações pelo telefone e pelo navegador, nada muda. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
 ## [0.62.1] - 2026-12-11
 
 ### Corrigido
