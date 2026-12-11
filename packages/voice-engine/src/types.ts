@@ -16,6 +16,11 @@ export interface VoiceSessionConfig {
   instructions: string;
   /** Fala de abertura. O agente fala primeiro quando presente. */
   greeting?: string;
+  /**
+   * A abertura traz o aviso de gravação: a fala de quem ligou não a interrompe, como em
+   * `say(text, { uninterruptible: true })` (#743). Ausente, a abertura se interrompe como antes.
+   */
+  greetingUninterruptible?: boolean;
   voiceId?: string;
   /** BCP 47, ex.: "pt-BR". */
   language: string;
@@ -60,8 +65,12 @@ export interface Usage {
 export type CallerTurnSource = "vad" | "transcript";
 
 export interface VoiceSessionEvents {
-  /** Fala do agente. Sempre PCM16 mono 8 kHz, em pedaços de qualquer tamanho. */
-  audio(pcm16_8k: Buffer): void;
+  /**
+   * Fala do agente. Sempre PCM16 mono 8 kHz, em pedaços de qualquer tamanho. `speech.uninterruptible`
+   * marca o pedaço de uma fala que não se interrompe (a abertura com o aviso de gravação, ou um `say`
+   * pedido assim): quem toca o áudio não o descarta no `interrupted`. Sem a marca, nada muda.
+   */
+  audio(pcm16_8k: Buffer, speech?: { uninterruptible: true }): void;
   transcript(turn: { speaker: "user" | "agent"; text: string }): void;
   toolCall(call: { id: string; name: string; args: unknown }): void;
   /**
@@ -208,8 +217,12 @@ export interface VoiceSession {
   /** Áudio de quem ligou. Sempre PCM16 mono 8 kHz. */
   sendAudio(pcm16_8k: Buffer): void;
   sendToolResult(id: string, result: unknown): void;
-  /** Pede ao motor uma fala com este conteúdo (aviso de gravação, desculpa, espera). */
-  say(text: string): void;
+  /**
+   * Pede ao motor uma fala com este conteúdo (aviso de gravação, desculpa, espera). Com
+   * `uninterruptible`, o motor que sabe fazer isso pede ao provedor que não corte a fala e marca o
+   * áudio dela (`audio`, segundo argumento); o que não sabe fala como antes (#743).
+   */
+  say(text: string, options?: { uninterruptible?: boolean }): void;
   /**
    * Pede ao provedor que dê por encerrada a fala de quem ligou e responda ao que ouviu. A guarda
    * contra o silêncio chama isto quando o provedor não viu o fim do turno.
