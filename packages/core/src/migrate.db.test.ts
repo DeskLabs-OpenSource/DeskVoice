@@ -326,7 +326,7 @@ describe("runMigrations", () => {
     expect(await filter(await trunk("198.51.100.80", "ip", [], []))).toBe(true);
   });
   it("o agente que já tem call_webhook fica com as integrações da central da organização dele, na ordem dela; o resto e a central fora da forma ficam vazios", async () => {
-    const ALLOWED = "20261130T013000_integracoes_por_agente.sql";
+    const ALLOWED = "20261211T210335_integracoes_por_agente.sql";
     for (const name of await readdir(REAL_MIGRATIONS)) if (name < ALLOWED) await copyFile(path.join(REAL_MIGRATIONS, name), path.join(dir, name));
     await runMigrations(db, dir);
     const orgs = (await db.pool.query<{ id: string }>("insert into organizations (name) values ('A'), ('B'), ('Sem'), ('Torta'), ('Itens') returning id")).rows.map((row) => row.id);
