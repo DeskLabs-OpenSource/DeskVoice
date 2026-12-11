@@ -122,6 +122,7 @@ const timeline: TimelineDictionary = {
     call_started_outbound: "El agente inició la llamada",
     call_answered: "El agente atendió",
     recording_notice: "Aviso de grabación",
+    recording_notice_cut: "Quien llamó colgó a los {seconds} s de la frase que empieza con el aviso de grabación, antes de que terminara.",
     tool: "Herramienta",
     tool_running: "En ejecución.",
     tool_args: "Datos enviados",

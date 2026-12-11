@@ -28,6 +28,9 @@ export const CALL_EVENT_KINDS = [
   "call_started",
   "call_answered",
   "recording_notice",
+  // Quem ligou desligou antes do fim da fala que não se interrompe, a que começa pelo aviso (#743):
+  // `{ heardMs }`, quanto dela tocou.
+  "recording_notice_cut",
   "transcript_user",
   "transcript_agent",
   // A transcrição de quem ligou repetia o vocabulário do agente e saiu da conversa: `{ reason, words }`,

@@ -722,6 +722,12 @@ export function Timeline({
         const seconds = (Number(p.silentMs) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
         return { ...base, tone: "neutral", icon: ClockCountdown, body: <Quiet>{fill(said, { seconds })}</Quiet> };
       }
+      case "recording_notice_cut": {
+        // Quem ligou desligou com a abertura ainda tocando: o aviso vem primeiro nela, então pode não ter
+        // tocado inteiro. O payload traz quanto da fala tocou, e não o que foi dito.
+        const seconds = (Number(p.heardMs) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
+        return { ...base, tone: "neutral", icon: RecordIcon, body: <Quiet>{fill(e.recording_notice_cut, { seconds })}</Quiet> };
+      }
       case "transcript_discarded": {
         // A transcrição só repetia o vocabulário do agente (o eco do prompt), e não virou fala de quem
         // ligou. O payload não traz o texto do eco, só quantas palavras ele tinha.
