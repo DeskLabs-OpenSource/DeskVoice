@@ -50,10 +50,10 @@ equal "pasta com a senha da ARI fechada para outros usuários" 700 "$(mode_of "$
 # que ele monta precisa sair legível, qualquer que seja o umask. Achado na primeira instalação
 # real: o plano de discagem e a ARI não carregaram e a checagem dizia "ok".
 ( umask 077
-  chmod 600 "$D/asterisk/extensions.conf" "$D/asterisk/http.conf" "$D/asterisk/modules.conf" "$D/asterisk/logger.conf"
+  chmod 600 "$D/asterisk/extensions.conf" "$D/asterisk/http.conf" "$D/asterisk/modules.conf" "$D/asterisk/logger.conf" "$D/asterisk/manager.conf.tmpl"
   rm -rf "$G"
   source "$KIT/_common.sh"; render_asterisk_config )
-for f in extensions.conf http.conf ari.conf rtp.conf pjsip.conf modules.conf logger.conf; do
+for f in extensions.conf http.conf ari.conf rtp.conf pjsip.conf modules.conf logger.conf manager.conf; do
   check "umask 077: $f existe na pasta montada" test -s "$G/$f"
   equal "umask 077: $f legível pelo Asterisk" 644 "$(mode_of "$G/$f")"
 done
@@ -85,6 +85,19 @@ contains "o compose monta o logger.conf gerado" "$(grep -E '^\s+- \./asterisk/' 
 # volta, reprova.
 equal "o logger.conf só escreve no console, com WARNING e ERROR" "console => warning,error" "$(grep -Ev '^[[:space:]]*(;|\[|$)' "$G/logger.conf")"
 equal "o logger.conf mudado é recarregado pelo módulo logger, sem reiniciar" logger "$(asterisk_module_of logger.conf)"
+# A AMI interna (DESA-544, fatia 2a): o processo de voz lê dela só os eventos de segurança. Mesma
+# senha da ARI, um usuário que só lê a classe de segurança, só o FailedACL, e a porta nunca publicada.
+contains "o manager.conf recebe a senha da ARI" "$(cat "$G/manager.conf")" "secret = $(env_get "$D/app.env" ARI_PASSWORD)"
+equal "o manager.conf tem um usuário só, o deskvoice" "[general] [deskvoice]" "$(grep -E '^\[' "$G/manager.conf" | tr '\n' ' ' | sed 's/ $//')"
+equal "o manager.conf: o usuário só lê a classe de segurança, não manda nada, e só o FailedACL passa" "read = security|write =|eventfilter = Event: FailedACL" "$(grep -E '^(read|write|eventfilter)[[:space:]]*=' "$G/manager.conf" | tr '\n' '|' | sed 's/|$//')"
+refuse "o manager.conf não liga a AMI por HTTP" grep -Eq '^[[:space:]]*webenabled' "$G/manager.conf"
+check "o manager.conf não escreve uma linha de log a cada conexão" grep -qx 'displayconnects = no' "$G/manager.conf"
+contains "o compose monta o manager.conf gerado" "$(grep -E '^\s+- \./asterisk/' "$D/docker-compose.yml")" "./asterisk/generated/manager.conf:/etc/asterisk/manager.conf:ro"
+equal "o manager.conf mudado é recarregado pelo módulo manager, sem reiniciar" manager "$(asterisk_module_of manager.conf)"
+# As portas que cada serviço publica (as linhas da lista `ports:` dele), de um Compose.
+published_ports() { awk '/^  [a-z-]+:/ { inside = 0 } /^    ports:/ { inside = 1; next } inside && /^    [a-z_]+:/ { inside = 0 } inside && /^ *- / { print }' "$1"; }
+check "o compose publica a 5060 do Asterisk (o leitor de portas enxerga a lista)" grep -q '5060:5060/udp' <(published_ports "$REPO/deploy/docker-compose.yml")
+refuse "o compose nunca publica a 5038 (a AMI)" grep -q 5038 <(published_ports "$REPO/deploy/docker-compose.yml")
 lacks "o compose não monta mais arquivo direto do repositório" "$(grep -E '^\s+- \./asterisk/' "$D/docker-compose.yml")" "./asterisk/extensions.conf"
 # Sem o modelo do modules.conf, só a volta da atualização segue (a versão anterior pode ser de antes
 # dele). Na instalação, e em toda chamada sem --rollback, é repositório incompleto, como os outros.
@@ -106,6 +119,17 @@ equal "... e sai da lista do que recarregar; o que mais estava nela fica" rtp.co
 rm -f "$G/.reload-pending"
 check "... e o modules.conf, que tem modelo, continua gerado" test -s "$G/modules.conf"
 mv "$D/asterisk/logger.conf.fora" "$D/asterisk/logger.conf"
+# O mesmo vale para o manager.conf: a versão anterior pode ser de antes dele.
+mv "$D/asterisk/manager.conf.tmpl" "$D/asterisk/manager.conf.tmpl.fora"
+( source "$KIT/_common.sh"; render_asterisk_config ) >/dev/null 2>&1; equal "sem o modelo do manager.conf, a instalação falha" 1 "$?"
+printf '%s\n' manager.conf rtp.conf > "$G/.reload-pending"
+( source "$KIT/_common.sh"; render_asterisk_config --rollback ) >/dev/null 2>&1; equal "sem o modelo do manager.conf, a volta segue" 0 "$?"
+refuse "... e o manager.conf gerado sai (o Compose da versão anterior não o monta)" test -e "$G/manager.conf"
+equal "... e sai da lista do que recarregar; o que mais estava nela fica" rtp.conf "$(cat "$G/.reload-pending")"
+rm -f "$G/.reload-pending"
+mv "$D/asterisk/manager.conf.tmpl.fora" "$D/asterisk/manager.conf.tmpl"
+( source "$KIT/_common.sh"; render_asterisk_config --rollback ) >/dev/null 2>&1
+check "na volta, com o modelo no disco, o manager.conf é gerado" test -s "$G/manager.conf"
 mv "$D/asterisk/rtp.conf.tmpl" "$D/asterisk/rtp.conf.tmpl.fora"
 ( source "$KIT/_common.sh"; render_asterisk_config --rollback ) >/dev/null 2>&1; equal "na volta, os outros modelos continuam obrigatórios" 1 "$?"
 mv "$D/asterisk/rtp.conf.tmpl.fora" "$D/asterisk/rtp.conf.tmpl"
