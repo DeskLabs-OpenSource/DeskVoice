@@ -82,16 +82,35 @@ describe("ligação pelo WhatsApp: o transporte contra o par do WaCalls", { time
     const caller = tone(960, 16_000);
     context.fake.channel?.send(caller);
     await waitFor(() => context.heard.length === 1, "the caller audio");
-    // Nada chega do celular por 600 ms: depois de 100 ms sem áudio, um pedaço de silêncio a cada 20 ms.
+    // Nada chega do celular por 600 ms: passados 100 ms sem áudio, o silêncio cobre a pausa desde o
+    // começo, e a conversa recebe 600 ms ao todo (60 ms de fala e 540 ms de silêncio, #745).
     for (let elapsed = 0; elapsed < 600; elapsed += 20) context.time.advance(20);
     const filled = context.heard.slice(1);
-    expect(filled).toHaveLength(26);
+    expect(filled).toHaveLength(27);
     for (const frame of filled) expect(frame.equals(Buffer.alloc(320))).toBe(true);
     // O áudio volta: o silêncio para de ser inventado.
     context.fake.channel?.send(caller);
-    await waitFor(() => context.heard.length === 28, "the caller audio again");
+    await waitFor(() => context.heard.length === 29, "the caller audio again");
     context.time.advance(80);
-    expect(context.heard).toHaveLength(28);
+    expect(context.heard).toHaveLength(29);
+  });
+
+  it("muitas pausas curtas e o timer atrasado: o áudio entregue à conversa acompanha o relógio (#745)", async () => {
+    const context = await connect();
+    await started(context);
+    const heardMs = (): number => context.heard.reduce((sum, pcm) => sum + pcm.length / 16, 0);
+    // Dez vezes: 40 ms de fala, entregues de uma vez, e 160 ms de relógio, com o relógio andando de 80 em 80 ms (o timer de
+    // 20 ms que dispara atrasado). Antes, cada pausa perdia os primeiros 100 ms e o atraso do timer.
+    for (let turn = 0; turn < 10; turn++) {
+      const before = context.heard.length;
+      context.fake.channel?.send(tone(640, 16_000));
+      await waitFor(() => context.heard.length === before + 1, "the caller audio");
+      context.time.advance(80);
+      context.time.advance(80);
+    }
+    context.time.advance(80);
+    // 1 680 ms no relógio, e a conversa recebeu os mesmos 1 680 ms (o código anterior entregava 1 280).
+    expect(heardMs()).toBe(1_680);
   });
 
   it("nada sai antes de o WaCalls dizer connected: a saudação não se perde no buffer de 240 ms dele", async () => {
