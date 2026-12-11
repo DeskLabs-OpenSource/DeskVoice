@@ -462,6 +462,11 @@ class PipelineSession implements PipelineVoiceSession {
     return true;
   }
 
+  /** Uma rodada do cérebro em curso (o pedido, ou a espera das ferramentas dele): a resposta vem. */
+  answering(): boolean {
+    return !this.finished && this.busy;
+  }
+
   async close(): Promise<void> {
     if (this.finished) return;
     this.finished = true;

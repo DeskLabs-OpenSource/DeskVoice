@@ -398,6 +398,22 @@ describe("motor pipeline: say, guide e o fim do turno pela guarda", () => {
     await session.close();
   });
 
+  it("`answering` diz que a resposta vem enquanto o pedido ao cérebro corre, e deixa de dizer quando a rodada acaba", async () => {
+    brain = await startFakeBrain();
+    const voice = countedVoice();
+    const held = gate();
+    brain.reply([held.hold, text("Pois não."), usage(10, 2)]);
+    const { session, log } = await open(piecesOf(voice.synthesizer, [{ afterAudioMs: 20, text: "Quero falar com a Ana.", final: true }]));
+    expect(session.answering?.()).toBe(false);
+    speak(session, 20);
+    await until(() => brain?.requests.length === 1, "o pedido");
+    expect(session.answering?.()).toBe(true);
+    held.release();
+    await until(() => log.events.includes("agent: Pois não."), "a resposta");
+    expect(session.answering?.()).toBe(false);
+    await session.close();
+  });
+
   it("o final atrasado que estende o parcial que `closeCallerTurn` usou: só o resto vira turno, e nada se perde", async () => {
     brain = await startFakeBrain();
     const voice = countedVoice();
