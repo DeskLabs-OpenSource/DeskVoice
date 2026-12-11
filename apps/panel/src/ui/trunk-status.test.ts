@@ -19,42 +19,52 @@ describe("trunkFailure", () => {
 });
 
 describe("allowedView", () => {
-  const refusesAll = { status: "warn", lastError: "The exchange refuses this line's calls until the name sip.operadora.example resolves. Add the provider's addresses to Extra addresses." };
-  const onlyExtras = { status: "warn", lastError: "Until the name sip.operadora.example resolves, the exchange accepts this line's calls only from Extra addresses." };
-  const notApplied = { status: "unverified", lastError: null };
-  const leftOut = { status: "fail", lastError: "This line was left out of the telephony configuration: a line that registers needs user and password." };
-  const providerDown = { status: "fail", lastError: "The provider does not answer." };
-  const line = (inboundAllowed: string[], state: { status: string; lastError: string | null }) => ({ inboundAllowed, ...state });
+  const REFUSES_ALL = "The exchange refuses this line's calls until the name sip.operadora.example resolves. Add the provider's addresses to Extra addresses.";
+  const ONLY_EXTRAS = "Until the name sip.operadora.example resolves, the exchange accepts this line's calls only from Extra addresses.";
+  const line = (inboundAllowed: string[], inboundWarning: string | null = null) => ({ inboundAllowed, inboundWarning });
 
   it("with addresses: accepts only from the list and refuses the others", () => {
-    expect(allowedView(line(["203.0.113.7"], { status: "ok", lastError: null }))).toEqual({ value: "list", others: true, warning: null });
-    expect(allowedView(line(["203.0.113.7"], providerDown))).toEqual({ value: "list", others: true, warning: null });
+    expect(allowedView(line(["203.0.113.7"]))).toEqual({ value: "list", others: true, warning: null });
   });
 
   it("an empty list always means the server refuses every call for the line (not applied, left out, provider down)", () => {
-    for (const state of [notApplied, leftOut, providerDown, { status: "ok", lastError: null }]) {
-      expect(allowedView(line([], state))).toEqual({ value: "allowedNone", others: false, warning: null });
-    }
+    expect(allowedView(line([]))).toEqual({ value: "allowedNone", others: false, warning: null });
   });
 
   it("contract 8: a name that never resolved and no extras: no address, and the warning says the server refuses all until the name resolves", () => {
-    expect(allowedView(line([], refusesAll))).toEqual({ value: "allowedNone", others: false, warning: "nameRefusesAll" });
+    expect(allowedView(line([], REFUSES_ALL))).toEqual({ value: "allowedNone", others: false, warning: "nameRefusesAll" });
   });
 
   it("contract 8: a name that never resolved with extras: the list is only the extras, and the warning says so", () => {
-    expect(allowedView(line(["198.51.100.1"], onlyExtras))).toEqual({ value: "list", others: true, warning: "nameOnlyExtras" });
+    expect(allowedView(line(["198.51.100.1"], ONLY_EXTRAS))).toEqual({ value: "list", others: true, warning: "nameOnlyExtras" });
   });
 
-  it("the warning only goes with the list it describes, and only while the line asks for attention", () => {
-    expect(allowedView(line(["198.51.100.1"], refusesAll)).warning).toBeNull();
-    expect(allowedView(line([], onlyExtras)).warning).toBeNull();
-    expect(allowedView(line([], { ...refusesAll, status: "ok" })).warning).toBeNull();
+  it("the warning only goes with the list it describes", () => {
+    expect(allowedView(line(["198.51.100.1"], REFUSES_ALL)).warning).toBeNull();
+    expect(allowedView(line([], ONLY_EXTRAS)).warning).toBeNull();
+    expect(allowedView(line([], "The provider name could not be resolved (sip.operadora.example: ESERVFAIL).")).warning).toBeNull();
+  });
+
+  it("the warning comes from its own field, whatever the line's health says (provider down, just reloaded, answering)", () => {
+    for (const health of [
+      { status: "fail", lastError: "The provider does not answer." },
+      { status: "warn", lastError: "The line is loaded, but the provider has not been checked yet. Try again in a minute." },
+      { status: "ok", lastError: null },
+    ]) {
+      const refusesAll = { ...health, ...line([], REFUSES_ALL) };
+      const onlyExtras = { ...health, ...line(["198.51.100.1"], ONLY_EXTRAS) };
+      expect(allowedView(refusesAll).warning).toBe("nameRefusesAll");
+      expect(allowedView(onlyExtras).warning).toBe("nameOnlyExtras");
+    }
+    // O texto do aviso só na saúde (como antes da coluna) não é o aviso.
+    const onlyInHealth = { status: "warn", lastError: REFUSES_ALL, ...line([]) };
+    expect(allowedView(onlyInHealth).warning).toBeNull();
   });
 
   it("the screen recognizes the same beginning the voice process writes", async () => {
-    const { EMPTY_ALLOWED, ONLY_EXTRAS } = await import("../../../voice/src/trunks");
-    expect(refusesAll.lastError.startsWith(EMPTY_ALLOWED)).toBe(true);
-    expect(onlyExtras.lastError.startsWith(ONLY_EXTRAS)).toBe(true);
+    const voice = await import("../../../voice/src/trunks");
+    expect(REFUSES_ALL.startsWith(voice.EMPTY_ALLOWED)).toBe(true);
+    expect(ONLY_EXTRAS.startsWith(voice.ONLY_EXTRAS)).toBe(true);
   });
 });
 

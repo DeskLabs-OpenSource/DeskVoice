@@ -30,7 +30,7 @@ import {
   type FakeAri,
 } from "./testing/db";
 import { waitFor } from "./testing/helpers";
-import { applyTrunks, BLOCK_TOO_WIDE_REASON, checkTrunks, extraNameReason, refreshAllowed, type ResolveName, type TrunksDeps } from "./trunks";
+import { applyTrunks, BLOCK_TOO_WIDE_REASON, checkTrunks, EMPTY_ALLOWED, extraNameReason, ONLY_EXTRAS, refreshAllowed, type ResolveName, type TrunksDeps } from "./trunks";
 import { createSimulatedEngine } from "@deskvoice/voice-engine";
 
 const { app, owner } = openTestDbs();
@@ -574,6 +574,111 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     ari.loadsFile = file;
     expect(await applyTrunks(trunksDeps(ari, file, fakeClock(), async (asked) => (asked === name ? ["203.0.113.74"] : anyName(asked))))).toMatchObject({ applied: true });
     expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
+  });
+});
+
+describe("o aviso do conjunto em coluna própria (#737)", { timeout: 120_000 }, () => {
+  const warningOf = async (id: string): Promise<string | null | undefined> =>
+    (await withSystem(app, (q) => q.one<{ inbound_warning: string | null }>("select inbound_warning from trunks where id = $1", [id])))?.inbound_warning;
+  const dnsDown: ResolveName = async (name) => {
+    throw Object.assign(new Error(`queryA ENOTFOUND ${name}`), { code: "ENOTFOUND" });
+  };
+  /** Uma linha por registro cujo nome não resolve, aplicada como na partida da voz (o Asterisk a lista como "unknown"). */
+  async function scene(label: string, matchExtra: string[] = []) {
+    const organizationId = await createOrganization(app, label);
+    const name = `sip.${randomInt(1, 1_000_000)}.${label}.example`;
+    const line = await createTrunk(app, organizationId, { host: name, matchExtra });
+    let answer: ResolveName = async (asked) => (asked === name ? dnsDown(asked) : anyName(asked));
+    const ari = fakeAri();
+    const file = path.join(scratch, label, "pjsip_trunks.conf");
+    ari.loadsFile = file;
+    const deps = trunksDeps(ari, file, fakeClock(), (asked) => answer(asked));
+    /** A conferência de saúde com o provedor da linha no estado pedido; `undefined` volta ao Asterisk que lê o arquivo. */
+    const check = async (state?: "online" | "offline") => {
+      ari.loadsFile = state === undefined ? file : undefined;
+      ari.endpoints = state === undefined ? [] : [{ resource: `trunk-${line}`, state }];
+      const health = (await checkTrunks(deps)).find((trunk) => trunk.id === line);
+      ari.loadsFile = file;
+      return health;
+    };
+    return { line, name, ari, deps, check, resolves: (addresses: string[]) => void (answer = async (asked) => (asked === name ? addresses : anyName(asked))) };
+  }
+
+  it("T1: recarga, depois 'não conferida', depois o provedor responde: a linha volta a 'warn' com o aviso, nunca 'ok'", async () => {
+    const { line, deps, check } = await scene("aviso-sem-extras");
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    const warning = await warningOf(line);
+    expect(warning?.startsWith(EMPTY_ALLOWED)).toBe(true);
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: warning });
+
+    // Logo depois da recarga, o Asterisk ainda não conferiu o provedor: a saúde diz isso, e o aviso fica.
+    expect(await check()).toMatchObject({ status: "warn", detail: expect.stringContaining("has not been checked yet") });
+    expect(await warningOf(line)).toBe(warning);
+    // O provedor responde: a linha segue pedindo atenção, com o aviso.
+    expect(await check("online")).toEqual({ id: line, status: "warn", detail: warning });
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: warning });
+    expect(await warningOf(line)).toBe(warning);
+
+    // Reiniciar a voz (aplicar de novo) e conferir de novo dá o mesmo.
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    expect(await check()).toMatchObject({ status: "warn" });
+    expect(await check("online")).toEqual({ id: line, status: "warn", detail: warning });
+    expect(await warningOf(line)).toBe(warning);
+  });
+
+  it("T2: com extras, o provedor cai e volta: a linha 'fail' mantém o aviso, e volta a 'warn' com ele", async () => {
+    const { line, deps, check } = await scene("aviso-com-extras", ["198.51.100.91"]);
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    const warning = await warningOf(line);
+    expect(warning?.startsWith(ONLY_EXTRAS)).toBe(true);
+
+    expect(await check("offline")).toMatchObject({ status: "fail", detail: expect.stringContaining("does not answer") });
+    expect(await trunkRow(line)).toMatchObject({ status: "fail", last_error: expect.stringContaining("does not answer") });
+    expect(await warningOf(line)).toBe(warning);
+    expect(await check("online")).toEqual({ id: line, status: "warn", detail: warning });
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: warning });
+  });
+
+  it("T3: o nome passa a resolver: o relógio tira o aviso sem ninguém mexer, e a linha que responde fica 'ok'", async () => {
+    const { line, deps, check, resolves } = await scene("aviso-resolve");
+    await applyTrunks(deps);
+    expect(await check("online")).toMatchObject({ status: "warn" });
+    expect(await warningOf(line)).not.toBeNull();
+    // A última conferência deixou a saúde em "ainda não conferida": o aviso segue só na coluna.
+    expect(await check()).toMatchObject({ status: "warn", detail: expect.stringContaining("has not been checked yet") });
+
+    resolves(["203.0.113.93"]);
+    expect(await refreshAllowed(deps)).toBe(true);
+    expect(await warningOf(line)).toBeNull();
+    expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
+    expect(await check("online")).toEqual({ id: line, status: "ok", detail: "The provider answers." });
+  });
+
+  it("o aviso do destino antigo não volta: o nome antigo falha enquanto a tela troca o host, e a coluna fica vazia", async () => {
+    const organizationId = await createOrganization(app, "aviso-destino-antigo");
+    const name = `sip.${randomInt(1, 1_000_000)}.aviso-antigo.example`;
+    const line = await createTrunk(app, organizationId, { host: name });
+    const ari = fakeAri();
+    const file = path.join(scratch, "aviso-destino-antigo", "pjsip_trunks.conf");
+    ari.loadsFile = file;
+    // O nome antigo não resolve, e no meio a tela troca o host (e zera as colunas, como faz o painel).
+    const resolve: ResolveName = async (asked) => {
+      if (asked !== name) return anyName(asked);
+      await withSystem(app, (q) => q.exec("update trunks set host = $2, inbound_from_name = '{}', inbound_from_name_seen = '{}', inbound_allowed = '{}', inbound_resolved_at = null, inbound_warning = null where id = $1", [line, `novo.${name}`]));
+      return dnsDown(asked);
+    };
+    await applyTrunks(trunksDeps(ari, file, fakeClock(), resolve));
+    expect(await warningOf(line)).toBeNull();
+  });
+
+  it("T4: o aviso gravado só em last_error (de quem atualiza, sem a coluna) sai quando o nome resolve", async () => {
+    const { line, name, deps, resolves } = await scene("aviso-so-no-last-error");
+    const old = `${EMPTY_ALLOWED} ${name} resolves. Add the provider's addresses to Extra addresses.`;
+    await withSystem(app, (q) => q.exec("update trunks set status = 'warn', last_error = $2, inbound_warning = null where id = $1", [line, old]));
+    resolves(["203.0.113.94"]);
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
+    expect(await warningOf(line)).toBeNull();
   });
 });
 

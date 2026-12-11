@@ -127,6 +127,8 @@ já gera a partir das linhas (`applyTrunks`, em `apps/voice/src/trunks.ts`), e n
      this line's calls until the name X resolves. Add the provider's addresses to Extra
      addresses."; com extras, "Until the name X resolves, the exchange accepts this line's calls
      only from Extra addresses.". A tela reconhece os dois começos e diz o mesmo nos 3 idiomas.
+     O motivo fica em `trunks.inbound_warning`, à parte de `last_error`, para a conferência da
+     linha não o apagar (#737).
    - O render sem conjunto para uma linha (fora do mapa, ou o render sem mapa que só decide quem
      é emitido) escreve o endpoint com os 2 `deny` e sem `permit`: falha fechada.
    - Os contratos 9 (teto) e 10 (janela de 24 h) não mudam.

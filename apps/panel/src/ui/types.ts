@@ -223,6 +223,12 @@ export interface Trunk {
    * de voz gravou. Só a linha por registro grava; a tela mostra os últimos 30 dias.
    */
   inboundSeen?: InboundSeen;
+  /**
+   * O aviso do conjunto liberado (o nome da linha por registro que não resolve, por exemplo), como o
+   * processo de voz gravou ao calcular o conjunto; `null` sem aviso. Fica à parte da saúde
+   * (`status`/`lastError`): as conferências da linha não o apagam.
+   */
+  inboundWarning: string | null;
   status: string;
   lastCheckAt: string | null;
   lastError: string | null;

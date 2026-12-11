@@ -113,6 +113,7 @@ const FAKE_TRUNKS = [1, 2, 3].map((n) => ({
   inboundAllowed: [],
   inboundResolvedAt: null,
   inboundFilter: true,
+  inboundWarning: null,
   status: "ok",
   lastCheckAt: null,
   lastError: null,
