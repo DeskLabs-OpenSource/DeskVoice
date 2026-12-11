@@ -462,9 +462,13 @@ class PipelineSession implements PipelineVoiceSession {
     return true;
   }
 
-  /** Uma rodada do cérebro em curso (o pedido, ou a espera das ferramentas dele): a resposta vem. */
+  /**
+   * A resposta vem: uma rodada do cérebro em curso (o pedido, ou a espera das ferramentas dele), ou a
+   * fala de uma resposta ainda na fila de saída. O `done` do cérebro chega antes do primeiro áudio
+   * quando a voz demora; a fala de `say` (sem `reply`) não conta, que a pergunta da guarda não é resposta.
+   */
   answering(): boolean {
-    return !this.finished && this.busy;
+    return !this.finished && (this.busy || this.output.some((utterance) => utterance.reply !== undefined && !utterance.cancelled));
   }
 
   async close(): Promise<void> {

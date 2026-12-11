@@ -414,6 +414,45 @@ describe("motor pipeline: say, guide e o fim do turno pela guarda", () => {
     await session.close();
   });
 
+  it("`answering` segue verdadeiro com a ferramenta pendente, e falso depois do `close` com a rodada aberta", async () => {
+    brain = await startFakeBrain();
+    const voice = countedVoice();
+    brain.reply([tool("c1", "agendar", '{"dia":"terça"}'), usage(40, 5)], [text("Marquei."), usage(60, 3)]);
+    const { session, log } = await open(piecesOf(voice.synthesizer, [{ afterAudioMs: 20, text: "Quero terça.", final: true }, { afterAudioMs: 40, text: "Obrigado.", final: true }]));
+    speak(session, 20);
+    await until(() => log.toolCalls.length === 1, "a ferramenta");
+    expect(session.answering?.()).toBe(true);
+    session.sendToolResult("c1", { ok: true });
+    await until(() => log.events.includes("agent: Marquei."), "a resposta depois da ferramenta");
+    expect(session.answering?.()).toBe(false);
+
+    const held = gate();
+    brain.reply([held.hold, text("Pois não."), usage(10, 2)]);
+    speak(session, 20);
+    await until(() => brain?.requests.length === 3, "o pedido seguinte");
+    expect(session.answering?.()).toBe(true);
+    await session.close();
+    expect(session.answering?.()).toBe(false);
+    held.release();
+  });
+
+  it("`answering` segue verdadeiro quando o texto do cérebro acabou e a voz ainda não devolveu áudio", async () => {
+    brain = await startFakeBrain();
+    const voice = gatedVoice();
+    brain.reply([text("Pois não."), usage(10, 2)]);
+    const { session, log } = await openRecorded(piecesOf(voice.synthesizer, [{ afterAudioMs: 20, text: "Oi.", final: true }]));
+    voice.holdOpening();
+    speak(session, 20);
+    // O `done` do cérebro cobra o pedido: a rodada acabou, e a fala dela espera a voz abrir.
+    await until(() => log.pieceUsage.some((line) => line.piece === "brain"), "o fim do texto do cérebro");
+    expect(log.audioBytes()).toBe(0);
+    expect(session.answering?.()).toBe(true);
+    voice.releaseOpening();
+    await until(() => log.events.includes("agent: Pois não."), "a resposta");
+    expect(session.answering?.()).toBe(false);
+    await session.close();
+  });
+
   it("o final atrasado que estende o parcial que `closeCallerTurn` usou: só o resto vira turno, e nada se perde", async () => {
     brain = await startFakeBrain();
     const voice = countedVoice();
