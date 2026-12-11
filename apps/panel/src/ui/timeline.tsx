@@ -253,6 +253,12 @@ export function Timeline({
       case "tool_result": {
         const outcome = event.kind === "tool_result" ? event : result;
         const failed = outcome?.payload.ok === false;
+        // Quem respondeu de fora (o servidor MCP) e quanto levou: só com `serverMs`, gravado quando o
+        // servidor respondeu, sem a espera da aprovação. O `durationMs` conta essa espera e existe também
+        // na negada, no teto e no prazo estourado, então não é lido. Sem os dois, a linha não inventa número.
+        const server = text(outcome?.payload.server);
+        const remoteMs = outcome?.payload.serverMs;
+        const remote = server !== "" && typeof remoteMs === "number" && Number.isFinite(remoteMs) && remoteMs >= 0 ? fill(e.tool_remote, { server, seconds: pipelineSeconds(remoteMs) }) : null;
         // Ferramenta cujos argumentos são texto sobre quem ligou: a linha do tempo não os guarda.
         const omitted = event.kind === "tool_called" && typeof p.args === "object" && p.args !== null && "omitted" in p.args;
         const hasArgs = event.kind === "tool_called" && !omitted && p.args !== null && p.args !== undefined && Object.keys(p.args).length > 0;
@@ -263,6 +269,7 @@ export function Timeline({
           body: (
             <Card tone={failed ? "fail" : undefined} title={<>{e.tool} <span className="font-medium">{t.names[text(p.name)] ?? text(p.name)}</span></>}>
               <p className={failed ? "text-fail" : "text-muted"}>{outcome ? text(outcome.payload.message) : e.tool_running}</p>
+              {remote ? <p className="text-[0.87rem] text-muted">{remote}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
               {omitted ? <p className="text-[0.87rem] text-muted">{e.tool_args_omitted}</p> : null}
               {p.erased === true || outcome?.payload.erased === true ? <Erased>{e.erased}</Erased> : null}
@@ -714,6 +721,24 @@ export function Timeline({
         const said = p.action === "ended" ? e.caller_idle.ended : p.action === "asked_again" ? e.caller_idle.asked_again : e.caller_idle.asked;
         const seconds = (Number(p.silentMs) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
         return { ...base, tone: "neutral", icon: ClockCountdown, body: <Quiet>{fill(said, { seconds })}</Quiet> };
+      }
+      case "recording_notice_cut": {
+        // Quem ligou desligou com a abertura ainda tocando: o aviso vem primeiro nela, então pode não ter
+        // tocado inteiro. O payload traz quanto da fala tocou, e não o que foi dito.
+        const seconds = (Number(p.heardMs) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
+        return { ...base, tone: "neutral", icon: RecordIcon, body: <Quiet>{fill(e.recording_notice_cut, { seconds })}</Quiet> };
+      }
+      case "transcript_discarded": {
+        // A transcrição só repetia o vocabulário do agente (o eco do prompt), e não virou fala de quem
+        // ligou. O payload não traz o texto do eco, só quantas palavras ele tinha.
+        const words = typeof p.words === "number" ? p.words : 0;
+        return { ...base, tone: "neutral", icon: MinusCircle, body: <Quiet>{fill(e.transcript_discarded, { words })}</Quiet> };
+      }
+      case "caller_audio_missing": {
+        // A ligação pelo WhatsApp ficou conectada sem nenhum som de quem ligou. É aviso, e não falha:
+        // quem ligou e ficou calado também chega aqui, porque o WhatsApp manda silêncio exato.
+        const seconds = Number(p.connectedSeconds).toLocaleString(locale, { maximumFractionDigits: 1 });
+        return { ...base, tone: "neutral", icon: ClockCountdown, body: <Quiet>{fill(e.caller_audio_missing, { seconds })}</Quiet> };
       }
       case "memory_loaded":
         // Só os ids e o tamanho: o texto das notas fica na tabela delas, onde o prazo o alcança.

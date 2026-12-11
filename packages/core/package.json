@@ -9,7 +9,7 @@
     "./phone": "./src/phone.ts",
     "./drop-follow-up": "./src/drop-follow-up.ts",
     "./analysts": "./src/analysts.ts",
-    "./inbound-filter": "./src/inbound-filter.ts",
+    "./inbound-seen": "./src/inbound-seen.ts",
     "./ivr": "./src/ivr.ts",
     "./vocabulary": "./src/vocabulary.ts"
   },

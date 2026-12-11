@@ -60,6 +60,14 @@ async function fakeAsterisk(respond: (request: Recorded) => { status: number; bo
   return { requests, sockets, upgrades, delays, client };
 }
 
+describe("dialString", () => {
+  it("tira o + por padrão e mantém o E.164 inteiro na linha que pede (#675)", () => {
+    expect(dialString("+5531999998888", "t1")).toBe("PJSIP/5531999998888@trunk-t1");
+    expect(dialString("+5531999998888", "t1", { keepPlus: false })).toBe("PJSIP/5531999998888@trunk-t1");
+    expect(dialString("+5531999998888", "t1", { keepPlus: true })).toBe("PJSIP/+5531999998888@trunk-t1");
+  });
+});
+
 describe("cliente ARI", { timeout: 60_000 }, () => {
   it("fala REST com autenticação básica e a forma que a ARI espera", async () => {
     const { requests, client } = await fakeAsterisk((request) => (request.method === "GET" ? { status: 200, body: [{ resource: "trunk-a", state: "online", technology: "PJSIP" }] } : { status: 204 }));
@@ -92,6 +100,20 @@ describe("cliente ARI", { timeout: 60_000 }, () => {
       timeout: 45,
       variables: { AUDIOSOCKET_UUID: "call-1" },
     });
+  });
+
+  it("lê uma função do canal pela ARI (GET /channels/{id}/variable), e o erro dela vira exceção", async () => {
+    const { requests, client } = await fakeAsterisk((request) =>
+      request.url?.startsWith("/ari/channels/gone/") ? { status: 404, body: { message: "Channel not found" } } : { status: 200, body: { value: request.url?.includes("chan-2") ? "" : "[2001:db8::1]:5060" } },
+    );
+    expect(await client.getVariable("chan 1", "CHANNEL(pjsip,remote_addr)")).toBe("[2001:db8::1]:5060");
+    expect(await client.getVariable("chan-2", "CHANNEL(pjsip,remote_addr)")).toBe("");
+    await expect(client.getVariable("gone", "CHANNEL(pjsip,remote_addr)")).rejects.toThrow(/answered 404/);
+    expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
+      "GET /ari/channels/chan%201/variable?variable=CHANNEL%28pjsip%2Cremote_addr%29",
+      "GET /ari/channels/chan-2/variable?variable=CHANNEL%28pjsip%2Cremote_addr%29",
+      "GET /ari/channels/gone/variable?variable=CHANNEL%28pjsip%2Cremote_addr%29",
+    ]);
   });
 
   it("erro da ARI vira exceção com o status; desligar canal que já sumiu não é erro", async () => {

@@ -1,7 +1,19 @@
 import { encryptSecret, storableJsonText, withOrg, type OrgQuery } from "@deskvoice/core";
 import { McpHttpError, McpProtocolError, listTools, type DiscoveredTool, type McpEndpoint, type McpToolList } from "@deskvoice/tools/mcp-client";
 import { mcpToolName } from "@deskvoice/tools/mcp-schema";
-import { MCP_DEFAULT_HEADER, MCP_SERVERS_KEY, loadMcpServers, type McpToolSnapshot, type RegisteredMcpServer } from "@deskvoice/tools/mcp-servers";
+import { tokenExpired } from "@deskvoice/tools/mcp-oauth";
+import {
+  MCP_DEFAULT_HEADER,
+  MCP_SERVERS_KEY,
+  McpTokenRenewalError,
+  encryptOAuthTokens,
+  loadMcpServers,
+  lockMcpServers,
+  renewMcpTokens,
+  type McpOAuthTokens,
+  type McpToolSnapshot,
+  type RegisteredMcpServer,
+} from "@deskvoice/tools/mcp-servers";
 import { SafeFetchTimeoutError, UnsafeDestinationError } from "@deskvoice/tools/safe-fetch";
 import { WEBHOOK_DEFAULT_TIMEOUT_SECONDS, WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_MIN_TIMEOUT_SECONDS } from "@deskvoice/tools/webhook-timeout";
 import { z } from "zod";
@@ -83,9 +95,37 @@ export interface McpServerView {
   tools: McpToolSnapshot[];
   /** Os agentes da organização que usam alguma ferramenta deste servidor. */
   agents: McpAgentUse[];
+  /** A conexão OAuth, quando o servidor tem uma. Nunca o token. */
+  oauth?: McpOAuthView;
 }
 
-const netOf = (deps: ServerDeps) => ({
+/** O que a tela mostra do OAuth de um servidor: nunca o token. */
+export interface McpOAuthView {
+  connected: boolean;
+  expired: boolean;
+  /** Há `refresh_token`: o vencido é renovado no uso, sem o operador reconectar. */
+  renewable: boolean;
+  issuer?: string;
+  scopes: string[];
+  /** `true` quando o servidor oferece registro dinâmico: a tela pode oferecer "conectar" sem cadastro manual. */
+  canRegister: boolean;
+}
+
+/** O vencimento é medido com o relógio da instalação (`deps.clock.now()`), nunca com o da máquina. */
+export function oauthView(server: Pick<RegisteredMcpServer, "oauth">, now: Date): McpOAuthView | undefined {
+  if (server.oauth === undefined) return undefined;
+  const tokens = server.oauth.tokens;
+  return {
+    connected: tokens?.accessToken !== undefined,
+    expired: tokens !== undefined && tokenExpired(tokens, now),
+    renewable: tokens?.refreshToken !== undefined,
+    issuer: server.oauth.issuer,
+    scopes: server.oauth.scopes,
+    canRegister: server.oauth.registrationEndpoint !== undefined,
+  };
+}
+
+const netOf = (deps: Pick<ServerDeps, "fetch" | "lookup">) => ({
   fetch: deps.fetch,
   lookup: deps.lookup,
 });
@@ -101,11 +141,21 @@ function lookupFailure(error: unknown): never {
   throw new ApiError(502, "mcp_unreachable", "The MCP server could not be reached.");
 }
 
-/** Busca as ferramentas no servidor, pela mesma via da ligação. */
-export async function lookTools(deps: ServerDeps, endpoint: McpEndpoint): Promise<McpToolList> {
+/** A busca das ferramentas. `oauthRequired`: o servidor pede login OAuth antes de listar, e a lista veio vazia. */
+export interface ToolLookup extends McpToolList {
+  oauthRequired?: true;
+}
+
+/**
+ * Busca as ferramentas no servidor, pela mesma via da ligação. Sem credencial, o 401 com desafio `Bearer` não
+ * é falha: o servidor pede OAuth, e a lista vem vazia para ele poder ser cadastrado e conectado. Com segredo
+ * ou token, o 401 continua falha: a credencial foi recusada, e gravar a lista vazia apagaria as marcas.
+ */
+export async function lookTools(deps: Pick<ServerDeps, "fetch" | "lookup">, endpoint: McpEndpoint): Promise<ToolLookup> {
   try {
     return await listTools(endpoint, netOf(deps));
   } catch (error) {
+    if (error instanceof McpHttpError && error.asksForOAuth && endpoint.secret === undefined) return { tools: [], omitted: 0, incomplete: false, oauthRequired: true };
     lookupFailure(error);
   }
 }
@@ -120,23 +170,26 @@ async function agentsUsing(q: OrgQuery, slug: string): Promise<McpAgentUse[]> {
   return rows;
 }
 
-export function serverView(server: RegisteredMcpServer, agents: McpAgentUse[]): McpServerView {
+export function serverView(server: RegisteredMcpServer, agents: McpAgentUse[], now: Date): McpServerView {
+  const oauth = oauthView(server, now);
   return {
     slug: server.slug,
     label: server.label,
     url: server.url,
     headerName: server.headerName ?? MCP_DEFAULT_HEADER,
-    secret: { configured: server.secret !== undefined },
+    // Com token do OAuth, o `secret` lido é o cabeçalho montado com ele: o que a tela mostra é a conexão.
+    secret: { configured: server.secret !== undefined && server.oauth?.tokens === undefined },
     timeoutSeconds: server.timeoutSeconds ?? WEBHOOK_DEFAULT_TIMEOUT_SECONDS,
     fetchedAt: server.fetchedAt,
     tools: server.tools,
     agents,
+    ...(oauth !== undefined && { oauth }),
   };
 }
 
 export async function listServers(q: OrgQuery, deps: ServerDeps): Promise<McpServerView[]> {
   const servers = await loadMcpServers(q, deps.secretKey);
-  return Promise.all(servers.map(async (server) => serverView(server, await agentsUsing(q, server.slug))));
+  return Promise.all(servers.map(async (server) => serverView(server, await agentsUsing(q, server.slug), deps.clock.now())));
 }
 
 /** Grava a lista inteira e a relê pela mesma conferência da ligação: forma errada desfaz a transação. */
@@ -145,10 +198,17 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
     await q.exec("delete from settings where key = $1", [MCP_SERVERS_KEY]);
     return;
   }
-  const stored = servers.map(({ secret, ...server }) => ({
+  const stored = servers.map(({ secret, oauth, ...server }) => ({
     ...server,
-    ...(secret !== undefined && {
-      secret: encryptSecret(secret, deps.secretKey),
+    // Com token do OAuth, o `secret` lido é o cabeçalho que a carga montou com ele: não volta à linha como segredo.
+    ...(secret !== undefined &&
+      oauth?.tokens === undefined && {
+        secret: encryptSecret(secret, deps.secretKey),
+      }),
+    // O token do OAuth nunca chega à linha sem cifra: quem cifra é aqui. O outro escritor da lista é o
+    // `saveRenewedTokens` (packages/tools), que só troca os tokens renovados, cifrados, sob a mesma trava.
+    ...(oauth !== undefined && {
+      oauth: { ...oauth, ...(oauth.tokens !== undefined && { tokens: encryptOAuthTokens(oauth.tokens, deps.secretKey) }) },
     }),
   }));
   await q.exec(
@@ -157,6 +217,34 @@ async function writeServers(q: OrgQuery, deps: ServerDeps, servers: RegisteredMc
     [q.organizationId, MCP_SERVERS_KEY, storableJsonText(stored), deps.clock.now()],
   );
   await loadMcpServers(q, deps.secretKey);
+}
+
+/** O que o fluxo OAuth grava na linha do servidor: metadados públicos e o token, que `writeServers` cifra. */
+export interface OAuthConnection {
+  issuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  clientId: string;
+  resource: string;
+  scopes: string[];
+  registrationEndpoint?: string;
+  tokens: McpOAuthTokens;
+}
+
+/**
+ * Grava a conexão OAuth. O segredo digitado sai da linha: um servidor autentica de um jeito só, e quem decide
+ * qual é o que está gravado — com `oauth`, o token; sem ele, o cabeçalho do operador. `url` é o endereço do
+ * servidor quando a autorização começou: o token só é gravado se o servidor ainda existir com ele.
+ */
+export async function saveOAuth(q: OrgQuery, deps: ServerDeps, slug: string, url: string, oauth: OAuthConnection): Promise<void> {
+  const { servers, server } = await loadLocked(q, deps, slug);
+  if (server === undefined || server.url !== url) throw new ApiError(409, "mcp_server_changed", "The server was removed or its address changed during the authorization. Start it again.");
+  const next = servers.map((item) => {
+    if (item.slug !== slug) return item;
+    const { secret: _old, ...keep } = item;
+    return { ...keep, oauth: { ...oauth } };
+  });
+  await writeServers(q, deps, next);
 }
 
 /** Tira de todo agente da organização os nomes dados. Devolve os agentes que mudaram, pelo nome. */
@@ -178,13 +266,8 @@ const loadOne = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
   return { servers, server: servers.find((item) => item.slug === slug) };
 };
 
-/**
- * Serializa as gravações dos servidores MCP de uma organização até o fim da transação. Um `FOR UPDATE`
- * na leitura não bastaria: antes do primeiro servidor a linha de `settings` não existe, e duas
- * criações leriam a lista vazia e a segunda sobrescreveria a primeira. A trava vale também sem linha.
- */
-const lockServers = (q: OrgQuery): Promise<number> =>
-  q.exec("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`deskvoice:${MCP_SERVERS_KEY}:${q.organizationId}`]);
+/** A trava das gravações da lista, a mesma da renovação do token na ligação (`lockMcpServers`). */
+export const lockServers = lockMcpServers;
 
 /** A lista e o servidor, lidos depois da trava: quem grava a partir dela não perde a gravação de outro pedido. */
 const loadLocked = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
@@ -195,6 +278,22 @@ const loadLocked = async (q: OrgQuery, deps: ServerDeps, slug: string) => {
 /** Lê o servidor gravado fora da transação da rota: é para montar a busca que vem antes dela. */
 export const storedServer = (deps: ServerDeps, session: Session, slug: string): Promise<RegisteredMcpServer | undefined> =>
   withOrg(deps.db, session.organizationId, async (q) => (await loadOne(q, deps, slug)).server);
+
+/**
+ * O servidor com um token que vale agora, pela mesma renovação da ligação (`renewMcpTokens`): a leitura e a
+ * gravação do token correm em transações curtas, e o pedido ao servidor de autorização sai fora delas. Sem
+ * token do OAuth, o servidor volta como está.
+ */
+export async function usableServer(deps: ServerDeps, session: Session, server: RegisteredMcpServer): Promise<RegisteredMcpServer> {
+  if (server.oauth?.tokens === undefined) return server;
+  const store = { secretKey: deps.secretKey, transaction: <T>(fn: (q: OrgQuery) => Promise<T>) => withOrg(deps.db, session.organizationId, fn) };
+  try {
+    return await renewMcpTokens(server, store, netOf(deps), deps.clock.now());
+  } catch (error) {
+    if (error instanceof McpTokenRenewalError) throw new ApiError(409, "mcp_oauth_reconnect", "The OAuth connection of this server expired and could not be renewed. Connect it again.");
+    throw error;
+  }
+}
 
 /** O pedido de criação não cai em cima de um servidor gravado: o `slug` é único na organização. */
 export const refuseTaken = (create: boolean | undefined, previous: RegisteredMcpServer | undefined): void => {
@@ -269,6 +368,9 @@ export async function saveServer(q: OrgQuery, deps: ServerDeps, slug: string, bo
         headerName: body.headerName,
       }),
     ...(keptSecret !== undefined && { secret: keptSecret }),
+    // A tela não edita o OAuth: salvar o resto mantém a conexão, desde que o endereço seja o mesmo e
+    // nenhum segredo novo tenha sido digitado. O segredo digitado troca o OAuth pelo cabeçalho do operador.
+    ...(previous?.url === body.url && body.secret === undefined && previous.oauth !== undefined && { oauth: previous.oauth }),
     ...(body.timeoutSeconds !== undefined && {
       timeoutSeconds: body.timeoutSeconds,
     }),
@@ -277,7 +379,7 @@ export async function saveServer(q: OrgQuery, deps: ServerDeps, slug: string, bo
   };
   await writeServers(q, deps, previous ? servers.map((item) => (item.slug === slug ? saved : item)) : [...servers, saved]);
   const droppedFrom = await dropAgentTools(q, deps, leaving);
-  return { ...serverView(saved, await agentsUsing(q, slug)), droppedFrom };
+  return { ...serverView(saved, await agentsUsing(q, slug), deps.clock.now()), droppedFrom };
 }
 
 export type ToolChange = "new" | "changed" | "gone" | "same";
@@ -286,7 +388,7 @@ export type ToolChange = "new" | "changed" | "gone" | "same";
  * Compara a busca nova com o retrato gravado, sem gravar. A ferramenta que mudou e a nova voltam
  * desmarcadas; a igual guarda as marcas. Quem grava é o `PUT`, com a confirmação dele.
  */
-export function refreshView(server: RegisteredMcpServer, list: McpToolList) {
+export function refreshView(server: RegisteredMcpServer, list: ToolLookup) {
   const before = new Map(server.tools.map((tool) => [tool.name, tool]));
   const changes: Array<{ name: string; change: ToolChange }> = [];
   const tools = list.tools.map((tool) => {
@@ -309,6 +411,7 @@ export function refreshView(server: RegisteredMcpServer, list: McpToolList) {
     tools,
     omitted: list.omitted,
     incomplete: list.incomplete,
+    ...(list.oauthRequired && { oauthRequired: true }),
   };
 }
 

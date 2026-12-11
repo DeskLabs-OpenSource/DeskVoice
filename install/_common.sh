@@ -137,7 +137,7 @@ ensure_agent_token() {
 #
 # A imagem do WAHA sem navegador é publicada com uma etiqueta por arquitetura. A de amd64 é o padrão
 # do Compose; em ARM, WAHA_IMAGE aponta para esta, da MESMA versão (um teste do kit confere).
-WAHA_IMAGE_ARM64="devlikeapro/waha:noweb-arm-2026.10.1@sha256:fce6ae58ba819221521b2673704ef9e6d87f98571d67daec62eb737edd77c2c9"
+WAHA_IMAGE_ARM64="devlikeapro/waha:noweb-arm-2026.11.1@sha256:a16bc49fa4caf83ca1f0515223c147fccd71024380fb805f828736bfb9615b55"
 # O que o serviço custa, para o agente conferir ANTES de baixar. A imagem ocupa 3,19 GB (medido em
 # 11/11/2026); durante o download o Docker guarda também as camadas comprimidas (cerca de 0,76 GB);
 # e sobra 1 GB, abaixo do qual a checagem de saúde já acusa o disco e o banco pode parar de gravar.

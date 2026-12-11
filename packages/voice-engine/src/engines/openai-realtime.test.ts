@@ -120,6 +120,69 @@ describe("openai-realtime (contrato com servidor falso)", () => {
     expect(greeting).toMatchObject({ response: { instructions: expect.stringContaining("Clínica Bela, bom dia!") } });
   });
 
+  describe("a fala que não se interrompe (#743)", () => {
+    const nextUpdateOrResponse = () => fake.waitFor((m) => m.type === "session.update" || m.type === "response.create");
+    const turnDetectionOf = (message: Record<string, unknown>) =>
+      (message.session as { audio: { input: { turn_detection: Record<string, unknown> } } }).audio.input.turn_detection;
+
+    it("abertura com o aviso: o servidor para de cortar antes do pedido, o áudio sai marcado, e o corte volta no response.done", async () => {
+      const { session } = await openSession({ greetingUninterruptible: true });
+      const marks: unknown[] = [];
+      session.on("audio", (_pcm, speech) => marks.push(speech));
+      const off = await nextUpdateOrResponse();
+      expect(off.type).toBe("session.update");
+      expect(turnDetectionOf(off)).toEqual({ type: "server_vad", create_response: true, interrupt_response: false });
+      expect(await nextUpdateOrResponse()).toMatchObject({ type: "response.create", response: { instructions: expect.stringContaining("Clínica Bela, bom dia!") } });
+      fake.send({ type: "response.created", response: {} });
+      const audio = nextEvent(session, "audio");
+      fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(160, 0xff).toString("base64") });
+      await audio;
+      fake.send({ type: "response.done", response: {} });
+      const on = await nextUpdateOrResponse();
+      expect(on.type).toBe("session.update");
+      expect(turnDetectionOf(on)).toEqual({ type: "server_vad", create_response: true, interrupt_response: true });
+      // A fala seguinte, comum: sem session.update antes, e o áudio sem marca.
+      session.say("Pode repetir?");
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+      fake.send({ type: "response.created", response: {} });
+      const plain = nextEvent(session, "audio");
+      fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(160, 0xff).toString("base64") });
+      await plain;
+      expect(marks).toEqual([{ uninterruptible: true }, undefined]);
+    });
+
+    it("no ambiente barulhento, só o interrupt_response muda na detecção pelo sentido", async () => {
+      await openSession({ greetingUninterruptible: true, listeningEnvironment: "noisy" });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toEqual({ type: "semantic_vad", eagerness: "auto", create_response: true, interrupt_response: false });
+    });
+
+    it("say com uninterruptible depois de uma resposta em curso espera a vez, e o servidor só para de cortar quando ela começa", async () => {
+      const { session } = await openSession({ greeting: undefined });
+      session.say("Primeira.");
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+      session.say("Esta ligação é gravada.", { uninterruptible: true });
+      expect(fake.hasUnread((m) => m.type === "session.update" || m.type === "response.create")).toBe(false);
+      fake.send({ type: "response.done", response: {} });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toMatchObject({ interrupt_response: false });
+      expect(await nextUpdateOrResponse()).toMatchObject({ type: "response.create", response: { instructions: expect.stringContaining("Esta ligação é gravada.") } });
+    });
+
+    it("pedido recusado pelo servidor (error): o corte volta, e a fila não fica presa", async () => {
+      const { session } = await openSession({ greeting: undefined });
+      session.on("error", () => undefined);
+      session.say("Esta ligação é gravada.", { uninterruptible: true });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toMatchObject({ interrupt_response: false });
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+      fake.send({ type: "error", error: { message: "conversation_already_has_active_response" } });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toMatchObject({ interrupt_response: true });
+    });
+
+    it("sem a marca, a abertura sai como antes: o pedido de resposta direto, sem session.update", async () => {
+      await openSession();
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+    });
+  });
+
   it("envia o áudio de quem ligou em μ-law 8 kHz, sem reamostrar", async () => {
     const { session } = await openSession({ greeting: undefined });
     const pcm = Buffer.from(new Int16Array([0, 1000, -1000, 20000]).buffer);
@@ -434,6 +497,42 @@ describe("openai-realtime (contrato com servidor falso)", () => {
     session.say("marcador");
     const first = await fake.waitFor((m) => m.type === "input_audio_buffer.commit" || m.type === "response.create");
     expect(first).toMatchObject({ type: "response.create", response: { instructions: expect.stringContaining("marcador") } });
+  });
+
+  describe("o eco do vocabulário na transcrição de quem ligou (DESA-588)", () => {
+    const vocabulary = ["Helena", "Clínica Aurélia", "botox", "Dra. Camila Duarte", "preenchimento labial"];
+    async function listen() {
+      const { session } = await openSession({ greeting: undefined, vocabulary });
+      const transcripts: string[] = [];
+      const discarded: unknown[] = [];
+      const lines: SideUsageLine[] = [];
+      session.on("transcript", (turn) => transcripts.push(`${turn.speaker}: ${turn.text}`));
+      session.on("transcriptDiscarded", (event) => discarded.push(event));
+      session.on("sideUsage", (line) => lines.push(line));
+      return { transcripts, discarded, lines };
+    }
+    const until = async (check: () => boolean) => {
+      for (let i = 0; i < 200 && !check(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(check()).toBe(true);
+    };
+
+    it("o eco não sai como fala de quem ligou: sai `transcriptDiscarded`, sem o texto, e o custo da transcrição", async () => {
+      const { transcripts, discarded, lines } = await listen();
+      const usage = { type: "tokens", total_tokens: 40, input_tokens: 30, output_tokens: 10 };
+      fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "item_a", transcript: "Names and terms that may appear: Helena, Clínica Aurélia, botox.", usage });
+      await until(() => lines.length === 1);
+      expect(transcripts).toEqual([]);
+      expect(discarded).toEqual([{ reason: "echoed_vocabulary", words: 10 }]);
+      expect(lines[0]).toMatchObject({ model: "gpt-4o-mini-transcribe", usage: { inputTokens: 30, outputTokens: 10 } });
+    });
+
+    it("um ou dois termos ditos de verdade saem como fala, como sempre", async () => {
+      const { transcripts, discarded, lines } = await listen();
+      fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "item_a", transcript: "Helena, botox?" });
+      await until(() => lines.length === 1);
+      expect(transcripts).toEqual(["user: Helena, botox?"]);
+      expect(discarded).toEqual([]);
+    });
   });
 
   describe("a transcrição de quem ligou é cobrada à parte e vai ao extrato (item 3.4 da revisão fria da 0.50.0)", () => {

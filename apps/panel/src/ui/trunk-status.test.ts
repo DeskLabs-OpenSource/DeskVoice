@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedView, filterOff, trunkFailure } from "./trunk-status";
+import { allowedView, seenView, trunkFailure } from "./trunk-status";
 
 describe("trunkFailure", () => {
   const leftOut = "This line was left out of the telephony configuration: a line recognized by IP accepts an address block of at most /16 (IPv4) or /32 (IPv6).";
@@ -18,59 +18,89 @@ describe("trunkFailure", () => {
   });
 });
 
-describe("filterOff", () => {
-  const empty = { inboundAllowed: [] as string[] };
-  it("a line with a name that never resolved is in the server without a filter, also when the provider does not answer", () => {
-    expect(filterOff({ ...empty, status: "warn", lastError: "The telephony server does not know yet which addresses this line receives calls from; its filter stays off." }, true)).toBe(true);
-    expect(filterOff({ ...empty, status: "fail", lastError: "The provider does not answer." }, true)).toBe(true);
+describe("allowedView", () => {
+  const REFUSES_ALL = "The exchange refuses this line's calls until the name sip.operadora.example resolves. Add the provider's addresses to Extra addresses.";
+  const ONLY_EXTRAS = "Until the name sip.operadora.example resolves, the exchange accepts this line's calls only from Extra addresses.";
+  const line = (inboundAllowed: string[], inboundWarning: string | null = null) => ({ inboundAllowed, inboundWarning });
+
+  it("with addresses: accepts only from the list and refuses the others", () => {
+    expect(allowedView(line(["203.0.113.7"]))).toEqual({ value: "list", others: true, warning: null });
   });
 
-  it("not before the first apply, not for a line left out, not with addresses, not with a numeric host", () => {
-    expect(filterOff({ ...empty, status: "unverified", lastError: null }, true)).toBe(false);
-    expect(filterOff({ ...empty, status: "fail", lastError: "This line was left out of the telephony configuration: a line that registers needs user and password." }, true)).toBe(false);
-    expect(filterOff({ inboundAllowed: ["203.0.113.7"], status: "warn", lastError: null }, true)).toBe(false);
-    expect(filterOff({ ...empty, status: "fail", lastError: "The provider does not answer." }, false)).toBe(false);
+  it("an empty list always means the server refuses every call for the line (not applied, left out, provider down)", () => {
+    expect(allowedView(line([]))).toEqual({ value: "allowedNone", others: false, warning: null });
+  });
+
+  it("contract 8: a name that never resolved and no extras: no address, and the warning says the server refuses all until the name resolves", () => {
+    expect(allowedView(line([], REFUSES_ALL))).toEqual({ value: "allowedNone", others: false, warning: "nameRefusesAll" });
+  });
+
+  it("contract 8: a name that never resolved with extras: the list is only the extras, and the warning says so", () => {
+    expect(allowedView(line(["198.51.100.1"], ONLY_EXTRAS))).toEqual({ value: "list", others: true, warning: "nameOnlyExtras" });
+  });
+
+  it("the warning only goes with the list it describes", () => {
+    expect(allowedView(line(["198.51.100.1"], REFUSES_ALL)).warning).toBeNull();
+    expect(allowedView(line([], ONLY_EXTRAS)).warning).toBeNull();
+    expect(allowedView(line([], "The provider name could not be resolved (sip.operadora.example: ESERVFAIL).")).warning).toBeNull();
+  });
+
+  it("the warning comes from its own field, whatever the line's health says (provider down, just reloaded, answering)", () => {
+    for (const health of [
+      { status: "fail", lastError: "The provider does not answer." },
+      { status: "warn", lastError: "The line is loaded, but the provider has not been checked yet. Try again in a minute." },
+      { status: "ok", lastError: null },
+    ]) {
+      const refusesAll = { ...health, ...line([], REFUSES_ALL) };
+      const onlyExtras = { ...health, ...line(["198.51.100.1"], ONLY_EXTRAS) };
+      expect(allowedView(refusesAll).warning).toBe("nameRefusesAll");
+      expect(allowedView(onlyExtras).warning).toBe("nameOnlyExtras");
+    }
+    // O texto do aviso só na saúde (como antes da coluna) não é o aviso.
+    const onlyInHealth = { status: "warn", lastError: REFUSES_ALL, ...line([]) };
+    expect(allowedView(onlyInHealth).warning).toBeNull();
+  });
+
+  it("the screen recognizes the same beginning the voice process writes", async () => {
+    const voice = await import("../../../voice/src/trunks");
+    expect(REFUSES_ALL.startsWith(voice.EMPTY_ALLOWED)).toBe(true);
+    expect(ONLY_EXTRAS.startsWith(voice.ONLY_EXTRAS)).toBe(true);
   });
 });
 
-describe("allowedView", () => {
-  const neverResolved = { status: "warn", lastError: "The telephony server does not know yet which addresses this line receives calls from; its filter stays off." };
-  const notApplied = { status: "unverified", lastError: null };
-  const leftOut = { status: "fail", lastError: "This line was left out of the telephony configuration: a line that registers needs user and password." };
-  const register = (inboundFilter: boolean, inboundAllowed: string[], state: { status: string; lastError: string | null }) => ({ authMode: "register" as const, inboundFilter, inboundAllowed, ...state });
+describe("seenView (T6)", () => {
+  const NOW = new Date("2026-11-30T12:00:00.000Z");
+  const yesterday = "2026-11-29T12:00:00.000Z";
+  const line = (inboundAllowed: string[], inboundSeen: Record<string, { at: string; calls: number }>) => seenView({ authMode: "register", inboundAllowed, inboundSeen }, NOW);
 
-  it("1: filter on with addresses: accepts only from the list and refuses the others", () => {
-    expect(allowedView(register(true, ["203.0.113.7"], neverResolved), true)).toEqual({ label: "allowed", value: "list", others: true, warning: null });
+  it("every call came from the list", () => {
+    expect(line(["203.0.113.9"], { "203.0.113.9": { at: yesterday, calls: 41 } })).toEqual({ rows: [{ address: "203.0.113.9", calls: 41, at: yesterday, inList: true }] });
   });
 
-  it("2: filter on, empty list, line in the server with a name that never resolved: no filter yet", () => {
-    expect(allowedView(register(true, [], neverResolved), true)).toEqual({ label: "allowed", value: "allowedEmpty", others: false, warning: null });
+  it("some call came from outside the list: marked, from the most recent, nothing is added", () => {
+    const view = line(["203.0.113.9"], { "203.0.113.9": { at: yesterday, calls: 41 }, "198.51.100.7": { at: "2026-11-30T10:00:00.000Z", calls: 2 } });
+    expect(view?.rows.map((row) => [row.address, row.inList])).toEqual([
+      ["198.51.100.7", false],
+      ["203.0.113.9", true],
+    ]);
+    expect(Object.keys(view ?? {})).toEqual(["rows"]);
   });
 
-  it("3: filter on, empty list, line not applied or left out: no address", () => {
-    expect(allowedView(register(true, [], notApplied), true)).toEqual({ label: "allowed", value: "allowedNone", others: false, warning: null });
-    expect(allowedView(register(true, [], leftOut), true)).toEqual({ label: "allowed", value: "allowedNone", others: false, warning: null });
+  it("no call in the last 30 days, or an empty list", () => {
+    expect(line(["203.0.113.9"], {})).toEqual({ rows: [] });
+    expect(line(["203.0.113.9"], { "203.0.113.9": { at: "2026-10-30T11:59:59.000Z", calls: 9 } })).toEqual({ rows: [] });
+    expect(line([], { "203.0.113.9": { at: yesterday, calls: 3 } })).toEqual({ rows: [{ address: "203.0.113.9", calls: 3, at: yesterday, inList: false }] });
   });
 
-  it("4: filter off with addresses: the list is what the filter would accept, never what the server accepts now", () => {
-    expect(allowedView(register(false, ["203.0.113.7"], neverResolved), true)).toEqual({ label: "allowedIfOn", value: "list", others: false, warning: "filterSwitchedOff" });
+  it("an address inside a /24 and an IPv6 inside a /48 are on the list; one off by one is not", () => {
+    const allowed = ["203.0.113.0/24", "2001:db8::/48"];
+    const inList = (seen: Record<string, { at: string; calls: number }>, list = allowed) => Object.fromEntries((line(list, seen)?.rows ?? []).map((row) => [row.address, row.inList]));
+    expect(inList({ "203.0.113.200": { at: yesterday, calls: 1 }, "2001:db8:0:9::1": { at: yesterday, calls: 1 } })).toEqual({ "203.0.113.200": true, "2001:db8:0:9::1": true });
+    expect(inList({ "203.0.114.0": { at: yesterday, calls: 1 }, "2001:db8:1::": { at: yesterday, calls: 1 } })).toEqual({ "203.0.114.0": false, "2001:db8:1::": false });
+    expect(inList({ "203.0.113.10": { at: yesterday, calls: 1 } }, ["203.0.113.9"])).toEqual({ "203.0.113.10": false });
   });
 
-  it("5: filter off, empty list, line in the server: any address, and turning the filter on does not close it", () => {
-    expect(allowedView(register(false, [], neverResolved), true)).toEqual({ label: "allowed", value: "allowedAny", others: false, warning: "filterSwitchedOffEmpty" });
-    expect(allowedView(register(false, [], { status: "fail", lastError: "The provider does not answer." }), true).value).toBe("allowedAny");
-  });
-
-  it("6: filter off, empty list, line not applied or left out: no address now, any address once applied", () => {
-    expect(allowedView(register(false, [], notApplied), true)).toEqual({ label: "allowed", value: "allowedNone", others: false, warning: "filterSwitchedOffPending" });
-    expect(allowedView(register(false, [], leftOut), true)).toEqual({ label: "allowed", value: "allowedNone", others: false, warning: "filterSwitchedOffPending" });
-    expect(allowedView(register(false, [], neverResolved), false).value).toBe("allowedNone");
-  });
-
-  it("a line by IP filters always, whatever the column says: only states 1 to 3", () => {
-    const ip = (inboundAllowed: string[], state: { status: string; lastError: string | null }) => ({ authMode: "ip" as const, inboundFilter: false, inboundAllowed, ...state });
-    expect(allowedView(ip(["203.0.113.0/24"], neverResolved), false)).toEqual({ label: "allowed", value: "list", others: true, warning: null });
-    expect(allowedView(ip([], neverResolved), true)).toEqual({ label: "allowed", value: "allowedEmpty", others: false, warning: null });
-    expect(allowedView(ip([], notApplied), false)).toEqual({ label: "allowed", value: "allowedNone", others: false, warning: null });
+  it("a line recognized by IP has no block", () => {
+    expect(seenView({ authMode: "ip", inboundAllowed: ["203.0.113.9"], inboundSeen: { "203.0.113.9": { at: yesterday, calls: 1 } } }, NOW)).toBeNull();
   });
 });

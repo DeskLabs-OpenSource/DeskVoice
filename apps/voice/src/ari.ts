@@ -8,8 +8,8 @@
  *   devolve ao tronco o áudio injetado, só silêncio): vai por AudioSocket, no dialplan.
  * - Na chamada de saída o id do canal é escolhido por quem origina, para não haver intervalo
  *   entre a criação do canal e o registro da chamada.
- * - O `+` do E.164 não vai na URI SIP (o PJSIP recusa), e o destino tem a forma
- *   `PJSIP/<número>@<endpoint>`.
+ * - O destino tem a forma `PJSIP/<número>@<endpoint>`. O `+` do E.164 depende da linha: ver
+ *   `dialString`.
  */
 import WebSocket from "ws";
 import { z } from "zod";
@@ -37,6 +37,7 @@ export type AriChannel = NonNullable<AriEvent["channel"]>;
 
 const endpointsSchema = z.array(z.object({ resource: z.string(), state: z.string().optional() }));
 export type AriEndpoint = z.infer<typeof endpointsSchema>[number];
+const variableSchema = z.object({ value: z.string().optional() });
 
 export interface OriginateParams {
   /** Ex.: `PJSIP/5531999998888@trunk-<id>`. */
@@ -53,6 +54,8 @@ export interface AriClient {
   /** `busy` faz quem ligou receber sinal de ocupado em vez de um desligamento comum. */
   hangup(channelId: string, reason?: "busy"): Promise<void>;
   setVariable(channelId: string, name: string, value: string): Promise<void>;
+  /** Lê uma variável ou função do canal (`CHANNEL(pjsip,remote_addr)`); vazia vem como `""`. */
+  getVariable(channelId: string, name: string): Promise<string>;
   /** Devolve ao dialplan um canal que está na Stasis. */
   continueDialplan(channelId: string, context: string, extension: string, priority?: number): Promise<void>;
   originate(params: OriginateParams): Promise<void>;
@@ -168,6 +171,10 @@ export function createAriClient(options: AriClientOptions): AriClient {
     async setVariable(channelId, name, value) {
       await request("POST", `/channels/${encodeURIComponent(channelId)}/variable`, { variable: name, value });
     },
+    async getVariable(channelId, name) {
+      const answer = variableSchema.parse(await request("GET", `/channels/${encodeURIComponent(channelId)}/variable`, { variable: name }));
+      return answer.value ?? "";
+    },
     async continueDialplan(channelId, context, extension, priority = 1) {
       await request("POST", `/channels/${encodeURIComponent(channelId)}/continue`, {}, { context, extension, priority });
     },
@@ -215,8 +222,17 @@ export class AriError extends Error {
   }
 }
 
-/** O `+` do E.164 não vai na URI SIP: o PJSIP recusa ("Could not create dialog to invalid URI"). */
-export const dialString = (toE164: string, trunkId: string): string => `PJSIP/${toE164.replace(/^\+/, "")}@${trunkEndpointName(trunkId)}`;
+/**
+ * O destino de uma ligação de saída, `PJSIP/<número>@<endpoint>`.
+ *
+ * Por padrão o número vai sem o `+`, como sempre foi: há operadora que só aceita os dígitos. A
+ * linha com endereço de saída (`outbound_host`, a da Twilio Elastic SIP Trunking) leva o E.164
+ * inteiro (`keepPlus`): a Twilio recusa o número sem `+` com o erro 32101 (#675). O Asterisk da
+ * imagem fixada no Compose (20.20.1) aceita o `+` no Request-URI, com o destino por IP e por nome
+ * (medido em 01/12/2026: `INVITE sip:+14155550123@<destino>`).
+ */
+export const dialString = (toE164: string, trunkId: string, options: { keepPlus?: boolean } = {}): string =>
+  `PJSIP/${options.keepPlus === true ? toE164 : toE164.replace(/^\+/, "")}@${trunkEndpointName(trunkId)}`;
 
 /** Nome do endpoint PJSIP de um tronco. `trunks.ts` gera com este nome e `inbound.ts` lê de volta. */
 export const trunkEndpointName = (trunkId: string): string => `trunk-${trunkId}`;

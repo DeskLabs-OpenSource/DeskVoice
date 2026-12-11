@@ -358,4 +358,28 @@ describe("runMigrations", () => {
     expect((await db.pool.query("select allowed_webhooks from agents where name = 'Depois'")).rows).toEqual([{ allowed_webhooks: [] }]);
     await expect(db.pool.query("update agents set allowed_webhooks = null where id = $1", [withHook])).rejects.toThrow(/allowed_webhooks/);
   });
+  it("o filtro passa a valer para toda linha: a linha por registro com a coluna desligada fica ligada, e a por IP continua ligada", async () => {
+    const ALL_LINES = "20261211T160000_filtro_de_entrada_em_todas_as_linhas.sql";
+    for (const name of await readdir(REAL_MIGRATIONS)) if (name < ALL_LINES) await copyFile(path.join(REAL_MIGRATIONS, name), path.join(dir, name));
+    await runMigrations(db, dir);
+    const org = (await db.pool.query<{ id: string }>("insert into organizations (name) values ('A') returning id")).rows[0]?.id ?? "";
+    const trunk = async (host: string, authMode: string, filter: boolean): Promise<string> =>
+      (await db.pool.query<{ id: string }>("insert into trunks (organization_id, name, host, auth_mode, inbound_filter) values ($1, 'L', $2, $3, $4) returning id", [org, host, authMode, filter])).rows[0]?.id ?? "";
+    const off = await trunk("sip.desligada.example", "register", false);
+    const offNumeric = await trunk("203.0.113.41", "register", false);
+    const on = await trunk("sip.ligada.example", "register", true);
+    const byIp = await trunk("198.51.100.81", "ip", true);
+    const lastError = "nada muda";
+    await db.pool.query("update trunks set last_error = $1", [lastError]);
+    const before = await db.pool.query("select id, name, host, auth_mode, status, last_error from trunks order by id");
+
+    await copyFile(path.join(REAL_MIGRATIONS, ALL_LINES), path.join(dir, ALL_LINES));
+    expect(await runMigrations(db, dir)).toEqual([ALL_LINES]);
+    const filter = async (id: string): Promise<boolean | undefined> =>
+      (await db.pool.query<{ inbound_filter: boolean }>("select inbound_filter from trunks where id = $1", [id])).rows[0]?.inbound_filter;
+    for (const id of [off, offNumeric, on, byIp]) expect(await filter(id)).toBe(true);
+    // Só a coluna do filtro muda, e ela continua existindo.
+    expect((await db.pool.query("select id, name, host, auth_mode, status, last_error from trunks order by id")).rows).toEqual(before.rows);
+    expect((await db.pool.query("select 1 from information_schema.columns where table_name = 'trunks' and column_name = 'inbound_filter'")).rowCount).toBe(1);
+  });
 });

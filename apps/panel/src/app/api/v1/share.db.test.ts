@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { recordingPath, withOrg } from "@deskvoice/core";
+import { recordingPath, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { NOW, call, createCall, createOrganization, createUser, startPanel } from "../../../../test/kit";
 import { GET as download, HEAD as probe } from "../../s/[token]/audio/route";
@@ -143,6 +143,28 @@ describe("link de quem ligou", () => {
     await rm(recordingPath(panel.deps.recordingsDir, org, purgedCall));
     await gone(purged);
     expect(await usesOf(org, purgedCall)).toEqual([{ uses: 0 }]);
+  });
+
+  it("organização suspensa não baixa, e responde como link que não existe; reativada, baixa", async () => {
+    const org = await createOrganization(panel.app, "share suspended");
+    const owner = await createUser(panel.app, org, "owner");
+    const callId = await seed(org);
+    const token = tokenOf((((await create(owner.cookie, callId)).data) as { url: string }).url);
+    const suspend = (at: Date | null) => withSystem(panel.app, (q) => q.exec("update organizations set suspended_at = $2 where id = $1", [org, at]));
+
+    await suspend(NOW);
+    expect(await page(token)).toBeNull();
+    const refused = await fetchAudio(token);
+    expect([refused.status, refused.headers.get("location")]).toEqual([303, `/s/${token}`]);
+    expect(await usesOf(org, callId)).toEqual([{ uses: 0 }]);
+    expect(await eventsOf(org, "share_downloaded")).toEqual([]);
+
+    await suspend(null);
+    expect((await page(token))?.left).toBe(10);
+    const audio = await fetchAudio(token);
+    expect(audio.status).toBe(200);
+    await audio.body?.cancel();
+    expect(await usesOf(org, callId)).toEqual([{ uses: 1 }]);
   });
 
   it("a tela vê os links vivos, sem o endereço, e sem gravação não há link", async () => {

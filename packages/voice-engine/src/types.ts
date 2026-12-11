@@ -16,6 +16,11 @@ export interface VoiceSessionConfig {
   instructions: string;
   /** Fala de abertura. O agente fala primeiro quando presente. */
   greeting?: string;
+  /**
+   * A abertura traz o aviso de gravação: a fala de quem ligou não a interrompe, como em
+   * `say(text, { uninterruptible: true })` (#743). Ausente, a abertura se interrompe como antes.
+   */
+  greetingUninterruptible?: boolean;
   voiceId?: string;
   /** BCP 47, ex.: "pt-BR". */
   language: string;
@@ -60,8 +65,12 @@ export interface Usage {
 export type CallerTurnSource = "vad" | "transcript";
 
 export interface VoiceSessionEvents {
-  /** Fala do agente. Sempre PCM16 mono 8 kHz, em pedaços de qualquer tamanho. */
-  audio(pcm16_8k: Buffer): void;
+  /**
+   * Fala do agente. Sempre PCM16 mono 8 kHz, em pedaços de qualquer tamanho. `speech.uninterruptible`
+   * marca o pedaço de uma fala que não se interrompe (a abertura com o aviso de gravação, ou um `say`
+   * pedido assim): quem toca o áudio não o descarta no `interrupted`. Sem a marca, nada muda.
+   */
+  audio(pcm16_8k: Buffer, speech?: { uninterruptible: true }): void;
   transcript(turn: { speaker: "user" | "agent"; text: string }): void;
   toolCall(call: { id: string; name: string; args: unknown }): void;
   /**
@@ -125,6 +134,13 @@ export interface VoiceSessionEvents {
    * emite não muda nada.
    */
   pipelineTurnLatency(latency: PipelineTurnLatency): void;
+  /**
+   * A transcrição de quem ligou devolveu um trecho que o motor descartou: não sai em `transcript` nem
+   * vira turno. Hoje, só o eco do vocabulário do agente (o `gpt-4o-mini-transcribe` devolve o próprio
+   * `prompt` com áudio ambíguo). Sem o texto. O custo do trecho sai como sempre. Opcional: motor que não
+   * descarta não emite.
+   */
+  transcriptDiscarded(discarded: TranscriptDiscarded): void;
   closed(reason: string): void;
 }
 
@@ -201,8 +217,12 @@ export interface VoiceSession {
   /** Áudio de quem ligou. Sempre PCM16 mono 8 kHz. */
   sendAudio(pcm16_8k: Buffer): void;
   sendToolResult(id: string, result: unknown): void;
-  /** Pede ao motor uma fala com este conteúdo (aviso de gravação, desculpa, espera). */
-  say(text: string): void;
+  /**
+   * Pede ao motor uma fala com este conteúdo (aviso de gravação, desculpa, espera). Com
+   * `uninterruptible`, o motor que sabe fazer isso pede ao provedor que não corte a fala e marca o
+   * áudio dela (`audio`, segundo argumento); o que não sabe fala como antes (#743).
+   */
+  say(text: string, options?: { uninterruptible?: boolean }): void;
   /**
    * Pede ao provedor que dê por encerrada a fala de quem ligou e responda ao que ouviu. A guarda
    * contra o silêncio chama isto quando o provedor não viu o fim do turno.
@@ -488,6 +508,18 @@ export interface TranscriptPiece {
   /** Milissegundos desde o início do fluxo, segundo o serviço. Ausente se ele não diz. */
   startMs?: number;
   endMs?: number;
+  /**
+   * Só no final: o serviço devolveu um texto que não é fala de quem ligou, e o trecho sai vazio. Hoje,
+   * só `echoed_vocabulary`: a transcrição repetia o `prompt` com o vocabulário do agente. `words` é o
+   * número de palavras do texto descartado, que não vai junto. Os transcritores sem `prompt` não emitem.
+   */
+  discarded?: TranscriptDiscarded;
+}
+
+/** Um trecho de quem ligou que a transcrição devolveu e o motor descartou. Sem o texto: só o motivo e o tamanho. */
+export interface TranscriptDiscarded {
+  reason: "echoed_vocabulary";
+  words: number;
 }
 
 export interface StreamingTranscriptionEvents {

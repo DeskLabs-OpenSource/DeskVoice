@@ -17,6 +17,15 @@ export const SECRET_KEY = Buffer.alloc(32, 7);
 export const AGENT_TOKEN = "agent-test-token";
 
 /** Liga as rotas ao banco de teste, com relógio fixo e um processo de voz falso. */
+/** Corpo JSON quando é JSON; o texto cru quando não é (o form-urlencoded do OAuth, por exemplo). */
+function jsonOrRaw(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return body;
+  }
+}
+
 export function startPanel(): { app: Db; deps: ServerDeps; clock: { at: Date }; voice: { respond: FakeFetch; requests: Array<{ url: string; body: unknown }> }; close(): Promise<void> } {
   // A senha usa o scrypt de produção (64 MiB por conta); em máquina carregada cada um leva segundos.
   vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
@@ -35,7 +44,9 @@ export function startPanel(): { app: Db; deps: ServerDeps; clock: { at: Date }; 
     publicUrl: "https://panel.test",
     fetch: async (input, init = {}) => {
       const url = String(input);
-      voice.requests.push({ url, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
+      // Nem todo corpo que sai daqui é JSON: o endpoint de token do OAuth é form-urlencoded, como a
+      // especificação pede. O registro guarda o corpo cru quando ele não é JSON.
+      voice.requests.push({ url, body: typeof init.body === "string" ? jsonOrRaw(init.body) : undefined });
       return voice.respond(url, init);
     },
     // Todo nome resolve para um endereço público: o envio por conector passa pelo guarda de rede.

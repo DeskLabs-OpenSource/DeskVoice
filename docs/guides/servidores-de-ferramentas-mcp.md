@@ -4,8 +4,11 @@ Um servidor MCP oferece ferramentas que o agente pode usar. A ferramenta **vem d
 escreve e a mantém é o dono do servidor, não o DeskVoice. O DeskVoice só deixa rodar o que você
 marcou, e guarda um retrato do que o servidor oferecia quando você marcou.
 
-**A ligação ainda não oferece essas ferramentas ao agente:** o que se marca fica gravado para
-quando ela oferecer, e nenhuma ligação muda por isso.
+**A ligação oferece ao agente as ferramentas marcadas nele.** Cada ligação lê os servidores da
+própria organização ao abrir o atendimento de cada agente, e desmarcar uma ferramenta vale a partir
+da ligação seguinte. Se essa leitura falhar, a ligação abre só com as outras ferramentas do agente,
+e o erro fica no log. Ainda sem prova numa ligação real: não se mediu quanto tempo quem liga espera
+enquanto o servidor responde, nem se cada motor aceita as ferramentas.
 
 A seção fica em **Configurações → Integrações**, abaixo dos webhooks, e só quem administra a
 organização a altera.
@@ -52,9 +55,6 @@ pode usar.
 
 ## 4. Aprovação
 
-O que esta seção descreve vale quando a ligação passar a oferecer as ferramentas. Até lá, a
-caixa fica gravada e nenhuma ligação muda.
-
 Cada ferramenta tem também a caixa **Pedir aprovação de uma pessoa antes de cada uso**,
 desmarcada de fábrica. Com ela marcada:
 
@@ -65,9 +65,53 @@ desmarcada de fábrica. Com ela marcada:
   resposta**. De fábrica é **negar**. Com "Aprovar por omissão", a ferramenta roda sem ninguém ter
   aprovado.
 
-## Limites
+## 5. Conectar com OAuth
 
-Estes limites valem quando a ligação passar a oferecer as ferramentas.
+Use quando o servidor pede login OAuth em vez de uma chave fixa. Cada servidor da lista tem o botão
+**Conectar com OAuth**. Ao clicar, o navegador vai para a página de autorização do servidor; depois
+de autorizar, ele volta para **Configurações → Integrações** com a confirmação "O servidor … foi
+conectado por OAuth". Se algo falhar, a tela diz o que aconteceu e nada é conectado.
+
+**O servidor que pede login já na lista de ferramentas.** Cadastre-o sem segredo. Se ele responde
+à busca com 401 e o cabeçalho `WWW-Authenticate: Bearer`, a tela diz que ele pede login OAuth antes
+de mostrar as ferramentas, e ele pode ser salvo assim, sem ferramentas. Depois de salvo, clique em
+**Conectar com OAuth** na lista. Na volta, a confirmação pede o passo seguinte: clique em **Editar** e
+em **Buscar de novo**, que agora busca com o acesso do OAuth, marque as ferramentas e salve. Com um
+segredo digitado, o mesmo 401 continua sendo recusa: o segredo foi recusado. Um 401 sem o desafio
+`Bearer` também continua sendo recusa.
+
+O que o servidor precisa oferecer, tudo por **https**:
+
+- **Metadado do recurso protegido** (RFC 9728), no caminho bem conhecido do próprio endereço
+  (`/.well-known/oauth-protected-resource/...`) ou indicado na resposta 401 do servidor, sempre no
+  mesmo endereço de origem. O metadado tem de descrever o endereço cadastrado.
+- **Metadado do servidor de autorização** (RFC 8414 ou OpenID Connect), com o mesmo emissor que o
+  servidor MCP indicou.
+- **Registro dinâmico de cliente** (RFC 7591) na primeira conexão. O DeskVoice se registra sozinho,
+  como cliente sem segredo e com PKCE, e reaproveita o registro ao reconectar no mesmo servidor de
+  autorização. O endereço de volta é o endereço público do painel seguido de
+  `/api/v1/mcp-oauth/callback`.
+
+Regras da conexão:
+
+- A autorização tem de ser concluída em até 10 minutos, entrando no painel com a mesma conta que
+  clicou em conectar.
+- Conectado, o servidor usa o acesso do OAuth no lugar do segredo, e a tela mostra "Conectado por
+  OAuth em …", com as permissões pedidas quando houver. Digitar um segredo no cadastro troca a
+  conexão pelo segredo. Trocar o endereço do servidor também tira a conexão.
+- Com a conexão feita, o botão vira **Reconectar**: ele refaz a autorização e troca o acesso guardado.
+- A sessão de suporte da instalação vê o botão desativado: a conexão continuaria valendo depois que
+  ela terminasse.
+- Descadastrar o servidor apaga o acesso guardado junto.
+
+**Quando o acesso vence.** O acesso tem validade definida pelo servidor de autorização. Se ele
+mandou um código de renovação, o DeskVoice renova o acesso sozinho na hora de usar, na ligação, em
+**Buscar de novo** e ao salvar a edição do servidor, e guarda o novo cifrado. Sem código de
+renovação, a tela avisa que a conexão venceu e não pode ser renovada, e as ferramentas do servidor
+falham até você clicar em **Reconectar**. Se a renovação for recusada, **Buscar de novo** e **Salvar servidor** dizem que é
+preciso reconectar.
+
+## Limites
 
 - **Resposta:** a resposta de uma ferramenta acima de 16 KiB é recusada. Prefira ferramentas que
   devolvem pouco texto.
@@ -78,3 +122,25 @@ Estes limites valem quando a ligação passar a oferecer as ferramentas.
 
 **Descadastrar** pede para digitar o identificador do servidor. Ao confirmar, as ferramentas dele
 saem de todo agente que as usa, e o segredo é apagado.
+
+## O DeskVoice como servidor MCP
+
+O caminho inverso: um sistema de fora, como um assistente de IA ou um ERP, lê as ligações e os
+agentes da organização pelo protocolo MCP. O acesso é só de leitura.
+
+1. Em **Configurações → Integrações**, na seção **O DeskVoice como servidor MCP**, digite um nome
+   para o token (quem vai usar) e clique em **Criar token**.
+2. Copie o token na hora: ele aparece uma vez só. Quem perder o token cria outro e revoga este.
+3. No sistema de fora, cadastre o **Endereço** que a seção mostra (o endereço público da instalação
+   mais `/mcp`) e o cabeçalho `Authorization: Bearer <token>`.
+
+O sistema de fora encontra três ferramentas:
+
+- `listar_ligacoes`: as ligações da organização;
+- `ler_ligacao`: uma ligação, pelo identificador;
+- `listar_agentes`: os agentes da organização.
+
+Cada token lê só a organização em que foi criado. A lista mostra quando cada token foi criado e
+usado pela última vez. **Revogar** pede confirmação com o nome do token; o sistema que o usa perde
+o acesso na hora, e o token fica na lista, marcado como revogado. A sessão de suporte da
+instalação vê **Criar token** e **Revogar** desativados.

@@ -101,14 +101,28 @@ describe("brains/anthropic: lista de modelos", () => {
       centsPerMillionCachedInputTokens: 20,
       centsPerMillionOutputTokens: 2000,
       source: "https://platform.claude.com/docs/en/about-claude/pricing",
-      checkedOn: "2026-11-16",
+      checkedOn: "2026-12-11",
     });
   });
 
-  it("o modelo com preço por faixa de tamanho fica sem preço", () => {
-    expect(priceOf("claude-haiku-5-5")).toBeUndefined();
+  it("T1. o Claude Haiku 5.5 tem o preço da faixa até 100 mil tokens, conferido em 2026-12-11", () => {
+    expect(priceOf("claude-haiku-5-5")).toEqual({
+      centsPerMillionInputTokens: 10,
+      centsPerMillionCachedInputTokens: 1,
+      centsPerMillionOutputTokens: 50,
+      source: "https://platform.claude.com/docs/en/about-claude/pricing",
+      checkedOn: "2026-12-11",
+    });
     expect(priceOf("claude-haiku-4-5-20251001")).toBeDefined();
     expect(priceOf("claude-haiku-4-5")).toBeUndefined();
+  });
+
+  it("T2. o Claude Haiku 5.5 da lista vem com preço, e por isso a tela o oferece", async () => {
+    const { fetch } = fakeFetch({ status: 200, body: { data: [model("claude-haiku-5-5")], has_more: false, first_id: "claude-haiku-5-5", last_id: "claude-haiku-5-5" } });
+    const result = await brain.listModels(KEY, { fetch, today: TODAY });
+    if (!result.ok) throw new Error("lista falhou");
+    expect(result.models).toHaveLength(1);
+    expect(result.models[0]).toMatchObject({ id: "claude-haiku-5-5", price: { centsPerMillionInputTokens: 10, centsPerMillionOutputTokens: 50, checkedOn: "2026-12-11" } });
   });
 
   it("a tabela de preço não faz modelo aparecer: lista vazia da API é lista vazia", async () => {
@@ -161,6 +175,10 @@ describe("brains/anthropic: lista de modelos", () => {
     [529, { type: "error", error: { type: "overloaded_error" } }, "provider_error"],
     [404, { type: "error", error: { type: "not_found_error" } }, "unexpected_response"],
     [400, { type: "error", error: { type: "invalid_request_error" } }, "unexpected_response"],
+    // A resposta real de uma conta sem saldo (01/12/2026): 400, e só o texto diz que é crédito.
+    [400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }, "no_credit"],
+    [400, { type: "error", error: { type: "invalid_request_error", message: "max_tokens: field required" } }, "unexpected_response"],
+    [429, { type: "error", error: { type: "rate_limit_error", message: "Your credit balance is too low" } }, "rate_limited"],
   ] as const)("status %i com %j é %s", async (status, body, failure) => {
     const { fetch } = fakeFetch({ status, body });
     expect(await brain.listModels(KEY, { fetch, today: TODAY })).toEqual({ ok: false, failure, status });
@@ -231,9 +249,41 @@ describe("brains/anthropic: pedido em JSON", () => {
   });
 
   it("escrita em cache, que o preço não cobre, deixa o consumo vazio: custo desconhecido, nunca menor", () => {
-    expect(usageOf({ usage: { input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 1 } })).toEqual({});
-    expect(usageOf({ usage: { input_tokens: 10, output_tokens: 1 } })).toEqual({ inputTokens: 10, cachedInputTokens: 0, outputTokens: 1 });
-    expect(usageOf({ usage: "errado" })).toEqual({});
+    expect(usageOf({ usage: { input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 1 } }, "claude-opus-5-5")).toEqual({});
+    expect(usageOf({ usage: { input_tokens: 10, output_tokens: 1 } }, "claude-opus-5-5")).toEqual({ inputTokens: 10, cachedInputTokens: 0, outputTokens: 1 });
+    expect(usageOf({ usage: "errado" }, "claude-opus-5-5")).toEqual({});
+  });
+
+  it("T3. no Claude Haiku 5.5, prompt acima de 100 mil tokens (entrada + leitura de cache) deixa o consumo vazio", () => {
+    const haiku = "claude-haiku-5-5";
+    // Exatamente 100.000: ainda na faixa de baixo ("over" o limite é que muda o preço).
+    expect(usageOf({ usage: { input_tokens: 60_000, cache_read_input_tokens: 40_000, output_tokens: 9 } }, haiku)).toEqual({
+      inputTokens: 60_000,
+      cachedInputTokens: 40_000,
+      outputTokens: 9,
+    });
+    expect(usageOf({ usage: { input_tokens: 100_001, output_tokens: 9 } }, haiku)).toEqual({});
+    // Acima só por causa da leitura de cache: a página conta a leitura no tamanho do prompt.
+    expect(usageOf({ usage: { input_tokens: 1_000, cache_read_input_tokens: 99_001, output_tokens: 9 } }, haiku)).toEqual({});
+  });
+
+  it("T4. outro modelo não tem o limite: 150 mil tokens no Sonnet 5.5 vêm com os números", () => {
+    expect(usageOf({ usage: { input_tokens: 100_000, cache_read_input_tokens: 50_000, output_tokens: 9 } }, "claude-sonnet-5-5")).toEqual({
+      inputTokens: 100_000,
+      cachedInputTokens: 50_000,
+      outputTokens: 9,
+    });
+  });
+
+  it("T5a. completeJson no Claude Haiku 5.5 com prompt acima de 100 mil tokens devolve usage vazio", async () => {
+    const big = { ...ok, usage: { input_tokens: 90_000, cache_read_input_tokens: 20_000, cache_creation_input_tokens: 0, output_tokens: 200 } };
+    const { fetch } = fakeFetch({ status: 200, body: big });
+    const result = await brain.completeJson(KEY, { ...REQUEST, model: "claude-haiku-5-5" }, { fetch });
+    expect(result).toMatchObject({ ok: true, model: "claude-haiku-5-5" });
+    // `toEqual`: o `toMatchObject` com `{}` aceitaria qualquer consumo.
+    expect(result.usage).toEqual({});
+    const small = await brain.completeJson(KEY, { ...REQUEST, model: "claude-haiku-5-5" }, { fetch: fakeFetch({ status: 200, body: ok }).fetch });
+    expect(small.usage).toEqual({ inputTokens: 700, cachedInputTokens: 300, outputTokens: 200 });
   });
 
   it("200 fora da forma, cortado ou recusado é unexpected_response, com o consumo que foi cobrado", async () => {
@@ -604,16 +654,14 @@ describe("brains/anthropic: chat em streaming", () => {
     ]);
   });
 
-  it("4. cortado depois do message_start e antes do message_delta: usage estimado, entrada > 0, e unexpected_response", async () => {
+  it("4. cortado depois do message_start e antes do message_delta: a entrada é a do message_start, a saída estimada, e unexpected_response", async () => {
     const fake = await chatServer((_req, res) => sseReply(res, [START, textStart(0), textDelta(0, "Meia frase")]));
     const got = collectChat(openChat(fake));
     await got.ended;
-    const body = fake.bodies[0] as { system: string; messages: unknown; tools: unknown };
     const { usage, estimated } = await got.usage;
     expect(estimated).toBe(true);
-    expect(usage.inputTokens).toBe(chatBytes(body.system) + chatBytes(JSON.stringify(body.messages)) + chatBytes(JSON.stringify(body.tools)));
-    expect(usage.inputTokens).toBeGreaterThan(0);
-    expect(usage.outputTokens).toBe(chatBytes("Meia frase"));
+    // A entrada declarada no `message_start` (472), e não um token por byte do que foi enviado (#746).
+    expect(usage).toEqual({ inputTokens: 472, outputTokens: chatBytes("Meia frase") });
     expect(got.events.at(-1)).toEqual(["error", "unexpected_response", 200]);
   });
 
@@ -637,8 +685,43 @@ describe("brains/anthropic: chat em streaming", () => {
     await settleChat();
     expect(fake.sawAbort()).toBe(true);
     expect(estimated).toBe(true);
-    expect(got.events).toEqual([["text", "Primeiro pedaço"], ["usage", { inputTokens: expect.any(Number), outputTokens: chatBytes("Primeiro pedaço") }, true]]);
-    expect(usage.inputTokens).toBeGreaterThan(0);
+    expect(got.events).toEqual([["text", "Primeiro pedaço"], ["usage", { inputTokens: 472, outputTokens: chatBytes("Primeiro pedaço") }, true]]);
+    expect(usage.inputTokens).toBe(472);
+  });
+
+  it("5b. cancel antes do message_start: a entrada fica estimada, um token por byte do que foi enviado", async () => {
+    let release: () => void = () => undefined;
+    let answered: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const fake = await chatServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": ping\n\n");
+      release = () => {
+        if (!res.destroyed) res.end(START + MESSAGE_STOP);
+      };
+      answered();
+    });
+    const chat = openChat(fake);
+    const got = collectChat(chat);
+    await reached;
+    chat.cancel();
+    release();
+    const { usage, estimated } = await got.usage;
+    const body = fake.bodies[0] as { system: string; messages: unknown; tools: unknown };
+    expect(estimated).toBe(true);
+    expect(usage).toEqual({ inputTokens: chatBytes(body.system) + chatBytes(JSON.stringify(body.messages)) + chatBytes(JSON.stringify(body.tools)), outputTokens: 0 });
+  });
+
+  it("5c. message_start com escrita em cache: a entrada não tem preço, e o corte fica com a estimativa por byte", async () => {
+    const start = ev("message_start", { message: { content: [], usage: { input_tokens: 472, cache_creation_input_tokens: 900, output_tokens: 1 } } });
+    const fake = await chatServer((_req, res) => sseReply(res, [start, textStart(0), textDelta(0, "Meia frase")]));
+    const got = collectChat(openChat(fake));
+    await got.ended;
+    const body = fake.bodies[0] as { system: string; messages: unknown; tools: unknown };
+    const { usage } = await got.usage;
+    expect(usage.inputTokens).toBe(chatBytes(body.system) + chatBytes(JSON.stringify(body.messages)) + chatBytes(JSON.stringify(body.tools)));
   });
 
   it("6. prazo estourado no meio vira error(unreachable, null), depois do usage estimado", async () => {
@@ -670,6 +753,16 @@ describe("brains/anthropic: chat em streaming", () => {
       ["error", failure, status],
     ]);
     expect(JSON.stringify(got.events)).not.toContain(CHAT_KEY);
+  });
+
+  it("7b. a conta sem saldo (400 invalid_request_error, só o texto diz) vira no_credit, como na ligação de 01/12", async () => {
+    const fake = await chatServer((_req, res) => res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } })));
+    const got = collectChat(openChat(fake));
+    await got.ended;
+    expect(got.events).toEqual([
+      ["usage", {}, false],
+      ["error", "no_credit", 400],
+    ]);
   });
 
   it("8. SSE quebrado vira error(unexpected_response, 200), sem lançar", async () => {
@@ -711,6 +804,24 @@ describe("brains/anthropic: chat em streaming", () => {
       ["usage", { inputTokens: expect.any(Number), outputTokens: chatBytes('{"dia":"terça"}') }, true],
       ["error", "rate_limited", 200],
     ]);
+  });
+
+  it("T5b. chat no Claude Haiku 5.5: acima de 100 mil tokens declara {}; abaixo, os números", async () => {
+    const reply = (input: number) => (_req: IncomingMessage, res: ServerResponse) =>
+      sseReply(res, [
+        ev("message_start", { message: { content: [], usage: { input_tokens: input, cache_read_input_tokens: 1_000, output_tokens: 1 } } }),
+        textStart(0),
+        textDelta(0, "Oi"),
+        stop(0),
+        messageDelta({ output_tokens: 4 }),
+        MESSAGE_STOP,
+      ]);
+    const above = collectChat(openChat(await chatServer(reply(99_001)), { model: "claude-haiku-5-5" }));
+    await above.ended;
+    expect(above.events).toEqual([["text", "Oi"], ["usage", {}, false], ["done"]]);
+    const below = collectChat(openChat(await chatServer(reply(99_000)), { model: "claude-haiku-5-5" }));
+    await below.ended;
+    expect(below.events).toEqual([["text", "Oi"], ["usage", { inputTokens: 99_000, cachedInputTokens: 1_000, outputTokens: 4 }, false], ["done"]]);
   });
 
   it("11. escrita em cache no consumo vira usage({}, false): custo desconhecido, nunca zero", async () => {

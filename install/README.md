@@ -314,10 +314,11 @@ instalação, o arquivo passou de 20 GB. A atualização não apaga esse arquivo
 de 1 GB, a linha vira `aviso` e traz o comando que o esvazia.
 
 Uma ligação recusada antes do dialplan não aparece nesse log. A operadora mandou a ligação, o
-Asterisk respondeu com recusa, e ela nem chegou ao agente. São dois casos: "No matching endpoint
-found", quando a ligação chega de um endereço que nenhuma linha reconhece (por exemplo, a operadora
-mudou o IP), e "extension not found", quando a linha é reconhecida mas o número chamado não está
-no dialplan. O Asterisk escreve as duas recusas como NOTICE, e os NOTICE ficam fora desse log
+Asterisk respondeu com recusa, e ela nem chegou ao agente. É o caso "No matching endpoint found",
+quando a ligação chega de um endereço que nenhuma linha reconhece (por exemplo, a operadora mudou o
+IP). A ligação de uma linha reconhecida chega ao agente, ou à recusa em Chamadas com o aviso no
+painel, com o número, com o "s" ou com um destino que começa por letra, `*` ou `#` (o usuário da
+conta, por exemplo). O Asterisk escreve a recusa como NOTICE, e os NOTICE ficam fora desse log
 porque eram quase todo o volume (em grande parte, tentativas de fora contra a porta SIP). Para ver
 o motivo, ligue um registro temporário, repita a ligação e desligue o registro. É preciso ter
 acesso ao servidor:
@@ -325,7 +326,7 @@ acesso ao servidor:
 ```bash
 docker compose -f deploy/docker-compose.yml exec asterisk asterisk -rx "logger add channel /tmp/recusas.log notice"
 # repita a ligação que não chegou
-docker compose -f deploy/docker-compose.yml exec asterisk grep -E "No matching endpoint|extension not found" /tmp/recusas.log
+docker compose -f deploy/docker-compose.yml exec asterisk grep "No matching endpoint" /tmp/recusas.log
 docker compose -f deploy/docker-compose.yml exec asterisk asterisk -rx "logger remove channel /tmp/recusas.log"
 docker compose -f deploy/docker-compose.yml exec asterisk rm -f /tmp/recusas.log
 ```

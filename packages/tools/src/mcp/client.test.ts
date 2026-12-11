@@ -223,3 +223,33 @@ describe("cliente MCP: o retrato", () => {
     expect(list.tools[0]?.readOnlyHint).toBe(true);
   });
 });
+
+describe("o 401 que pede OAuth", () => {
+  const refused = (status: number, headers: Record<string, string>) =>
+    fakeMcp({ override: (rpc) => (rpc.method === "initialize" ? new Response("", { status, headers }) : undefined) });
+  const failure = async (status: number, headers: Record<string, string>): Promise<McpHttpError> => {
+    const error: unknown = await listTools({ slug: "erp", url: server.url }, net(refused(status, headers))).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(McpHttpError);
+    return error as McpHttpError;
+  };
+
+  it.each([
+    ['Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"'],
+    ["Bearer"],
+    ['bearer error="invalid_token"'],
+    ['Basic realm="mcp", Bearer realm="mcp"'],
+  ])("401 com desafio Bearer (%s) pede OAuth, e o cabeçalho chega no erro", async (challenge) => {
+    const error = await failure(401, { "www-authenticate": challenge });
+    expect([error.status, error.asksForOAuth, error.wwwAuthenticate]).toEqual([401, true, challenge]);
+  });
+
+  it.each<[number, Record<string, string>]>([
+    [401, {}],
+    [401, { "www-authenticate": 'Basic realm="mcp"' }],
+    [401, { "www-authenticate": 'NotBearer realm="mcp"' }],
+    [403, { "www-authenticate": "Bearer" }],
+    [500, {}],
+  ])("HTTP %i com %o continua falha comum", async (status, headers) => {
+    expect((await failure(status, headers)).asksForOAuth).toBe(false);
+  });
+});
