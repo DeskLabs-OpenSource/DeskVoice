@@ -1,6 +1,6 @@
 ---
-impact: nothing_changes
-section: fixed
+impact: new_capability
+section: added
 title: O Claude Haiku 5.5 aparece com preço no cérebro Anthropic
 ---
 
