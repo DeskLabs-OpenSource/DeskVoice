@@ -79,7 +79,23 @@ export const GET = handlePublic({}, async ({ request, deps }) => {
     const lastCall = since
       ? await org((q) => q.one<{ at: Date | null }>(`select max(started_at) as at from calls where channel = 'whatsapp' and started_at >= $1`, [since]))
       : null;
-    lines.whatsapp_calls = whatsappCallsLine(calls, lastCall?.at ?? null);
+    // A ligação atendida mais recente desde a conexão, e se ela chegou sem som de quem ligou. A
+    // recusada (inclusive a da fala de indisponível, que não grava `answered_at`) não entra: ela
+    // não acende nem apaga o aviso.
+    const lastAnswered = since
+      ? await org((q) =>
+          q.one<{ at: Date; callerAudioMissing: boolean }>(
+            `select c.started_at as at,
+                    exists (select 1 from call_events e where e.call_id = c.id and e.kind = 'caller_audio_missing') as "callerAudioMissing"
+               from calls c
+              where c.channel = 'whatsapp' and c.started_at >= $1 and c.answered_at is not null
+              order by c.started_at desc
+              limit 1`,
+            [since],
+          ),
+        )
+      : null;
+    lines.whatsapp_calls = whatsappCallsLine(calls, lastCall?.at ?? null, lastAnswered ?? null);
   } else if (!database && token) {
     // Sem banco não se confere a sessão: para a tela, as linhas da organização dizem por que faltam.
     lines.agent = agentLine(null, now);

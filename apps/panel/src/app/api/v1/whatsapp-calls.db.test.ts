@@ -207,6 +207,41 @@ describe("pairing the number by QR code", () => {
     expect(await healthLine(owner.cookie)).toMatchObject({ status: "warn", reason: "whatsapp_calls_no_agent" });
   });
 
+  it("the last answered WhatsApp call without sound from the caller warns, and the next answered call with sound clears it by itself", async () => {
+    const { org, owner } = await upOrg("calls no caller audio");
+    await start(owner.cookie);
+    wacalls.scan(sessionOf(org), "5531988887777");
+    const agentId = await insert(panel.app, org, "insert into agents (organization_id, name, engine) values ($1, 'Recepção', 'simulated') returning id", [org]);
+    await call(choose, { method: "PATCH", cookie: owner.cookie, body: { agentId } });
+    const at = (seconds: number): Date => new Date(NOW.getTime() + seconds * 1000);
+    const addCall = (organization: string, startedAt: Date, answered: boolean): Promise<string> =>
+      insert(
+        panel.app,
+        organization,
+        "insert into calls (organization_id, agent_id, direction, channel, status, started_at, answered_at) values ($1, $2, 'inbound', 'whatsapp', $3, $4, $5) returning id",
+        [organization, organization === org ? agentId : null, answered ? "completed" : "refused", startedAt, answered ? startedAt : null],
+      );
+    const noSound = (organization: string, callId: string) =>
+      withOrg(panel.app, organization, (q) =>
+        q.exec("insert into call_events (organization_id, call_id, at, kind, payload) values ($1, $2, $3, 'caller_audio_missing', '{}')", [organization, callId, NOW]),
+      );
+    const missing = { status: "warn", reason: "whatsapp_calls_no_caller_audio", params: { when: at(10).toISOString() } };
+
+    // (a) A ligação atendida, sem som de quem ligou.
+    await noSound(org, await addCall(org, at(10), true));
+    expect(await healthLine(owner.cookie)).toMatchObject(missing);
+    // (c) A recusada depois dela (sem `answered_at`) não apaga o aviso.
+    await addCall(org, at(20), false);
+    expect(await healthLine(owner.cookie)).toMatchObject(missing);
+    // (b) A próxima atendida, com som, passa a ser a mais recente: a linha volta a ok, com a hora dela.
+    await addCall(org, at(30), true);
+    expect(await healthLine(owner.cookie)).toMatchObject({ status: "ok", reason: "whatsapp_calls_connected", params: { when: at(30).toISOString() } });
+    // (d) A ligação sem som de outra organização, mais recente, não acende a linha desta.
+    const other = await createOrganization(panel.app, "calls no caller audio other");
+    await noSound(other, await addCall(other, at(40), true));
+    expect(await healthLine(owner.cookie)).toMatchObject({ status: "ok", reason: "whatsapp_calls_connected", params: { when: at(30).toISOString() } });
+  });
+
   it("an agent from another organization cannot be chosen, and an operator cannot choose at all", async () => {
     const { org, owner } = await upOrg("calls agent guard");
     const other = await createOrganization(panel.app, "calls agent guard other");
