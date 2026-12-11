@@ -285,7 +285,8 @@ describe("rota MCP: o token nasce e morre pelo painel", () => {
     await call(createToken, { method: "POST", cookie: admin.cookie, body: { name: "primeiro" } });
 
     const listed = await call(listTokens, { method: "GET", cookie: admin.cookie });
-    const rows = listed.data as Array<Record<string, unknown>>;
+    const { endpoint, tokens: rows } = listed.data as { endpoint: string; tokens: Array<Record<string, unknown>> };
+    expect(endpoint.endsWith("/mcp")).toBe(true);
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain("dvm_");
     expect(rows[0]).toMatchObject({ name: "primeiro", revokedAt: null });
