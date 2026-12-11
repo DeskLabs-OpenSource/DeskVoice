@@ -204,6 +204,27 @@ describe("exporting what the organization keeps about a phone", () => {
     expect(shown.history).toMatchObject([{ kind: "caller_data_exported", actorName: "Test admin", payload: { phone: PHONE } }]);
   });
 
+  it("keeps the export in the record when many MCP reads come after it, and still shows the latest reads", async () => {
+    const org = await createOrganization(panel.app, "privacy export under mcp reads");
+    const admin = await createUser(panel.app, org, "admin");
+    await seedCaller(org);
+    expect((await exportPhone(admin.cookie, PHONE)).status).toBe(200);
+    await withOrg(panel.app, org, (q) =>
+      q.exec(
+        `insert into organization_events (organization_id, at, kind, payload)
+         select $1, $2::timestamptz + make_interval(secs => n), 'mcp_tool_called', jsonb_build_object('tool', 'listar_ligacoes', 'n', n)
+           from generate_series(1, 60) as n`,
+        [org, NOW],
+      ),
+    );
+    const shown = (await call(privacy, { cookie: admin.cookie })).data as Privacy;
+    expect(shown.history.filter((entry) => entry.kind === "caller_data_exported")).toHaveLength(1);
+    const reads = shown.history.filter((entry) => entry.kind === "mcp_tool_called");
+    expect(reads).toHaveLength(20);
+    expect(reads[0]?.payload).toMatchObject({ n: 60 });
+    expect(shown.history.at(-1)?.kind).toBe("caller_data_exported");
+  });
+
   it("says, per call, whether there is a recording, without the audio", async () => {
     const org = await createOrganization(panel.app, "privacy export recording");
     const owner = await createUser(panel.app, org, "owner");
