@@ -120,6 +120,69 @@ describe("openai-realtime (contrato com servidor falso)", () => {
     expect(greeting).toMatchObject({ response: { instructions: expect.stringContaining("Clínica Bela, bom dia!") } });
   });
 
+  describe("a fala que não se interrompe (#743)", () => {
+    const nextUpdateOrResponse = () => fake.waitFor((m) => m.type === "session.update" || m.type === "response.create");
+    const turnDetectionOf = (message: Record<string, unknown>) =>
+      (message.session as { audio: { input: { turn_detection: Record<string, unknown> } } }).audio.input.turn_detection;
+
+    it("abertura com o aviso: o servidor para de cortar antes do pedido, o áudio sai marcado, e o corte volta no response.done", async () => {
+      const { session } = await openSession({ greetingUninterruptible: true });
+      const marks: unknown[] = [];
+      session.on("audio", (_pcm, speech) => marks.push(speech));
+      const off = await nextUpdateOrResponse();
+      expect(off.type).toBe("session.update");
+      expect(turnDetectionOf(off)).toEqual({ type: "server_vad", create_response: true, interrupt_response: false });
+      expect(await nextUpdateOrResponse()).toMatchObject({ type: "response.create", response: { instructions: expect.stringContaining("Clínica Bela, bom dia!") } });
+      fake.send({ type: "response.created", response: {} });
+      const audio = nextEvent(session, "audio");
+      fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(160, 0xff).toString("base64") });
+      await audio;
+      fake.send({ type: "response.done", response: {} });
+      const on = await nextUpdateOrResponse();
+      expect(on.type).toBe("session.update");
+      expect(turnDetectionOf(on)).toEqual({ type: "server_vad", create_response: true, interrupt_response: true });
+      // A fala seguinte, comum: sem session.update antes, e o áudio sem marca.
+      session.say("Pode repetir?");
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+      fake.send({ type: "response.created", response: {} });
+      const plain = nextEvent(session, "audio");
+      fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(160, 0xff).toString("base64") });
+      await plain;
+      expect(marks).toEqual([{ uninterruptible: true }, undefined]);
+    });
+
+    it("no ambiente barulhento, só o interrupt_response muda na detecção pelo sentido", async () => {
+      await openSession({ greetingUninterruptible: true, listeningEnvironment: "noisy" });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toEqual({ type: "semantic_vad", eagerness: "auto", create_response: true, interrupt_response: false });
+    });
+
+    it("say com uninterruptible depois de uma resposta em curso espera a vez, e o servidor só para de cortar quando ela começa", async () => {
+      const { session } = await openSession({ greeting: undefined });
+      session.say("Primeira.");
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+      session.say("Esta ligação é gravada.", { uninterruptible: true });
+      expect(fake.hasUnread((m) => m.type === "session.update" || m.type === "response.create")).toBe(false);
+      fake.send({ type: "response.done", response: {} });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toMatchObject({ interrupt_response: false });
+      expect(await nextUpdateOrResponse()).toMatchObject({ type: "response.create", response: { instructions: expect.stringContaining("Esta ligação é gravada.") } });
+    });
+
+    it("pedido recusado pelo servidor (error): o corte volta, e a fila não fica presa", async () => {
+      const { session } = await openSession({ greeting: undefined });
+      session.on("error", () => undefined);
+      session.say("Esta ligação é gravada.", { uninterruptible: true });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toMatchObject({ interrupt_response: false });
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+      fake.send({ type: "error", error: { message: "conversation_already_has_active_response" } });
+      expect(turnDetectionOf(await nextUpdateOrResponse())).toMatchObject({ interrupt_response: true });
+    });
+
+    it("sem a marca, a abertura sai como antes: o pedido de resposta direto, sem session.update", async () => {
+      await openSession();
+      expect((await nextUpdateOrResponse()).type).toBe("response.create");
+    });
+  });
+
   it("envia o áudio de quem ligou em μ-law 8 kHz, sem reamostrar", async () => {
     const { session } = await openSession({ greeting: undefined });
     const pcm = Buffer.from(new Int16Array([0, 1000, -1000, 20000]).buffer);

@@ -133,6 +133,8 @@ const OUTCOME_PRICING_UNKNOWN: EnginePricing = {
 };
 // O modelo que transcreve a fala de quem ligou durante a chamada, e a gravação depois dela.
 const TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
+/** Ambiente `normal`: a detecção de fala por volume, com a interrupção do provedor. */
+const SERVER_VAD = { type: "server_vad", create_response: true, interrupt_response: true } as const;
 /**
  * Ambiente barulhento, ponto de partida do desenho (a bancada da fatia 5 pode trocar os valores):
  * redução de ruído de microfone perto da boca, que é o do telefone, e fim de turno pelo sentido
@@ -378,7 +380,10 @@ const engine: VoiceEngine = {
     const textMode = config.mode === "text";
     let configured = false;
     let responseActive = false;
-    const queuedResponses: object[] = [];
+    const queuedResponses: { response: object; uninterruptible: boolean }[] = [];
+    // A resposta em curso é uma fala que não se interrompe (#743): o áudio dela sai marcado, e o
+    // servidor está com `interrupt_response: false` até ela acabar.
+    let uninterruptible = false;
     // Orientações à espera do fim da resposta em curso, na ordem em que chegaram.
     const queuedGuidance: string[] = [];
     let closed = false;
@@ -430,13 +435,26 @@ const engine: VoiceEngine = {
       return { ...line, usage: { seconds: ms / 1000 }, estimated: true };
     };
 
-    const requestResponse = (response: object): void => {
+    // Liga ou desliga a interrupção da resposta pela detecção de fala do servidor, com o resto da
+    // detecção igual ao da abertura da sessão. Em texto não há detecção, e nada muda.
+    const serverInterrupts = (interrupt: boolean): void => {
+      if (textMode || closed) return;
+      socket.send({ type: "session.update", session: { type: "realtime", audio: { input: { turn_detection: { ...turnDetection, interrupt_response: interrupt } } } } });
+    };
+    const requestResponse = (response: object, unbroken = false): void => {
       if (responseActive) {
-        queuedResponses.push(response);
+        queuedResponses.push({ response, uninterruptible: unbroken });
         return;
       }
       responseActive = true;
+      if (unbroken) serverInterrupts(false);
+      uninterruptible = unbroken;
       socket.send({ type: "response.create", response });
+    };
+    // A fala que não se interrompe acabou (ou foi recusada): o servidor volta a cortar a resposta.
+    const responseOver = (): void => {
+      if (uninterruptible) serverInterrupts(true);
+      uninterruptible = false;
     };
 
     // O item de sistema não pede resposta: é contexto para a próxima, que segue o fluxo normal.
@@ -478,7 +496,8 @@ const engine: VoiceEngine = {
             else spokenItems.push({ itemId: event.item_id, startMs: emittedMs, emittedMs: ms });
           }
           emittedMs += ms;
-          emitter.emit("audio", ulawToPcm16(ulaw));
+          if (uninterruptible) emitter.emit("audio", ulawToPcm16(ulaw), { uninterruptible: true });
+          else emitter.emit("audio", ulawToPcm16(ulaw));
           break;
         }
         case "response.output_audio_transcript.done":
@@ -514,12 +533,13 @@ const engine: VoiceEngine = {
           break;
         case "response.done": {
           responseActive = false;
+          responseOver();
           const usage = event.response.usage;
           if (usage) emitter.emit("usage", usageOf(usage));
           // A orientação entra antes da próxima resposta da fila: ela é contexto para essa resposta.
           sendGuidance();
           const next = queuedResponses.shift();
-          if (next) requestResponse(next);
+          if (next) requestResponse(next.response, next.uninterruptible);
           // Em texto, o fim do turno: a resposta acabou sem pedir ferramenta, e nenhuma outra espera
           // a vez (duas ferramentas na mesma resposta pedem duas respostas, e o turno é das duas).
           else if (textMode && !(event.response.output ?? []).some((item) => item.type === "function_call")) emitter.emit("turnDone");
@@ -529,6 +549,7 @@ const engine: VoiceEngine = {
           const error = new Error(`OpenAI Realtime: ${event.error.message}`);
           // Sem isto, um `response.create` recusado deixaria a fila de falas presa para sempre.
           responseActive = false;
+          responseOver();
           // Sem resposta em curso, a orientação que esperava sai, para não passar à frente a próxima.
           sendGuidance();
           if (configured) emitter.emit("error", error);
@@ -552,6 +573,8 @@ const engine: VoiceEngine = {
     const instructions = `${instructionsWithVocabulary(config.instructions, config.vocabulary)}\n\nSpeak only in ${config.language}.`;
     const tools = config.tools.map((tool) => ({ type: "function", ...tool }));
     const prompt = transcriptionPromptOf(config.vocabulary);
+    // Ambiente `normal` ou ausente: a detecção de fala de antes.
+    const turnDetection = config.listeningEnvironment === "noisy" ? NOISY_INPUT.turn_detection : SERVER_VAD;
     socket.send({
       type: "session.update",
       // Em texto, nada de áudio: sem formato, voz, transcrição nem detecção de fala. As instruções e
@@ -572,9 +595,8 @@ const engine: VoiceEngine = {
                   ...(prompt !== undefined && { prompt }),
                 },
                 // Ambiente `normal` ou ausente: a sessão fica igual à de antes.
-                ...(config.listeningEnvironment === "noisy"
-                  ? NOISY_INPUT
-                  : { turn_detection: { type: "server_vad", create_response: true, interrupt_response: true } }),
+                ...(config.listeningEnvironment === "noisy" && { noise_reduction: NOISY_INPUT.noise_reduction }),
+                turn_detection: turnDetection,
               },
               output: { format: AUDIO_FORMAT, voice: config.voiceId ?? DEFAULT_VOICE },
             },
@@ -601,10 +623,11 @@ const engine: VoiceEngine = {
         socket.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
         requestResponse({});
       },
-      say(text) {
-        requestResponse({
-          instructions: `Say exactly the following to the caller, in ${config.language}, without adding anything: "${text}"`,
-        });
+      say(text, sayOptions) {
+        requestResponse(
+          { instructions: `Say exactly the following to the caller, in ${config.language}, without adding anything: "${text}"` },
+          sayOptions?.uninterruptible === true,
+        );
       },
       closeCallerTurn() {
         // Se o servidor já viu o fim da fala (item fechado à espera da resposta, ou resposta em
@@ -645,7 +668,7 @@ const engine: VoiceEngine = {
       queuedGuidance.length = 0;
     });
 
-    if (config.greeting) session.say(config.greeting);
+    if (config.greeting) session.say(config.greeting, { uninterruptible: config.greetingUninterruptible === true });
     return session;
   },
 

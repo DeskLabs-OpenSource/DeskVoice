@@ -1634,6 +1634,9 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     const current = (): boolean => leg === self;
     // Cada sessão conta o que tocou do zero: na passagem de agente, a fala do anterior não é desta.
     const spokenAtStart = transport.playedMs?.() ?? 0;
+    // Até quando o áudio do agente que já chegou toca, e até quando toca o da fala que não se interrompe.
+    let speakingUntil = 0;
+    let unbrokenUntil = 0;
     session.on("callerActivity", (signal) => {
       if (!current()) return;
       // Antes do filtro da guarda, que ignora fala durante o áudio do agente: quem diz "tchau" por cima
@@ -1650,10 +1653,15 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       // O fim da fala visto pelo VAD do provedor (OpenAI: `speech_stopped`) destrava a guarda (DESA-586).
       if (signal.source === "vad") silenceGuard.callerSpeechStopped();
     });
-    session.on("audio", (pcm) => {
+    session.on("audio", (pcm, speech) => {
       if (!current()) return;
-      silenceGuard.agentAudio(pcm.length / PCM16_8K_BYTES_PER_MS);
-      idle?.agentAudio(pcm.length / PCM16_8K_BYTES_PER_MS);
+      // O áudio sai na cadência real, um pedaço atrás do outro: o fim do que já foi entregue é o fim
+      // da fala na linha. O da fala que não se interrompe (o aviso, #743) segura a interrupção.
+      const ms = pcm.length / PCM16_8K_BYTES_PER_MS;
+      speakingUntil = Math.max(clock.now().getTime(), speakingUntil) + ms;
+      if (speech?.uninterruptible) unbrokenUntil = speakingUntil;
+      silenceGuard.agentAudio(ms);
+      idle?.agentAudio(ms);
       if (ending) return;
       transport.sendAudio(pcm);
       // A latência conta até o áudio entregue ao transporte, e não até o que o motor mandou.
@@ -1662,6 +1670,8 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     });
     session.on("interrupted", () => {
       if (!current()) return;
+      // Quem ligou falou por cima do aviso: ele toca até o fim, e o que vem atrás dele também fica.
+      if (clock.now().getTime() < unbrokenUntil) return;
       silenceGuard.agentInterrupted();
       idle?.agentInterrupted();
       latency.interrupted();
@@ -2091,16 +2101,20 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     // Chave ausente ou inválida: a chamada não fica muda. É recusada com evento, aviso e sinal.
     const opened = await connectEngine(
       engineId,
-      sessionConfig(
-        first,
-        composeInstructions(baseInstructions, targets, undefined, memory?.items),
-        // O aviso vem antes de tudo, e os motores falam a abertura ao conectar: o aviso entra
-        // na frente da saudação. Lição do DeskcommCRM: na ligação recebida quem atende fala
-        // primeiro; na que nós fazemos, quem atende diz "alô" e o agente responde a isso, então
-        // não há saudação, e o aviso sai por `say` assim que a pessoa atende.
-        call.direction === "inbound" ? inboundOpening(recordingNotice, first.greeting) : undefined,
-        enabled,
-      ),
+      {
+        ...sessionConfig(
+          first,
+          composeInstructions(baseInstructions, targets, undefined, memory?.items),
+          // O aviso vem antes de tudo, e os motores falam a abertura ao conectar: o aviso entra
+          // na frente da saudação. Lição do DeskcommCRM: na ligação recebida quem atende fala
+          // primeiro; na que nós fazemos, quem atende diz "alô" e o agente responde a isso, então
+          // não há saudação, e o aviso sai por `say` assim que a pessoa atende.
+          call.direction === "inbound" ? inboundOpening(recordingNotice, first.greeting) : undefined,
+          enabled,
+        ),
+        // A abertura de entrada começa pelo aviso: quem ligou falando por cima não o corta (#743).
+        ...(call.direction === "inbound" && { greetingUninterruptible: true }),
+      },
       first,
     );
     if (ending) {
@@ -2161,7 +2175,8 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     ];
     if (call.direction !== "inbound") {
       latency.notAnswer();
-      session.say(recordingNotice);
+      // O "alô" de quem atende cai em cima do aviso: ele não se interrompe (#743).
+      session.say(recordingNotice, { uninterruptible: true });
     }
     answeredAt = clock.now();
     durationLimitSeconds = first.max_call_seconds;

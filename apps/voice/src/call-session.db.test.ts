@@ -1307,7 +1307,7 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
   afterEach(() => fake.stop());
 
   /** O motor OpenAI de verdade, falando com o servidor falso. A chave não importa: o servidor é nosso. */
-  async function openaiCall(label: string) {
+  async function openaiCall(label: string, finishOpening = true) {
     fake = await startFakeProvider();
     const engine: VoiceEngine = {
       ...openaiRealtime,
@@ -1324,12 +1324,45 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
     await fake.waitFor((message) => message.type === "session.update");
     fake.send({ type: "session.updated", session: {} });
     await waitFor(async () => (await kindsOf(app, callId)).includes("call_answered"), "the call to be answered");
+    if (!finishOpening) return { callId, transport, session, harness };
     // A saudação: o servidor responde e termina, e a fila de falas do motor fica livre.
     await fake.waitFor((message) => message.type === "response.create");
     fake.send({ type: "response.created", response: {} });
     fake.send({ type: "response.done", response: {} });
     return { callId, transport, session, harness };
   }
+
+  it("o aviso da abertura não se interrompe: a fala por cima dele não descarta o áudio, e a de depois descarta (#743)", async () => {
+    const { transport, session, harness } = await openaiCall("notice-unbroken-openai", false);
+    const turnDetection = (message: Record<string, unknown>) =>
+      (message.session as { audio: { input: { turn_detection: { interrupt_response: boolean } } } }).audio.input.turn_detection.interrupt_response;
+
+    // A abertura de entrada pede ao servidor que não corte, e só então pede a fala.
+    expect(turnDetection(await fake.waitFor((message) => message.type === "session.update"))).toBe(false);
+    await fake.waitFor((message) => message.type === "response.create");
+    fake.send({ type: "response.created", response: {} });
+    // 2 s do aviso chegam à ponte de uma vez (μ-law 8 kHz, um byte por amostra).
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(16_000, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 32_000, "the notice audio");
+    // Quem ligou fala por cima do aviso. O pedaço seguinte marca que o motor já tratou o sinal.
+    fake.send({ type: "input_audio_buffer.speech_started" });
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(160, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 32_320, "the rest of the notice");
+    expect(transport.cleared).toBe(0);
+    fake.send({ type: "response.done", response: {} });
+    expect(turnDetection(await fake.waitFor((message) => message.type === "session.update"))).toBe(true);
+
+    // O aviso acabou de tocar (2 020 ms): a fala por cima da próxima resposta volta a descartar.
+    harness.clock.advance(2_100);
+    fake.send({ type: "response.created", response: {} });
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(8_000, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 48_320, "the answer audio");
+    fake.send({ type: "input_audio_buffer.speech_started" });
+    await waitFor(() => transport.cleared === 1, "the interruption");
+
+    transport.callerHangup();
+    await session.done;
+  });
 
   it("interrupção com o agente tocando: o sinal de fala que vem junto arma a guarda", async () => {
     const { transport, session, harness } = await openaiCall("silence-guard-openai-interrupt");

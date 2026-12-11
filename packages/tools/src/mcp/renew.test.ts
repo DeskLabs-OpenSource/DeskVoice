@@ -122,14 +122,14 @@ const authorizations = (mcp: ReturnType<typeof fakeMcp>) => mcp.requests.map((re
 describe("renovação do token OAuth no uso da ferramenta MCP", () => {
   it("o token vencido é renovado antes do pedido, o novo vai no cabeçalho e é gravado cifrado", async () => {
     const db = fakeDb({ accessToken: "velho", refreshToken: "R1", expiresAt: expired });
-    const { mcp, tokenForms, net } = network(() => json({ access_token: "novo", refresh_token: "R2", expires_in: 3600 }));
+    const { mcp, tokenForms, net } = network(() => json({ access_token: "token-novo", refresh_token: "refresh-R2", expires_in: 3600 }));
     const result = await (await toolOf(db, net)).run({ pedido: "1" }, contextOf(db.q));
     expect(result.ok).toBe(true);
     expect(tokenForms.map((form) => Object.fromEntries(form))).toEqual([{ grant_type: "refresh_token", refresh_token: "R1", client_id: "cliente-1", resource: MCP_URL }]);
-    expect(authorizations(mcp)).toEqual(["Bearer novo", "Bearer novo", "Bearer novo"]);
-    expect(db.saved()).toEqual({ accessToken: "novo", refreshToken: "R2", expiresAt: new Date(t0.getTime() + 3_600_000).toISOString() });
-    // A linha guarda o token cifrado, nunca em claro.
-    expect(JSON.stringify(db.state.value)).not.toMatch(/novo|R2/);
+    expect(authorizations(mcp)).toEqual(["Bearer token-novo", "Bearer token-novo", "Bearer token-novo"]);
+    expect(db.saved()).toEqual({ accessToken: "token-novo", refreshToken: "refresh-R2", expiresAt: new Date(t0.getTime() + 3_600_000).toISOString() });
+    // A linha guarda o token cifrado, nunca em claro. O hífen não existe no base64 da cifra, então o texto cifrado não casa por acaso.
+    expect(JSON.stringify(db.state.value)).not.toMatch(/token-novo|refresh-R2/);
   });
 
   it("o token que ainda vale vai como está, sem pedido de renovação", async () => {
