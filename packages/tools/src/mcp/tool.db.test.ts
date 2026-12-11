@@ -298,14 +298,15 @@ describe("renovação do token OAuth, no banco", () => {
   }
 
   it("o vencido é renovado, o novo vai no cabeçalho e fica gravado cifrado na linha", async () => {
-    const reply = () => new Response(JSON.stringify({ access_token: "novo", refresh_token: "R2", expires_in: 3600 }), { headers: { "content-type": "application/json" } });
+    const reply = () => new Response(JSON.stringify({ access_token: "token-novo", refresh_token: "refresh-R2", expires_in: 3600 }), { headers: { "content-type": "application/json" } });
     const { ctx, mcp, result } = await renewing("mcp oauth renova", reply);
     expect(result.ok).toBe(true);
-    expect(mcp.requests.map((request) => request.headers.authorization)).toEqual(["Bearer novo", "Bearer novo", "Bearer novo"]);
+    expect(mcp.requests.map((request) => request.headers.authorization)).toEqual(["Bearer token-novo", "Bearer token-novo", "Bearer token-novo"]);
     const [server] = await loadMcpServers(ctx.q, secretKey);
-    expect(server?.oauth?.tokens).toEqual({ accessToken: "novo", refreshToken: "R2", expiresAt: "2030-05-10T13:00:00.000Z" });
+    expect(server?.oauth?.tokens).toEqual({ accessToken: "token-novo", refreshToken: "refresh-R2", expiresAt: "2030-05-10T13:00:00.000Z" });
     const row = await ctx.q.one<{ value: unknown }>("select value from settings where key = $1", [MCP_SERVERS_KEY]);
-    expect(JSON.stringify(row?.value)).not.toMatch(/novo|R2/);
+    // O hífen não existe no base64 da cifra: o texto cifrado não casa por acaso (o mesmo de #740).
+    expect(JSON.stringify(row?.value)).not.toMatch(/token-novo|refresh-R2/);
   });
 
   it("o refresh recusado cai na frase de falha sem mandar o Bearer, e o motivo vai ao tool_result sem token", async () => {
