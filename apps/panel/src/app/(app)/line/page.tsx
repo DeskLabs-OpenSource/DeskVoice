@@ -1,6 +1,5 @@
 "use client";
 
-import { inboundFilterOn } from "@deskvoice/core/inbound-filter";
 import { CheckCircle, MinusCircle, PencilSimple, Plus, Pulse, Trash, Warning, XCircle } from "@phosphor-icons/react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import enCommon from "../../../i18n/en/common";
@@ -49,65 +48,38 @@ function hostName(host: string): string | null {
 
 /**
  * De onde a central aceita a ligação desta linha, como o processo de voz gravou (R14). É o mesmo
- * conjunto que vira o filtro da linha na central. Linha ativa com nome que ainda não resolveu fica
- * sem filtro, e a tela diz isso em vez de dizer que recusa o resto. Na linha por registro, o filtro
- * se liga e se desliga aqui (contrato 11): a que já existia antes do filtro começa desligada, com o
- * aviso, que não muda o estado da linha. A linha por IP filtra sempre e não tem botão. A linha por
- * registro mostra também de onde vieram as ligações dela (`seenView`), para o filtro ser ligado sem
- * adivinhar. Nenhum botão inclui endereço: quem confirma o endereço é o operador, com a operadora.
+ * conjunto que vira o filtro da linha na central, e o filtro vale para toda linha (contrato 11), sem
+ * botão: para receber de um endereço novo da operadora, o operador o inclui em Endereços extras. A
+ * linha por registro mostra também de onde vieram as ligações dela (`seenView`). Nenhum botão inclui
+ * endereço: quem confirma o endereço é o operador, com a operadora.
  */
-function AllowedAddresses({ trunk, t, onSaved }: { trunk: Trunk; t: LineDictionary; onSaved(): void }) {
+function AllowedAddresses({ trunk, t }: { trunk: Trunk; t: LineDictionary }) {
   const locale = useLocale();
-  const canConfigure = useCanConfigure();
-  const toggle = useAction();
   const name = hostName(trunk.host);
   const allowed = trunk.inboundAllowed ?? [];
-  const byRegistration = trunk.authMode === "register";
-  // O filtro efetivo (contrato 11): a linha por IP filtra sempre, seja qual for a coluna.
-  const switchedOff = !inboundFilterOn(trunk);
-  const view = allowedView(trunk, name !== null);
+  const view = allowedView(trunk);
   const seen = seenView(trunk, new Date());
-  const setFilter = (enabled: boolean): void => {
-    void toggle.run(() => api(`/trunks/${trunk.id}/inbound-filter`, { method: "PATCH", body: { enabled } })).then((ok) => ok && onSaved());
-  };
   return (
     <div className="grid gap-1.5 rounded-sm bg-sunken p-4">
       <p>
-        <span className="font-bold">{t[view.label]}:</span> {view.value === "list" ? <span className="data">{allowed.join(", ")}</span> : <span className="text-muted">{t[view.value]}</span>}
+        <span className="font-bold">{t.allowed}:</span> {view.value === "list" ? <span className="data">{allowed.join(", ")}</span> : <span className="text-muted">{t.allowedNone}</span>}
       </p>
       {view.others ? <p className="text-[0.87rem]">{t.allowedOthers}</p> : null}
+      {view.warning && name !== null ? <p className="text-[0.87rem] font-bold">{fill(t[view.warning], { name })}</p> : null}
       {name !== null && trunk.inboundResolvedAt ? <p className="text-[0.87rem] text-muted">{fill(t.allowedResolvedAt, { name, when: formatDateTime(trunk.inboundResolvedAt, locale) })}</p> : null}
       <p className="text-[0.87rem] text-muted">{t.allowedHint}</p>
-      {view.warning ? <p className="text-[0.87rem] font-bold">{t[view.warning]}</p> : null}
-      {seen && (seen.rows.length > 0 || seen.conclusion) ? (
+      {seen && seen.rows.length > 0 ? (
         <div className="grid gap-1.5">
           <p className="font-bold">{t.seenTitle}</p>
-          {seen.rows.length > 0 ? (
-            <ul className="grid gap-1 text-[0.87rem]">
-              {seen.rows.map((row) => (
-                <li key={row.address} className="flex flex-wrap items-center gap-2">
-                  <span className="data">{row.address}</span>
-                  <span>{fill(row.calls === 1 ? t.seenCallsOne : t.seenCallsMany, { calls: row.calls, when: formatDateTime(row.at, locale) })}</span>
-                  <Badge tone={row.inList ? "ok" : "warn"}>{row.inList ? t.seenInList : t.seenOutside}</Badge>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {seen.conclusion ? (
-            <p className="text-[0.87rem]">
-              {seen.conclusion.kind === "seenSomeOutside"
-                ? fill(seen.conclusion.addresses.length === 1 ? t.seenSomeOutsideOne : t.seenSomeOutsideMany, { addresses: seen.conclusion.addresses.join(", ") })
-                : t[seen.conclusion.kind]}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      {byRegistration && canConfigure ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button busy={toggle.busy} variant={switchedOff ? "primary" : undefined} onClick={() => setFilter(switchedOff)}>
-            {switchedOff ? t.filterOn : t.filterOff}
-          </Button>
-          {toggle.error ? <ActionStatus action={toggle} /> : null}
+          <ul className="grid gap-1 text-[0.87rem]">
+            {seen.rows.map((row) => (
+              <li key={row.address} className="flex flex-wrap items-center gap-2">
+                <span className="data">{row.address}</span>
+                <span>{fill(row.calls === 1 ? t.seenCallsOne : t.seenCallsMany, { calls: row.calls, when: formatDateTime(row.at, locale) })}</span>
+                <Badge tone={row.inList ? "ok" : "warn"}>{row.inList ? t.seenInList : t.seenOutside}</Badge>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </div>
@@ -356,7 +328,7 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
           )}
         </fieldset>
 
-        {trunk ? <AllowedAddresses trunk={trunk} t={t} onSaved={onSaved} /> : null}
+        {trunk ? <AllowedAddresses trunk={trunk} t={t} /> : null}
         {overlap === "asking" && refused ? (
           <Notice tone="warn">
             <p role="alert">{t.overlapWarning}</p>

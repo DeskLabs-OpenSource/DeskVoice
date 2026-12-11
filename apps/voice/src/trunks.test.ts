@@ -8,6 +8,7 @@ import {
   BLOCK_TOO_WIDE_REASON,
   computeAllowed,
   EMPTY_ALLOWED,
+  ONLY_EXTRAS,
   extraAddressReason,
   extraNameReason,
   extraTooWideReason,
@@ -62,6 +63,8 @@ direct_media=no
 rtp_symmetric=yes
 force_rport=yes
 rewrite_contact=yes
+deny=0.0.0.0/0.0.0.0
+deny=::/0
 
 [trunk-${A}]
 type=aor
@@ -638,33 +641,44 @@ describe("o filtro de entrada por linha (R14, fatia 2)", () => {
     expect(conf.split("\n").filter((line) => /^(deny|permit)=/.test(line))).toHaveLength(8);
   });
 
-  it("com o filtro desligado na linha (contrato 11), o conjunto cheio sai sem deny e sem permit; ausente vale ligado", () => {
+  it("o filtro vale para toda linha (contrato 11): a coluna `inbound_filter` não chega ao render, e o que viesse dela não muda nada", () => {
     const allowed = new Map([
       [A, ["203.0.113.7", "198.51.100.1"]],
       [B, ["198.51.100.20"]],
     ]);
-    const off = renderTrunksConf([{ ...register, inboundFilter: false }, byIp], allowed).conf;
-    expect(acl(off, A)).toEqual([]);
-    expect(acl(off, B)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.20"]);
-    // O resto do endpoint é o mesmo da linha sem conjunto: o filtro desligado só tira o deny e o permit.
-    expect(endpointOf(off, A)).toEqual(endpointOf(renderTrunksConf([register, byIp]).conf, A));
-    const on = renderTrunksConf([{ ...register, inboundFilter: true }, byIp], allowed).conf;
-    expect(acl(on, A)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.7", "permit=198.51.100.1"]);
-    expect(acl(renderTrunksConf([register, byIp], allowed).conf, A)).toEqual(acl(on, A));
+    const expected = { A: ["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.7", "permit=198.51.100.1"], B: ["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.20"] };
+    const plain = renderTrunksConf([register, byIp], allowed).conf;
+    expect(acl(plain, A)).toEqual(expected.A);
+    expect(acl(plain, B)).toEqual(expected.B);
+    // Um campo de filtro que alguém ainda mandasse (a coluna de antes) é ignorado, nos dois modos.
+    const legacy = (trunk: TrunkConfig, inboundFilter: boolean): TrunkConfig => ({ ...trunk, inboundFilter }) as TrunkConfig;
+    for (const value of [false, true]) {
+      const conf = renderTrunksConf([legacy(register, value), legacy(byIp, value)], allowed).conf;
+      expect(conf).toEqual(plain);
+    }
   });
 
-  it("a linha por IP filtra sempre, mesmo com a coluna desligada (filtro efetivo, contrato 11)", () => {
-    // A linha por registro com o filtro desligado que passa a IP leva a coluna `false` junto.
-    const allowed = new Map([[B, ["198.51.100.20"]]]);
-    const { conf } = renderTrunksConf([{ ...byIp, inboundFilter: false }], allowed);
-    expect(acl(conf, B)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.20"]);
+  it("falha fechada: a linha fora do mapa, ou com o conjunto vazio, sai só com o deny, nunca sem filtro", () => {
+    for (const map of [new Map<string, string[]>(), new Map([[A, []]]), new Map([[B, ["198.51.100.20"]]])]) {
+      const { conf, emitted } = renderTrunksConf([register, byIp], map);
+      expect(emitted).toEqual([A, B]);
+      expect(acl(conf, A)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
+    }
+    // O render sem mapa (a primeira passada de `planTrunks`, que só decide quem é emitido) também.
+    const bare = renderTrunksConf([register, byIp]).conf;
+    expect(acl(bare, A)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
+    expect(acl(bare, B)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
+    // Todo endpoint do arquivo leva o deny.
+    const endpoints = bare.split("\n\n").filter((block) => block.includes("\ntype=endpoint"));
+    expect(endpoints).toHaveLength(2);
+    for (const block of endpoints) expect(block).toContain("deny=0.0.0.0/0.0.0.0\ndeny=::/0");
   });
 
   it("nome, bloco largo demais e repetição nunca viram permit; o que sobra é canônico", () => {
     const { conf } = renderTrunksConf([byIp], new Map([[B, ["198.051.100.020", "nome.example", "10.0.0.0/8", "::/0", "198.51.100.20", "2001:DB8::1"]]]));
     expect(acl(conf, B)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.20", "permit=2001:db8::1"]);
-    // Nada que sirva: sem filtro, nunca um deny sozinho.
-    expect(acl(renderTrunksConf([byIp], new Map([[B, ["nome.example", "0.0.0.0/0"]]])).conf, B)).toEqual([]);
+    // Nada que sirva: só o deny, a central recusa tudo dessa linha.
+    expect(acl(renderTrunksConf([byIp], new Map([[B, ["nome.example", "0.0.0.0/0"]]])).conf, B)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
   });
 
   it("isolamento: duas organizações com o mesmo nome de operadora e resoluções diferentes no tempo; nenhum endereço de uma no endpoint da outra", async () => {
@@ -702,14 +716,17 @@ describe("o filtro de entrada por linha (R14, fatia 2)", () => {
     expect(changed.get(A)).toMatchObject({ addresses: ["203.0.113.7", "198.51.100.2"], fromName: ["203.0.113.7"] });
   });
 
-  it("conjunto vazio de linha ativa: endpoint sem deny e sem permit, e a linha fica 'warn' com o motivo", async () => {
+  it("nome que nunca resolveu e sem extras (contrato 8): endpoint só com os 2 deny, sem permit, e a linha fica 'warn' com o motivo", async () => {
     const allowed = await computeAllowed({ resolve: failing }, [register], new Map());
-    expect(allowed.get(A)).toMatchObject({ addresses: [], fromName: [], problem: expect.stringMatching(new RegExp(`^${EMPTY_ALLOWED}; its filter stays off until the name ${SIP} resolves\\.`)) });
+    expect(allowed.get(A)).toMatchObject({
+      addresses: [],
+      fromName: [],
+      problem: expect.stringMatching(new RegExp(`^${EMPTY_ALLOWED} ${SIP.replaceAll(".", "\\.")} resolves\\. Add the provider's addresses to Extra addresses\\.`)),
+    });
+    expect(allowed.get(A)?.problem).toMatch(/^The exchange refuses this line's calls until the name /);
     const { conf, emitted } = renderTrunksConf([register], addressesOf(allowed));
     expect(emitted).toEqual([A]);
-    expect(acl(conf, A)).toEqual([]);
-    // Sem conjunto calculado, também sem filtro (o arquivo gerado antigo, antes da primeira aplicação).
-    expect(acl(renderTrunksConf([register]).conf, A)).toEqual([]);
+    expect(acl(conf, A)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
   });
 
   it("o nome resolve: o deny e o permit entram, e a linha não fica 'warn'", async () => {
@@ -740,14 +757,18 @@ describe("o filtro de entrada por linha (R14, fatia 2)", () => {
     const kept = (await computeAllowed({ resolve: failing }, [register], new Map([[A, twenty]]))).get(A);
     expect(kept?.fromName).toHaveLength(MAX_FROM_NAME);
   });
-  it("nome que nunca resolveu, com extras: sem filtro (os extras sozinhos não ligam o filtro), e a linha fica 'warn'", async () => {
-    const line: TrunkConfig = { ...register, matchExtra: ["198.51.100.1", "54.172.60.0/30"] };
+  it("nome que nunca resolveu, com extras (contrato 8): só os extras canônicos, deny mais permit deles, e a linha fica 'warn'", async () => {
+    const line: TrunkConfig = { ...register, matchExtra: ["198.51.100.1", "54.172.60.0/30", "198.051.100.001"] };
     const allowed = (await computeAllowed({ resolve: failing }, [line], new Map())).get(A);
-    expect(allowed).toMatchObject({ addresses: [], fromName: [], problem: expect.stringMatching(new RegExp(`^${EMPTY_ALLOWED}`)) });
-    expect(acl(renderTrunksConf([line], new Map([[A, allowed?.addresses ?? []]])).conf, A)).toEqual([]);
+    expect(allowed).toMatchObject({
+      addresses: ["198.51.100.1", "54.172.60.0/30"],
+      fromName: [],
+      problem: expect.stringMatching(new RegExp(`^${ONLY_EXTRAS} ${SIP.replaceAll(".", "\\.")} resolves, the exchange accepts this line's calls only from Extra addresses\\.`)),
+    });
+    expect(acl(renderTrunksConf([line], new Map([[A, allowed?.addresses ?? []]])).conf, A)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.1", "permit=54.172.60.0/30"]);
     // O mesmo com a resposta sem endereço que sirva.
     const useless = (await computeAllowed({ resolve: async () => ["lixo"] }, [line], new Map())).get(A);
-    expect(useless).toMatchObject({ addresses: [], fromName: [] });
+    expect(useless).toMatchObject({ addresses: ["198.51.100.1", "54.172.60.0/30"], fromName: [], problem: expect.stringMatching(new RegExp(`^${ONLY_EXTRAS}`)) });
     // Quando o nome resolve, os extras entram junto.
     const resolved = (await computeAllowed({ resolve: async () => ["203.0.113.7"] }, [line], new Map())).get(A);
     expect(resolved?.addresses).toEqual(["203.0.113.7", "198.51.100.1", "54.172.60.0/30"]);

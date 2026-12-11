@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { promises as dns } from "node:dns";
 import { chmod, chown, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { addressPlaces, decryptSecret, inboundFilterOn, storableJsonText, withSystem, type Clock, type Db } from "@deskvoice/core";
+import { addressPlaces, decryptSecret, storableJsonText, withSystem, type Clock, type Db } from "@deskvoice/core";
 import { trunkEndpointName, type AriClient } from "./ari";
 import { messageOf, type Logger } from "./log";
 import { realSchedule, type Schedule } from "./transport";
@@ -45,13 +45,6 @@ export interface TrunkConfig {
    * entra no `identify`.
    */
   outboundHost?: string | null;
-  /**
-   * A coluna `trunks.inbound_filter` (R14 contrato 11), crua. Só vale para a linha por registro:
-   * com `false`, o endpoint dela sai sem `deny` e sem `permit`, mesmo com o conjunto cheio, até
-   * alguém conferir a lista e ligar na tela. Ausente vale `true`. Nunca leia direto: o filtro
-   * efetivo é `inboundFilterOn` (a linha por IP filtra sempre).
-   */
-  inboundFilter?: boolean;
 }
 
 export type TrunkHealth = { id: string; status: "ok" | "warn" | "fail"; detail: string };
@@ -134,8 +127,12 @@ function renderTrunk(trunk: TrunkConfig, inbound: Inbound, identify: boolean, pe
     "rewrite_contact=yes",
     // O filtro de entrada da linha (R14): recusa tudo e libera só os endereços DESTA linha. Por
     // endpoint, nunca numa lista global (`type=acl`): com a lista global, o endereço da operadora
-    // de uma organização entraria na linha de outra. Conjunto vazio sai sem filtro (contrato 8).
-    ...(permit.length > 0 ? ["deny=0.0.0.0/0.0.0.0", "deny=::/0", ...permit.map((address) => `permit=${address}`)] : []),
+    // de uma organização entraria na linha de outra. Vale para toda linha (contrato 11): o `deny`
+    // sai sempre, e conjunto vazio quer dizer que a central recusa tudo o que chega para ela
+    // (contrato 8).
+    "deny=0.0.0.0/0.0.0.0",
+    "deny=::/0",
+    ...permit.map((address) => `permit=${address}`),
     "",
     `[${name}]`,
     "type=aor",
@@ -221,9 +218,9 @@ function readInbound(trunk: TrunkConfig, host: TrunkHost): Inbound {
 /**
  * O arquivo inteiro. Tronco que não pode ser escrito fica de fora, com o motivo em `skipped`.
  * `allowed` é o conjunto liberado de cada linha, calculado por `computeAllowed` na mesma aplicação:
- * vira o `deny` e os `permit` do endpoint. Linha sem conjunto (vazio ou ausente) ou com o filtro
- * efetivo desligado (`inboundFilterOn`: só a linha por registro com `inboundFilter: false`) sai
- * sem filtro.
+ * vira os `permit` do endpoint. O `deny` sai em todo endpoint (contrato 11): a linha sem conjunto
+ * no mapa (vazio ou ausente) sai só com o `deny`, e a central recusa tudo o que chega para ela.
+ * Falha fechada: todo endpoint escrito leva o `deny`.
  *
  * As linhas válidas de endereço numérico são agrupadas por sobreposição de endereço (ver o
  * comentário no topo do arquivo), item por item: uma linha com vários blocos pertence a todos os
@@ -257,8 +254,7 @@ export function renderTrunksConf(
     if (!identify && entry.trunk.authMode === "ip") skipped.push({ id: entry.trunk.id, reason: SHARED_HOST_REASON });
     else {
       // O `permit` passa de novo pela regra do contrato 2: só IP ou bloco, nunca bloco largo demais.
-      // Com o filtro efetivo desligado (contrato 11), nada de `permit`: o endpoint sai sem filtro.
-      const permit = inboundFilterOn(entry.trunk) ? canonicalAddresses(allowed.get(entry.trunk.id) ?? []) : [];
+      const permit = canonicalAddresses(allowed.get(entry.trunk.id) ?? []);
       sections.push(renderTrunk(entry.trunk, entry.inbound, identify, permit));
       emitted.push(entry.trunk.id);
     }
@@ -374,12 +370,20 @@ export async function resolveSipName(name: string): Promise<string[]> {
 
 /** Começo do motivo gravado quando o nome não resolveu: a conferência de saúde o mantém. */
 const UNRESOLVED = "The provider name could not be resolved";
-/** Começo do motivo da linha ativa sem conjunto: o filtro dela fica desligado (contrato 8). */
-export const EMPTY_ALLOWED = "The telephony server does not know yet which addresses this line receives calls from";
+/**
+ * Começo do motivo da linha por registro cujo nome nunca resolveu e que não tem extras: a central
+ * recusa tudo dela (contrato 8). A tela reconhece este começo e o de `ONLY_EXTRAS`
+ * (`apps/panel/src/ui/trunk-status.ts`): os dois lugares mudam juntos.
+ */
+export const EMPTY_ALLOWED = "The exchange refuses this line's calls until the name";
+/** Começo do motivo da linha por registro cujo nome nunca resolveu, com extras: só eles valem (contrato 8). */
+export const ONLY_EXTRAS = "Until the name";
 /** Começo do motivo do nome que resolve mais endereços do que o teto (contrato 9). */
 export const TOO_MANY_FROM_NAME = `The provider name resolves to more than ${MAX_FROM_NAME} addresses`;
+/** O começo que o aviso do conjunto vazio tinha até a versão anterior: ainda gravado em `last_error`, sai como os outros. */
+const PREVIOUS_EMPTY_ALLOWED = "The telephony server does not know yet which addresses this line receives calls from";
 /** Os avisos do conjunto liberado: a conferência de saúde os mantém, e saem quando o motivo some. */
-const ALLOWED_WARNINGS = [UNRESOLVED, EMPTY_ALLOWED, TOO_MANY_FROM_NAME];
+const ALLOWED_WARNINGS = [UNRESOLVED, EMPTY_ALLOWED, ONLY_EXTRAS, TOO_MANY_FROM_NAME, PREVIOUS_EMPTY_ALLOWED];
 const isAllowedWarning = (text: string | null | undefined): boolean => ALLOWED_WARNINGS.some((start) => text?.startsWith(start) === true);
 
 interface Allowed {
@@ -416,9 +420,10 @@ function withDeadline<T>(promise: Promise<T>, ms: number, schedule: Schedule): P
  * (`previousFromName`, o `inbound_from_name` gravado), sem vencer nada: falha de DNS nunca encolhe
  * essa parte, e um extra removido sai do conjunto mesmo com o DNS fora.
  *
- * Linha com nome no `host` que nunca resolveu (sem nada vindo do nome) fica SEM filtro, mesmo com
- * extras: o filtro só com os extras recusaria a entrega pelo servidor do registro. O conjunto dela
- * é vazio e ela fica `warn` (contrato 8); o mesmo com nome acima do teto (contrato 9).
+ * Linha com nome no `host` que nunca resolveu (sem nada vindo do nome) aceita só os extras: o
+ * conjunto dela é só os `match_extra` canônicos, e sem nenhum ele fica vazio, o que no arquivo é o
+ * endpoint só com o `deny` (a central recusa tudo dela). Nos dois casos ela fica `warn`
+ * (contrato 8). Nome acima do teto fica `warn` com os primeiros `MAX_FROM_NAME` (contrato 9).
  */
 export async function computeAllowed(
   deps: Pick<TrunksDeps, "resolve">,
@@ -455,10 +460,15 @@ export async function computeAllowed(
         fromName = { ...kept, seen: Object.fromEntries(kept.addresses.flatMap((address) => (seenBefore[address] === undefined ? [] : [[address, seenBefore[address]]]))) };
         problem = `${UNRESOLVED} (${name}: ${messageOf(error)}). The line keeps the addresses it had; check the name with the provider.`;
       }
-      // Sem nada vindo do nome, sem filtro: os extras sozinhos não ligam o filtro (contrato 8).
-      const addresses = fromName.addresses.length === 0 ? [] : allowedAddresses(trunk, fromName.addresses);
-      if (addresses.length === 0) {
-        problem = `${EMPTY_ALLOWED}; its filter stays off until the name ${name} resolves.${problem === undefined ? "" : ` ${problem}`}`;
+      // Sem nada vindo do nome, só os extras (contrato 8): sem nenhum, o conjunto fica vazio e a
+      // central recusa tudo o que chega para a linha.
+      const addresses = allowedAddresses(trunk, fromName.addresses);
+      if (fromName.addresses.length === 0) {
+        const warning =
+          addresses.length === 0
+            ? `${EMPTY_ALLOWED} ${name} resolves. Add the provider's addresses to Extra addresses.`
+            : `${ONLY_EXTRAS} ${name} resolves, the exchange accepts this line's calls only from Extra addresses.`;
+        problem = `${warning}${problem === undefined ? "" : ` ${problem}`}`;
       }
       return [trunk.id, { addresses, fromName: fromName.addresses, seen: fromName.seen, ...(problem === undefined ? {} : { problem }) }];
     }),
@@ -503,7 +513,6 @@ export async function writeFileAtomic(file: string, content: string, owner?: Fil
 }
 
 const NL = String.fromCharCode(10);
-// A tela reconhece a linha deixada de fora por este começo (`apps/panel/src/ui/trunk-status.ts`).
 const LEFT_OUT = "This line was left out of the telephony configuration";
 
 export interface TrunksDeps {
@@ -570,11 +579,10 @@ async function planTrunks(deps: TrunksDeps): Promise<TrunksPlan> {
       inbound_allowed: string[] | null;
       inbound_from_name: string[] | null;
       inbound_from_name_seen: SeenAt | null;
-      inbound_filter: boolean;
       last_error: string | null;
       public_ip: unknown;
     }>(
-      `select t.id, t.organization_id, t.host, t.username, t.secret_enc, t.auth_mode, t.match_extra, t.outbound_host, t.inbound_allowed, t.inbound_from_name, t.inbound_from_name_seen, t.inbound_filter, t.last_error,
+      `select t.id, t.organization_id, t.host, t.username, t.secret_enc, t.auth_mode, t.match_extra, t.outbound_host, t.inbound_allowed, t.inbound_from_name, t.inbound_from_name_seen, t.last_error,
               (select s.value from settings s where s.organization_id = t.organization_id and s.key = 'network.public_ip') as public_ip
          from trunks t
         -- A linha da organização com lápide (exclusão pedida, R8 fatia 9b) sai do arquivo antes da
@@ -597,14 +605,13 @@ async function planTrunks(deps: TrunksDeps): Promise<TrunksPlan> {
         matchExtra: (row.match_extra ?? []).map((extra) => extra.trim()).filter((extra) => extra !== ""),
         outboundHost: row.outbound_host?.trim() || null,
         publicIp: typeof row.public_ip === "string" ? row.public_ip : deps.publicIp,
-        // O plano já leva o filtro efetivo (contrato 11), e não a coluna crua.
-        inboundFilter: inboundFilterOn({ authMode: row.auth_mode, inboundFilter: row.inbound_filter }),
       });
     } catch (error) {
       unreadable.push({ id: row.id, reason: `the saved password cannot be read (${messageOf(error)})` });
     }
   }
   // Quem sai no arquivo não depende do conjunto: a primeira passada só diz quais linhas são emitidas.
+  // O `conf` dela não é usado (e, se fosse, toda linha sairia só com o `deny`: falha fechada).
   const { skipped: invalid, emitted } = renderTrunksConf(trunks);
   const stored = new Map(
     rows.map((row) => [row.id, { allowed: row.inbound_allowed ?? [], fromName: row.inbound_from_name ?? [], seen: row.inbound_from_name_seen ?? {}, lastError: row.last_error, host: row.host, authMode: row.auth_mode }]),

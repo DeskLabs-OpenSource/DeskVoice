@@ -38,7 +38,6 @@ export * from "./retention";
 export * from "./routing";
 export * from "./secrets";
 export * from "./drop-follow-up";
-export * from "./inbound-filter";
 export * from "./inbound-seen";
 export * from "./trunk-host";
 export * from "./trunk-overlap";

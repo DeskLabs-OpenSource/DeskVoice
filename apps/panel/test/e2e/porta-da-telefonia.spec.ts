@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { networkInterfaces } from "node:os";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
 import { SipProbe, type InviteAnswer, type ProbeAnswer } from "../../../../scripts/sonda-sip/sonda";
 import line from "../../src/i18n/pt-BR/line";
 import { signIn, unique } from "./session";
@@ -175,40 +175,45 @@ test("porta da telefonia: sem linha, recusa; a linha libera só o endereço dela
     expect(refused.status).not.toBe(200);
     const seen = [noLine, allowed, asLine, refusedAsLine, refused];
 
-    // Uma linha por registro com um nome que nunca resolve fica sem filtro (contrato 8), e a tela diz
-    // isso. Sem filtro, ainda assim ninguém entra por ela só se apresentando com o nome da linha no
-    // From: a central reconhece a linha por registro pelo `line`, e não pelo nome.
+    // Uma linha por registro com um nome que nunca resolve (contrato 8): sem extras, a central recusa
+    // tudo dela, e a tela diz isso. Ninguém entra por ela se apresentando com o nome da linha no From:
+    // a central reconhece a linha por registro pelo `line`, e não pelo nome.
     const created = await page.request.post("/api/v1/trunks", {
       data: { name: `${name} registro`, host: "sip.invalid", username: "sonda", password: `sonda-${unique()}${unique()}`, authMode: "register" },
     });
     expect(created.status()).toBe(200);
     registerId = ((await created.json()) as { data: { id: string } }).data.id;
+    const registerRow = async () =>
+      ((await (await page.request.get("/api/v1/trunks")).json()) as { data: Array<{ id: string; status: string; matchExtra: string[]; inboundAllowed: string[] }> }).data.find((entry) => entry.id === registerId);
+    // Esperar a aplicação (o aviso do nome) garante que a recusa abaixo não é da linha ainda não escrita.
+    await expect.poll(async () => (await registerRow())?.status, { timeout: 60_000 }).toMatch(/^(warn|fail)$/);
     await page.reload();
-    await expect(section(page, `${name} registro`)).toContainText(line.allowedEmpty);
-    // Com um extra noutro endereço, a linha continua sem filtro: os extras sozinhos não ligam o filtro
-    // de um nome que nunca resolveu, para não recusar a entrega pelo servidor do registro.
+    const registerPanel = section(page, `${name} registro`);
+    await expect(registerPanel).toContainText(line.allowedNone);
+    // O aviso do nome (`nameRefusesAll`) só sai com a linha "warn", e a conferência de saúde pode
+    // trocá-lo por "o provedor não responde": a tradução dele é medida no teste de unidade da tela.
+    const refusesAll = await probe.options(host, { user: `trunk-${registerId}` });
+    measured("contrato 8: linha por registro com nome que não resolve, sem extras, apresentando-se só pelo nome da linha", refusesAll);
+    expect(refusesAll.answered).toBe(true);
+    expect(refusesAll.status).toBe(401);
+    // Com um extra noutro endereço, a linha aceita só o extra, e a tela mostra a lista e o aviso.
     const patched = await page.request.patch(`/api/v1/trunks/${registerId}`, { data: { matchExtra: ["198.51.100.78"] } });
     expect(patched.status()).toBe(200);
-    // A gravação volta a linha a "não verificada"; a aplicação com o extra a devolve a "warn" (conjunto vazio), ou "fail" se a conferência já passou.
-    // Esperar a aplicação garante que a recusa abaixo não é da linha ainda não escrita.
-    await expect
-      .poll(async () => ((await (await page.request.get("/api/v1/trunks")).json()) as { data: Array<{ id: string; status: string; matchExtra: string[] }> }).data.find((entry) => entry.id === registerId), {
-        timeout: 60_000,
-      })
-      .toMatchObject({ status: expect.stringMatching(/^(warn|fail)$/), matchExtra: ["198.51.100.78"] });
+    await expect.poll(registerRow, { timeout: 60_000 }).toMatchObject({ status: expect.stringMatching(/^(warn|fail)$/), matchExtra: ["198.51.100.78"], inboundAllowed: ["198.51.100.78"] });
     await page.reload();
-    await expect(section(page, `${name} registro`)).toContainText(line.allowedEmpty);
+    await expect(registerPanel.getByText(`${line.allowed}:`).locator("..")).toContainText("198.51.100.78");
     const byNameOnly = await probe.options(host, { user: `trunk-${registerId}` });
-    measured("linha por registro sem filtro (nome que não resolve, um extra), apresentando-se só pelo nome da linha", byNameOnly);
+    measured("contrato 8: linha por registro com nome que não resolve e um extra, apresentando-se só pelo nome da linha", byNameOnly);
     expect(byNameOnly.answered).toBe(true);
     expect(byNameOnly.status).toBe(401);
 
-    // O filtro da linha por registro (contrato 11). O registro vai para uma segunda sonda, no
-    // endereço da ponte do Docker da instalação: é dela o `permit`, e não da primeira sonda. A
-    // segunda sonda guarda o `line` que a central põe no Contact do registro, e a primeira o usa
-    // como a operadora o usaria. A linha nova nasce com o filtro ligado: a primeira sonda é
-    // recusada pelo filtro. Desligado pela tela, ela passa pelo `line` (o controle: a central
-    // reconhece a linha, e a recusa de antes é do filtro), mas não pelo nome. Religado, é recusada.
+    // O filtro vale para toda linha por registro (contrato 11), sem botão. O registro vai para uma
+    // segunda sonda, no endereço da ponte do Docker da instalação: é dela o `permit`, e não da
+    // primeira sonda. A segunda sonda guarda o `line` que a central põe no Contact do registro, e a
+    // primeira o usa como a operadora o usaria. Com o `line` certo, a primeira sonda é recusada pelo
+    // filtro; pedir à API para desligá-lo é recusado, e a recusa continua. Incluída em Endereços
+    // extras pela tela, ela passa pelo `line` (o controle: a central reconhece a linha, e a recusa de
+    // antes é do filtro), mas não pelo nome. Tirada de lá, é recusada de novo.
     const registrar = await SipProbe.open(bridgeAddress());
     try {
       const switchName = `${name} filtro`;
@@ -226,6 +231,8 @@ test("porta da telefonia: sem linha, recusa; a linha libera só o endereço dela
       await page.reload();
       const switchPanel = section(page, switchName);
       await expect(switchPanel).toContainText(line.allowedOthers);
+      // Nenhum botão liga ou desliga o filtro.
+      await expect(switchPanel.getByRole("button", { name: /filtro/i })).toHaveCount(0);
       const byLine = async (accept: (answer: ProbeAnswer) => boolean): Promise<ProbeAnswer> => {
         let answer = await probe.options(host, { user: stranger, line: lineToken() });
         for (let attempt = 1; attempt < 20 && !accept(answer); attempt++) {
@@ -235,26 +242,34 @@ test("porta da telefonia: sem linha, recusa; a linha libera só o endereço dela
         return answer;
       };
       const bornOn = await byLine((answer) => answer.answered && answer.status !== 200);
-      measured("contrato 11: linha por registro nova, filtro ligado, com o line do registro", bornOn);
+      measured("contrato 11: linha por registro, origem fora da lista, com o line do registro", bornOn);
       expect(bornOn.status).toBe(401);
 
-      await switchPanel.getByRole("button", { name: line.filterOff, exact: true }).click();
-      await expect(switchPanel).toContainText(line.filterSwitchedOff);
-      await expect(switchPanel).not.toContainText(line.allowedOthers);
-      const switchedOff = await byLine((answer) => answer.status === 200);
-      measured("contrato 11: mesma linha com o filtro desligado pela tela, com o line do registro", switchedOff);
-      expect(switchedOff.status).toBe(200);
-      const offByName = await probe.options(host, { user: `trunk-${switchId}` });
-      measured("mesma linha com o filtro desligado, apresentando-se só pelo nome da linha", offByName);
-      expect(offByName.status).toBe(401);
+      const switchOff = await page.request.patch(`/api/v1/trunks/${switchId}/inbound-filter`, { data: { enabled: false } });
+      expect(switchOff.status()).toBe(409);
+      expect(((await switchOff.json()) as { error: { code: string } }).error.code).toBe("filter_always_on");
+      const stillRefused = await byLine((answer) => answer.answered && answer.status !== 200);
+      measured("contrato 11: depois do pedido para desligar o filtro (409), origem fora da lista, com o line do registro", stillRefused);
+      expect(stillRefused.status).toBe(401);
 
-      await switchPanel.getByRole("button", { name: line.filterOn, exact: true }).click();
-      await expect(switchPanel).not.toContainText(line.filterSwitchedOff);
-      await expect(switchPanel.getByRole("button", { name: line.filterOff, exact: true })).toBeVisible();
-      const switchedOn = await byLine((answer) => answer.answered && answer.status !== 200);
-      measured("contrato 11: mesma linha com o filtro religado pela tela, com o line do registro", switchedOn);
-      expect(switchedOn.status).toBe(401);
-      asteriskSaid([...seen, byNameOnly, bornOn, switchedOff, offByName, switchedOn]);
+      // O endereço novo da operadora entra em Endereços extras, pela tela.
+      await switchPanel.getByLabel(label(line.matchExtra)).fill(host);
+      await switchPanel.getByRole("button", { name: line.saveLine }).click();
+      await expect(switchPanel.getByText(`${line.allowed}:`).locator("..")).toContainText(host);
+      const withExtra = await byLine((answer) => answer.status === 200);
+      measured("contrato 11: mesma linha com a origem em Endereços extras, com o line do registro", withExtra);
+      expect(withExtra.status).toBe(200);
+      const extraByName = await probe.options(host, { user: `trunk-${switchId}` });
+      measured("mesma linha com a origem em Endereços extras, apresentando-se só pelo nome da linha", extraByName);
+      expect(extraByName.status).toBe(401);
+
+      await switchPanel.getByLabel(label(line.matchExtra)).fill("");
+      await switchPanel.getByRole("button", { name: line.saveLine }).click();
+      await expect(switchPanel.getByText(`${line.allowed}:`).locator("..")).not.toContainText(host);
+      const extraRemoved = await byLine((answer) => answer.answered && answer.status !== 200);
+      measured("contrato 11: mesma linha com a origem tirada de Endereços extras, com o line do registro", extraRemoved);
+      expect(extraRemoved.status).toBe(401);
+      asteriskSaid([...seen, refusesAll, byNameOnly, bornOn, stillRefused, withExtra, extraByName, extraRemoved]);
     } finally {
       await registrar.close();
     }
@@ -286,6 +301,19 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     numbers.push(((await added.json()) as { data: { id: string } }).data.id);
   };
   await signIn(page);
+  // Gravar linha confere a faixa, e a conferência tem limite por minuto por organização (10). O
+  // teste anterior grava várias linhas na mesma organização; aqui, a gravação recusada só pelo
+  // limite (429 too_many_attempts) espera a janela passar e tenta de novo. O limite não é o
+  // assunto deste teste: ele tem o próprio em linha-faixa-sobreposta.spec.ts.
+  const writeTrunk = async (write: () => Promise<APIResponse>): Promise<APIResponse> => {
+    let response = await write();
+    for (let attempt = 0; attempt < 14 && response.status() === 429; attempt++) {
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("too_many_attempts");
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      response = await write();
+    }
+    return response;
+  };
   const callsFrom = async (from: string): Promise<CallRow[]> =>
     ((await (await page.request.get("/api/v1/calls")).json()) as { data: CallRow[] }).data.filter((call) => call.from === from);
   const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 4000));
@@ -343,11 +371,11 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
 
     // A linha por registro de um número só, reconhecida pelo `line` do registro, como a operadora o
     // devolve. O registro vai para a segunda sonda, e a ligação sai da primeira com o `line` dela e o
-    // filtro de entrada da linha desligado: o caminho que o teste acima mede com o OPTIONS. Aqui o
-    // que se mede é o dialplan, e não o filtro.
-    const single = await page.request.post("/api/v1/trunks", {
+    // endereço da primeira em Endereços extras: o caminho que o teste acima mede com o OPTIONS. Aqui
+    // o que se mede é o dialplan, e não o filtro.
+    const single = await writeTrunk(() => page.request.post("/api/v1/trunks", {
       data: { name: `${name} um número`, host: `${registrar.local.address}:${registrar.local.port}`, username: "sonda", password: `sonda-${unique()}${unique()}`, authMode: "register" },
-    });
+    }));
     expect(single.status()).toBe(200);
     const singleId = ((await single.json()) as { data: { id: string } }).data.id;
     trunks.push(singleId);
@@ -355,7 +383,9 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     await addNumber(singleId, singleNumber, agentId);
     const lineToken = (): string | undefined => registrar.seen.filter((request) => request.method === "REGISTER" && request.line !== undefined).at(-1)?.line;
     await expect.poll(lineToken, { timeout: 60_000 }).toBeDefined();
-    expect((await page.request.patch(`/api/v1/trunks/${singleId}/inbound-filter`, { data: { enabled: false } })).status()).toBe(200);
+    const extra = await writeTrunk(() => page.request.patch(`/api/v1/trunks/${singleId}`, { data: { matchExtra: [host] } }));
+    expect(extra.status()).toBe(200);
+    expect(((await extra.json()) as { data: { inboundFilter: boolean } }).data.inboundFilter).toBe(true);
 
     // T1: "abc" pela linha de um número é atendido pelo agente do número (antes: 404).
     const answered = await dial(probe, "abc", lineToken, (answer) => answer.status === 200);
@@ -378,7 +408,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
 
     // T2: a linha por IP de dois números, os dois com agente. "abc" não diz qual: recusa
     // `no_agent`, e o aviso no painel mostra o destino que veio.
-    const double = await page.request.post("/api/v1/trunks", { data: { name: `${name} dois números`, host: `${host}:${probe.local.port}`, authMode: "ip" } });
+    const double = await writeTrunk(() => page.request.post("/api/v1/trunks", { data: { name: `${name} dois números`, host: `${host}:${probe.local.port}`, authMode: "ip" } }));
     expect(double.status()).toBe(200);
     const doubleId = ((await double.json()) as { data: { id: string } }).data.id;
     trunks.push(doubleId);

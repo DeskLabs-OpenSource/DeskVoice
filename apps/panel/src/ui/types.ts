@@ -214,10 +214,10 @@ export interface Trunk {
   /** Quando o conjunto mudou pela última vez (o que a tela mostra quando o `host` é nome). */
   inboundResolvedAt: string | null;
   /**
-   * Se o filtro de entrada vale para a linha (R14, contrato 11). Começa desligado só na linha por
-   * registro que já existia antes do filtro; a linha por IP filtra sempre.
+   * O filtro de entrada vale para toda linha (R14, contrato 11): sempre `true`. Fica na resposta
+   * para o cliente que ainda o lê; a tela não decide nada por ele.
    */
-  inboundFilter: boolean;
+  inboundFilter: true;
   /**
    * De onde vieram as ligações recebidas pela linha (endereço → última e quantas), como o processo
    * de voz gravou. Só a linha por registro grava; a tela mostra os últimos 30 dias.

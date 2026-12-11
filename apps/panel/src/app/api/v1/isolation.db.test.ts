@@ -91,6 +91,8 @@ describe("a user of organization A, through every route that takes an id", () =>
       ["decide approval", call(decide, { ...as, method: "POST", params: { id: theirs.approval }, body: { decision: "approved" } })],
       ["PATCH trunk", call(patchTrunk, { ...as, method: "PATCH", params: { id: theirs.trunk }, body: { host: "evil.example.test" } })],
       ["switch the filter of their line", call(switchTrunkFilter, { ...as, method: "PATCH", params: { id: theirs.registerTrunk }, body: { enabled: true } })],
+      // Pedir para desligar dá 404, e não o 409 de toda linha: a recusa não diz que a linha existe.
+      ["switch off the filter of their line", call(switchTrunkFilter, { ...as, method: "PATCH", params: { id: theirs.registerTrunk }, body: { enabled: false } })],
       ["switch the filter of their IP line", call(switchTrunkFilter, { ...as, method: "PATCH", params: { id: theirs.trunk }, body: { enabled: false } })],
       ["check trunk", call(checkTrunk, { ...as, method: "POST", params: { id: theirs.trunk } })],
       ["PATCH number", call(patchNumber, { ...as, method: "PATCH", params: { id: theirs.number }, body: { agentId: mine.agent } })],

@@ -495,7 +495,7 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     expect(permitsOf(await readFile(file, "utf8"), line)).toEqual(["203.0.113.63", "203.0.113.64", "198.51.100.61"]);
   });
 
-  it("nome que nunca resolveu, com extras: a linha sai SEM filtro e fica 'warn'; quando o nome resolve, o filtro liga com o nome e os extras", async () => {
+  it("nome que nunca resolveu, com extras (contrato 8): a linha aceita só os extras e fica 'warn'; quando o nome resolve, o nome entra junto", async () => {
     const organizationId = await createOrganization(app, "filter-extras-only");
     const name = `sip.${randomInt(1, 1_000_000)}.so-extras.example`;
     const line = await createTrunk(app, organizationId, { host: name, matchExtra: ["198.51.100.71"] });
@@ -505,16 +505,16 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     ari.loadsFile = file;
     const deps = () => trunksDeps(ari, file, fakeClock(), resolve);
     await applyTrunks(deps());
-    expect(aclOf(await readFile(file, "utf8"), line)).toEqual([]);
-    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringContaining("its filter stays off until the name") });
-    expect((await allowedRow(line))?.inbound_allowed).toEqual([]);
+    expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.71"]);
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringMatching(/^Until the name .* resolves, the exchange accepts this line's calls only from Extra addresses\./) });
+    expect((await allowedRow(line))?.inbound_allowed).toEqual(["198.51.100.71"]);
 
     resolve = async (asked) => (asked === name ? ["203.0.113.71"] : anyName(asked));
     await applyTrunks(deps());
     expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.71", "permit=198.51.100.71"]);
   });
 
-  it("conjunto vazio de linha ativa: sem deny, e a linha fica 'warn'; o nome resolve, o deny e o permit entram e o aviso sai", async () => {
+  it("nome que nunca resolveu e sem extras (contrato 8): só o deny, e a linha fica 'warn'; o nome resolve, o permit entra e o aviso sai", async () => {
     const organizationId = await createOrganization(app, "filter-empty");
     const name = `sip.${randomInt(1, 1_000_000)}.nunca.example`;
     const line = await createTrunk(app, organizationId, { host: name });
@@ -526,8 +526,8 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     expect(await applyTrunks(deps())).toMatchObject({ applied: true });
     const conf = await readFile(file, "utf8");
     expect(conf).toContain(`[trunk-${line}]\ntype=endpoint`);
-    expect(aclOf(conf, line)).toEqual([]);
-    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringContaining("its filter stays off until the name") });
+    expect(aclOf(conf, line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringMatching(/^The exchange refuses this line's calls until the name .* resolves\. Add the provider's addresses to Extra addresses\./) });
     expect(await allowedRow(line)).toEqual({ inbound_allowed: [], inbound_resolved_at: null });
 
     resolve = async (asked) => (asked === name ? ["203.0.113.51"] : anyName(asked));
@@ -536,49 +536,44 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
   });
 
-  it("filtro desligado na linha (contrato 11): o conjunto é calculado e gravado para a tela, mas o endpoint sai sem deny e a linha não fica 'warn'; ligado, o filtro entra", async () => {
-    const organizationId = await createOrganization(app, "filter-switched-off");
-    const name = `sip.${randomInt(1, 1_000_000)}.desligado.example`;
+  it("o filtro vale para toda linha (contrato 11): a coluna `inbound_filter` desligada não tira o deny, nem na linha por registro nem na que passa a IP", async () => {
+    const organizationId = await createOrganization(app, "filter-column-off");
+    const name = `sip.${randomInt(1, 1_000_000)}.coluna.example`;
     const line = await createTrunk(app, organizationId, { host: name, matchExtra: ["198.51.100.71"] });
+    // A coluna ainda existe: quem voltou a uma versão anterior pode tê-la desligado. Ela não é lida.
     await withSystem(app, (q) => q.exec("update trunks set inbound_filter = false where id = $1", [line]));
     const resolve: ResolveName = async (asked) => (asked === name ? ["203.0.113.71"] : anyName(asked));
     const ari = fakeAri();
-    const file = path.join(scratch, "filter-switched-off", "pjsip_trunks.conf");
+    const file = path.join(scratch, "filter-column-off", "pjsip_trunks.conf");
     ari.loadsFile = file;
     const deps = () => trunksDeps(ari, file, fakeClock(), resolve);
     expect(await applyTrunks(deps())).toMatchObject({ applied: true });
-    const conf = await readFile(file, "utf8");
-    expect(conf).toContain(`[trunk-${line}]\ntype=endpoint`);
-    expect(aclOf(conf, line)).toEqual([]);
+    expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.71", "permit=198.51.100.71"]);
     expect((await allowedRow(line))?.inbound_allowed).toEqual(["203.0.113.71", "198.51.100.71"]);
     expect((await trunkRow(line))?.status).not.toBe("warn");
 
-    await withSystem(app, (q) => q.exec("update trunks set inbound_filter = true where id = $1", [line]));
-    expect(await applyTrunks(deps())).toMatchObject({ applied: true });
-    expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.71", "permit=198.51.100.71"]);
-  });
-
-  it("a linha por registro com o filtro desligado que passa a IP filtra na hora: o filtro efetivo ignora a coluna (contrato 11)", async () => {
-    const organizationId = await createOrganization(app, "filter-off-to-ip");
-    const name = `sip.${randomInt(1, 1_000_000)}.vira-ip.example`;
-    const line = await createTrunk(app, organizationId, { host: name });
-    await withSystem(app, (q) => q.exec("update trunks set inbound_filter = false where id = $1", [line]));
-    const ari = fakeAri();
-    const file = path.join(scratch, "filter-off-to-ip", "pjsip_trunks.conf");
-    ari.loadsFile = file;
-    const deps = () => trunksDeps(ari, file, fakeClock(), async (asked) => (asked === name ? ["203.0.113.73"] : anyName(asked)));
-    expect(await applyTrunks(deps())).toMatchObject({ applied: true });
-    expect(aclOf(await readFile(file, "utf8"), line)).toEqual([]);
-
-    // A troca de modo como o painel grava: zera o conjunto e NÃO mexe em `inbound_filter`. Endereço
+    // A troca de modo como o painel grava: zera o conjunto e não mexe em `inbound_filter`. Endereço
     // sorteado, para não cair no grupo de outra linha deste banco.
     const ip = `100.${randomInt(65, 128)}.${randomInt(0, 256)}.${randomInt(1, 255)}`;
     await withSystem(app, (q) =>
-      q.exec("update trunks set auth_mode = 'ip', host = $2, username = null, secret_enc = null, inbound_allowed = '{}', inbound_from_name = '{}', inbound_resolved_at = null where id = $1", [line, ip]),
+      q.exec("update trunks set auth_mode = 'ip', host = $2, username = null, secret_enc = null, match_extra = '{}', inbound_allowed = '{}', inbound_from_name = '{}', inbound_resolved_at = null where id = $1", [line, ip]),
     );
-    expect((await withSystem(app, (q) => q.one<{ inbound_filter: boolean }>("select inbound_filter from trunks where id = $1", [line])))?.inbound_filter).toBe(false);
     expect(await applyTrunks(deps())).toMatchObject({ applied: true });
     expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", `permit=${ip}`]);
+  });
+
+  it("o aviso do conjunto vazio gravado pela versão anterior sai quando o nome resolve", async () => {
+    const organizationId = await createOrganization(app, "filter-previous-warning");
+    const name = `sip.${randomInt(1, 1_000_000)}.aviso-antigo.example`;
+    const line = await createTrunk(app, organizationId, { host: name });
+    await withSystem(app, (q) =>
+      q.exec("update trunks set status = 'warn', last_error = $2 where id = $1", [line, "The telephony server does not know yet which addresses this line receives calls from; its filter stays off until the name resolves."]),
+    );
+    const ari = fakeAri();
+    const file = path.join(scratch, "filter-previous-warning", "pjsip_trunks.conf");
+    ari.loadsFile = file;
+    expect(await applyTrunks(trunksDeps(ari, file, fakeClock(), async (asked) => (asked === name ? ["203.0.113.74"] : anyName(asked))))).toMatchObject({ applied: true });
+    expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
   });
 });
 
