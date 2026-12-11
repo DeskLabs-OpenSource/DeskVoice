@@ -56,8 +56,10 @@ export async function POST(request: Request): Promise<Response> {
     await touchMcpToken(deps, principal);
     if (answer.status === 202) return new Response(null, { status: 202, headers: NO_STORE });
     return reply(answer.status, answer.body);
-  } catch {
+  } catch (error) {
     // Nada do que quebrou por dentro vaza para fora: quem chamou recebe o código, não o rastro.
+    // O rastro vai para o log, como o `failure()` do painel faz com as outras rotas.
+    process.stderr.write(`[panel] unexpected error in the MCP server: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
     return reply(500, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Falha interna ao atender o pedido." } });
   }
 }
