@@ -72,13 +72,20 @@ describe("findMcpServerToken", () => {
     const a = await issue(orgA, { name: "carimbo" });
     const before = await withOrg(app, orgA, (q) => q.one<{ last_used_at: Date | null }>("select last_used_at from mcp_server_tokens where id = $1", [a.id]));
     expect(before?.last_used_at).toBeNull();
-    await markMcpServerTokenUsed(app, a.id);
+    await markMcpServerTokenUsed(app, { tokenId: a.id, organizationId: orgA });
     const after = await withOrg(app, orgA, (q) => q.one<{ last_used_at: Date | null }>("select last_used_at from mcp_server_tokens where id = $1", [a.id]));
     expect(after?.last_used_at).not.toBeNull();
     expect(await findMcpServerToken(app, a.token)).toMatchObject({ organizationId: orgA });
   });
 
   it("carimbar token que não existe não lança", async () => {
-    await expect(markMcpServerTokenUsed(app, randomUUID())).resolves.toBeUndefined();
+    await expect(markMcpServerTokenUsed(app, { tokenId: randomUUID(), organizationId: orgA })).resolves.toBeUndefined();
+  });
+
+  it("o carimbo fica preso à organização do principal: com a organização errada, o token não é carimbado", async () => {
+    const a = await issue(orgA, { name: "carimbo-cruzado" });
+    await markMcpServerTokenUsed(app, { tokenId: a.id, organizationId: orgB });
+    const row = await withOrg(app, orgA, (q) => q.one<{ last_used_at: Date | null }>("select last_used_at from mcp_server_tokens where id = $1", [a.id]));
+    expect(row?.last_used_at).toBeNull();
   });
 });

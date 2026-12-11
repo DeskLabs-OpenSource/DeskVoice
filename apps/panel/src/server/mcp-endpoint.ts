@@ -51,9 +51,16 @@ export async function authenticateMcpToken(deps: ServerDeps, token: string): Pro
   return findMcpServerToken(deps.db, token);
 }
 
-/** Marca o uso. Falhar aqui não derruba a chamada: o token vale; o carimbo é conveniência da tela. */
+/**
+ * Marca o uso. Falhar aqui não derruba a chamada (o token vale; o carimbo é conveniência da tela),
+ * mas a falha fica no log do painel.
+ */
 export async function touchMcpToken(deps: ServerDeps, principal: McpPrincipal): Promise<void> {
-  await markMcpServerTokenUsed(deps.db, principal.tokenId);
+  try {
+    await markMcpServerTokenUsed(deps.db, principal);
+  } catch (error) {
+    process.stderr.write(`[panel] could not mark the use of MCP server token ${principal.tokenId}: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
 }
 
 /**

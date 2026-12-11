@@ -1,6 +1,6 @@
 import { hashToken } from "./password";
 import type { Db } from "./types";
-import { withSystem } from "./with-org";
+import { withOrg, withSystem } from "./with-org";
 
 /**
  * O token do servidor MCP: a credencial de máquina que um sistema de fora usa para operar o DeskVoice
@@ -43,13 +43,9 @@ export async function findMcpServerToken(db: Db, token: string): Promise<McpServ
 }
 
 /**
- * Carimba o uso do token. Falhar aqui nunca derruba a chamada: quem chamou já provou quem é, e o
- * carimbo é conveniência da tela — não pode virar motivo para recusar uma leitura legítima.
+ * Carimba o uso do token, preso à organização dele (`withOrg`): só a busca pelo hash atravessa
+ * organizações. Lança se o banco falhar; quem chama decide se isso derruba o pedido.
  */
-export async function markMcpServerTokenUsed(db: Db, tokenId: string): Promise<void> {
-  try {
-    await withSystem(db, (q) => q.exec("update mcp_server_tokens set last_used_at = now() where id = $1", [tokenId]));
-  } catch {
-    // silêncio proposital: o uso do token não depende de gravar o uso
-  }
+export async function markMcpServerTokenUsed(db: Db, principal: Pick<McpServerPrincipal, "tokenId" | "organizationId">): Promise<void> {
+  await withOrg(db, principal.organizationId, (q) => q.exec("update mcp_server_tokens set last_used_at = now() where id = $1", [principal.tokenId]));
 }
