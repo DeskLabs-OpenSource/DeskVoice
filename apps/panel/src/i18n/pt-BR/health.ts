@@ -102,7 +102,7 @@ const health = {
     whatsapp_unavailable: "Rode o atualizador no servidor: ele gera a chave que falta.",
     whatsapp_calls_no_number: "Conecte um número em Linha telefônica, ou remova o serviço se não for usar.",
     whatsapp_calls_no_agent: "Escolha o agente que atende em Linha telefônica.",
-    whatsapp_calls_no_caller_audio: "Pode ser só quem ligou que ficou calado: o aviso some sozinho na próxima ligação atendida com som. Se a pessoa falou, o áudio se perdeu entre o WhatsApp e o DeskVoice. No caso medido, recriar o serviço resolveu, e o número continua pareado (o pareamento fica guardado no volume do serviço):",
+    whatsapp_calls_no_caller_audio: "Pode ser só quem ligou que ficou calado: o aviso some sozinho quando uma ligação atendida, de pelo menos 20 segundos, terminar com som de quem ligou. Se a pessoa falou, o áudio se perdeu entre o WhatsApp e o DeskVoice. No caso medido, recriar o serviço resolveu, e o número continua pareado (o pareamento fica guardado no volume do serviço):",
     whatsapp_calls_unconfirmed: "Ligue de outro número para o número conectado. Se tocar só no celular, o WhatsApp não entregou a ligação ao DeskVoice: confira no celular, em Dispositivos conectados, quantos aparelhos estão vinculados ao número.",
     whatsapp_calls_dropped: "Conecte o número de novo em Linha telefônica. O WhatsApp desconecta os aparelhos vinculados quando o celular principal fica mais de 14 dias sem uso.",
     whatsapp_calls_service_failed: "O servidor tenta de novo em alguns minutos. O motivo está em Linha telefônica.",

@@ -99,7 +99,7 @@ const health: HealthDictionary = {
     whatsapp_unavailable: "Ejecuta el actualizador en el servidor: genera la clave que falta.",
     whatsapp_calls_no_number: "Conecta un número en Línea telefónica, o quita el servicio si no lo vas a usar.",
     whatsapp_calls_no_agent: "Elige el agente que atiende en Línea telefónica.",
-    whatsapp_calls_no_caller_audio: "Puede ser solo que quien llamó estuvo callado: el aviso desaparece solo en la próxima llamada atendida con sonido. Si la persona habló, el audio se perdió entre WhatsApp y DeskVoice. En el caso medido, recrear el servicio lo resolvió, y el número sigue vinculado (la vinculación queda guardada en el volumen del servicio):",
+    whatsapp_calls_no_caller_audio: "Puede ser solo que quien llamó estuvo callado: el aviso desaparece solo cuando una llamada atendida, de al menos 20 segundos, termine con sonido de quien llamó. Si la persona habló, el audio se perdió entre WhatsApp y DeskVoice. En el caso medido, recrear el servicio lo resolvió, y el número sigue vinculado (la vinculación queda guardada en el volumen del servicio):",
     whatsapp_calls_unconfirmed: "Llama desde otro número al número conectado. Si suena solo en el celular, WhatsApp no entregó la llamada a DeskVoice: revisa en el celular, en Dispositivos vinculados, cuántos dispositivos están vinculados al número.",
     whatsapp_calls_dropped: "Conecta el número de nuevo en Línea telefónica. WhatsApp desconecta los dispositivos vinculados cuando el teléfono principal pasa más de 14 días sin uso.",
     whatsapp_calls_service_failed: "El servidor lo intenta de nuevo en unos minutos. El motivo está en Línea telefónica.",
