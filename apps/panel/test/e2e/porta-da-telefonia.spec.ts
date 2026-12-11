@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomInt } from "node:crypto";
 import { networkInterfaces } from "node:os";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
 import { SipProbe, type InviteAnswer, type ProbeAnswer } from "../../../../scripts/sonda-sip/sonda";
 import line from "../../src/i18n/pt-BR/line";
 import { signIn, unique } from "./session";
@@ -301,6 +301,19 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     numbers.push(((await added.json()) as { data: { id: string } }).data.id);
   };
   await signIn(page);
+  // Gravar linha confere a faixa, e a conferência tem limite por minuto por organização (10). O
+  // teste anterior grava várias linhas na mesma organização; aqui, a gravação recusada só pelo
+  // limite (429 too_many_attempts) espera a janela passar e tenta de novo. O limite não é o
+  // assunto deste teste: ele tem o próprio em linha-faixa-sobreposta.spec.ts.
+  const writeTrunk = async (write: () => Promise<APIResponse>): Promise<APIResponse> => {
+    let response = await write();
+    for (let attempt = 0; attempt < 14 && response.status() === 429; attempt++) {
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("too_many_attempts");
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      response = await write();
+    }
+    return response;
+  };
   const callsFrom = async (from: string): Promise<CallRow[]> =>
     ((await (await page.request.get("/api/v1/calls")).json()) as { data: CallRow[] }).data.filter((call) => call.from === from);
   const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 4000));
@@ -360,9 +373,9 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     // devolve. O registro vai para a segunda sonda, e a ligação sai da primeira com o `line` dela e o
     // endereço da primeira em Endereços extras: o caminho que o teste acima mede com o OPTIONS. Aqui
     // o que se mede é o dialplan, e não o filtro.
-    const single = await page.request.post("/api/v1/trunks", {
+    const single = await writeTrunk(() => page.request.post("/api/v1/trunks", {
       data: { name: `${name} um número`, host: `${registrar.local.address}:${registrar.local.port}`, username: "sonda", password: `sonda-${unique()}${unique()}`, authMode: "register" },
-    });
+    }));
     expect(single.status()).toBe(200);
     const singleId = ((await single.json()) as { data: { id: string } }).data.id;
     trunks.push(singleId);
@@ -370,7 +383,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     await addNumber(singleId, singleNumber, agentId);
     const lineToken = (): string | undefined => registrar.seen.filter((request) => request.method === "REGISTER" && request.line !== undefined).at(-1)?.line;
     await expect.poll(lineToken, { timeout: 60_000 }).toBeDefined();
-    const extra = await page.request.patch(`/api/v1/trunks/${singleId}`, { data: { matchExtra: [host] } });
+    const extra = await writeTrunk(() => page.request.patch(`/api/v1/trunks/${singleId}`, { data: { matchExtra: [host] } }));
     expect(extra.status()).toBe(200);
     expect(((await extra.json()) as { data: { inboundFilter: boolean } }).data.inboundFilter).toBe(true);
 
@@ -395,7 +408,7 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
 
     // T2: a linha por IP de dois números, os dois com agente. "abc" não diz qual: recusa
     // `no_agent`, e o aviso no painel mostra o destino que veio.
-    const double = await page.request.post("/api/v1/trunks", { data: { name: `${name} dois números`, host: `${host}:${probe.local.port}`, authMode: "ip" } });
+    const double = await writeTrunk(() => page.request.post("/api/v1/trunks", { data: { name: `${name} dois números`, host: `${host}:${probe.local.port}`, authMode: "ip" } }));
     expect(double.status()).toBe(200);
     const doubleId = ((await double.json()) as { data: { id: string } }).data.id;
     trunks.push(doubleId);
