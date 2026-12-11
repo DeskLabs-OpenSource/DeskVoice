@@ -128,7 +128,8 @@ async function assemble(
   const mcpServers = await sessionMcpServers(q, deps.secretKey, log);
   const enabled = enabledToolsFor({ installed: deps.tools, names: agent.agent_tools, targets, canTransfer: true, returned: false, mcpServers, log });
   const notice = await q.one<{ value: unknown }>("select value from settings where organization_id = $1 and key = $2", [organizationId, RECORDING_NOTICE_SETTING]);
-  const config = sessionConfig(agent, instructions, inboundOpening(recordingNoticeOf(notice?.value), agent.greeting), enabled, "text");
+  // A abertura como a da ligação recebida, com o aviso que não se interrompe (#743): só `mode` difere.
+  const config = { ...sessionConfig(agent, instructions, inboundOpening(recordingNoticeOf(notice?.value), agent.greeting), enabled, "text"), greetingUninterruptible: true };
   return { config, hash: configHash({ instructions, tools: config.tools, engine: engine.id, model: null, language: agent.language }) };
 }
 
