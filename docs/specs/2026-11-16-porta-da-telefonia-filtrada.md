@@ -8,6 +8,9 @@
   fatia 4 (a prova da atualização com linha no CI) é mudança de workflow e fica com o dono. Fazer a
   central recusar quando o filtro está ligado e a lista está vazia também é pedido ao dono. O texto
   abaixo é o desenho como foi escrito antes do código, com o contrato 11 acrescentado na fatia 2.
+- **Revisto em 11/12/2026:** o filtro vale para toda linha, sem botão de desligar, e a linha por
+  registro cujo nome nunca resolveu aceita só os Endereços extras. Os contratos 8 e 11 abaixo dizem
+  o que vale agora.
 - **Data:** 2026-11-16
 - **Quem pediu:** o dono, na decisão da issue #274 (opção **A**), roteiro de novembro, item R14.
 - **Origem:** a medição de @webtecnica numa instalação real e o PR #267. Crédito em todos os
@@ -113,19 +116,24 @@ já gera a partir das linhas (`applyTrunks`, em `apps/voice/src/trunks.ts`), e n
    menos os `match_extra` dela (conferir que os dois estão na mesma forma canônica; se não
    estiverem, a subtração é feita na forma canônica). Testes: extra removido com o DNS falhando
    sai do `permit`; extra mudado com o DNS falhando mantém a parte do nome; `host` mudado zera.
-8. **O filtro não vale com o conjunto vazio de uma linha ativa** (requisito da sessão revisora).
-   Linha emitida cujo conjunto, nesta aplicação, é vazio (linha por registro com nome que nunca
-   resolveu e sem `inbound_from_name`) sai **sem** `deny` e sem `permit` no endpoint, como é
-   hoje, e fica `warn`. **Também sem filtro** (ajuste B da sessão revisora, no `693ae02`): a linha
-   por registro com nome e sem nada vindo do nome, **mesmo com extras**. Os extras sozinhos não
-   dizem por onde a operadora entrega, e filtrar só com eles cortaria a entrega pelo servidor do
-   registro. A linha fica `warn` com o motivo na tela ("a central ainda não sabe de que endereços esta linha
-   recebe; o filtro dela fica desligado até o nome resolver"). O `deny` só é escrito com o
-   conjunto calculado na mesma aplicação (`plan.allowed`), nunca com a coluna lida sem cálculo.
-   Na atualização, o arquivo gerado antigo não tem ACL e continua valendo até a aplicação da
-   partida do processo de voz, que é a primeira a calcular o conjunto. Testes: conjunto vazio,
-   endpoint sem `deny` e linha `warn`; o nome resolve, o `deny` e o `permit` entram; linha por IP
-   nunca tem conjunto vazio.
+8. **Conjunto vazio é recusa, e o nome que nunca resolveu aceita só os extras** (revisto em
+   11/12/2026, decisão A da DESA-607, de 03/12). O endpoint de toda linha emitida sai com `deny=0.0.0.0/0.0.0.0` e
+   `deny=::/0`, e com um `permit` por endereço do conjunto calculado na mesma aplicação
+   (`computeAllowed`, `plan.allowed`), nunca da coluna lida sem cálculo.
+   - Linha por registro com nome no `host` e nada vindo do nome (nunca resolveu): o conjunto é
+     **só os Endereços extras canônicos**. Com extras, o endpoint sai com os 2 `deny` e o `permit`
+     de cada extra; sem extras, sai só com os 2 `deny`, e a central recusa tudo o que chega para
+     a linha. Nos dois casos a linha fica `warn`, com o motivo: sem extras, "The exchange refuses
+     this line's calls until the name X resolves. Add the provider's addresses to Extra
+     addresses."; com extras, "Until the name X resolves, the exchange accepts this line's calls
+     only from Extra addresses.". A tela reconhece os dois começos e diz o mesmo nos 3 idiomas.
+   - O render sem conjunto para uma linha (fora do mapa, ou o render sem mapa que só decide quem
+     é emitido) escreve o endpoint com os 2 `deny` e sem `permit`: falha fechada.
+   - Os contratos 9 (teto) e 10 (janela de 24 h) não mudam.
+   - Testes: nome que nunca resolveu sem extras, 2 `deny` e nenhum `permit`, linha `warn`; com
+     extras, `deny` mais o `permit` dos extras, `warn`; o nome resolve, o nome entra junto com os
+     extras e o aviso sai; render sem mapa, todo endpoint com `deny`; linha por IP nunca tem
+     conjunto vazio.
 9. **Teto de endereços por linha** (requisito da sessão revisora). Os `match_extra` já têm teto
    de 16 (`apps/panel/src/server/shapes.ts`). O que vem do nome tem teto de 16, em ordem canônica
    (para a escolha não variar entre consultas iguais); passou disso, ficam os 16 primeiros e a
@@ -142,47 +150,32 @@ já gera a partir das linhas (`applyTrunks`, em `apps/voice/src/trunks.ts`), e n
    uma queda do DNS de mais de 24 h, a primeira resposta boa vence tudo o que é antigo de uma vez,
    e num DNS de rodízio o `permit` encolhe para esse pedaço até as próximas respostas (observação
    do Verificador; aceito, porque o caso é raro e a tela mostra o conjunto).
-11. **Quem já tem operadora não perde a linha na atualização.** **Decidido: opção 1**
-   (o dono seguiu a recomendação em 17/11; pedido de decisão da R14). A sessão revisora mostrou
-   que, com o filtro ligando sozinho na atualização, a linha por registro cuja operadora entrega
-   por outro servidor é cortada, e o `operator_action` avisa do corte mas não o evita. O contrato
-   é este:
-   - Coluna nova `trunks.inbound_filter boolean not null default true`, na mesma migration de
-     `inbound_from_name` (ainda não mesclada). A migration grava `false` nas linhas por registro
-     que já existem; as linhas por IP ficam `true`. A linha por registro criada depois da
-     atualização nasce `true` pelo padrão da coluna, porque quem cadastra vê a lista na tela.
-   - O endpoint só ganha `deny`/`permit` com `inbound_filter = true` **e** o conjunto do contrato
-     8 permitindo. Com `false`, sai como hoje, sem `deny` e sem `permit`.
-   - A linha por IP liga na hora e não tem botão: ela já só era reconhecida pelo `host` e pelos
-     extras, que são o mesmo conjunto do `permit`, e não perde nada. **A coluna só vale para a
-     linha por registro.** O filtro efetivo é `auth_mode = 'ip'` **ou** `inbound_filter = true`:
-     o render, o plano e a tela leem esse valor, nunca a coluna crua. Assim a linha por registro
-     com o filtro desligado que passa a IP filtra na hora, e a linha por IP que volta a registro
-     reencontra o valor que a coluna tinha (`true`, se ninguém desligou). (Achado do Verificador
-     no `563e5f5`: sem essa regra, a linha ficava por IP, sem filtro e sem botão.)
-   - A linha por registro com `inbound_filter = false` mostra, no bloco "Aceita ligações de", o
-     aviso "Filtro desligado nesta linha: a central aceita a ligação dela de qualquer endereço.
-     Confira os endereços acima e ligue o filtro", e o botão **Ligar o filtro**. Com o filtro
-     ligado, o bloco tem **Desligar o filtro**, a saída de quem descobre que a operadora entrega
-     por um endereço que ninguém conhecia. O aviso não muda o estado da linha para `warn`, porque
-     a linha funciona; o `warn` continua só para os contratos 8 e 9. Textos nos 3 idiomas.
-   - O botão é um `PATCH` da linha que só grava `inbound_filter`, só para linha por registro, só
-     da organização de quem pede (a mesma checagem das outras gravações da linha). Trocar o `host`
-     ou o modo não grava em `inbound_filter`; a troca para IP liga o filtro pela regra acima, não
-     pela coluna.
-   - O fragmento diz que nenhuma linha que já existe é cortada: as por IP passam a filtrar sem
-     perder nada, e as por registro ficam sem filtro até alguém ligar na tela.
-   - Testes: a migration desliga a linha por registro antiga e mantém a por IP ligada; a linha por
-     registro criada depois nasce ligada; com o filtro desligado e o conjunto cheio, o endpoint
-     sai sem `deny`; o botão de uma organização não muda a linha de outra; o botão recusa a linha
-     por IP; a linha por registro desligada que passa a IP sai com `deny`/`permit` (no render e em
-     `test:db`, desligando **antes** de trocar o modo); o e2e mede `200` na linha por registro desligada e `401` (`Not match Endpoint ACL`)
-     depois de ligar.
-   - **Medida antes da versão que levar o PR** (condição da sessão revisora, vale em qualquer
-     opção): instalar a última versão publicada, cadastrar uma linha por registro (o registrar
-     pode ser a sonda, ou um destino que não responde), atualizar para a versão do PR e conferir
-     o que o arquivo gerado tem para essa linha (com a opção 1: nada de `deny`) e o que a tela
-     diz.
+11. **O filtro vale para toda linha, sem botão** (revisto em 11/12/2026, decisão D da DESA-527,
+   de 29/11). O contrato é este:
+   - Nenhum caminho lê `trunks.inbound_filter` para decidir: nem o render, nem o plano, nem a tela,
+     nem a API. O endpoint de toda linha, por registro ou por IP, sai com `deny`/`permit` pelo
+     contrato 8.
+   - A migration `20261211T160000_filtro_de_entrada_em_todas_as_linhas.sql` grava `true` em toda
+     linha com `false`. A coluna fica (apagá-la é outra mudança), para que quem voltar a uma versão
+     anterior continue com o filtro ligado. A API responde `inboundFilter: true` em toda linha.
+   - A tela não tem mais os botões **Ligar o filtro** e **Desligar o filtro**, nem o aviso de filtro
+     desligado. O bloco "Aceita ligações de" mostra a lista, ou, com ela vazia, que a central recusa
+     todas as ligações da linha. O bloco "Ligações recebidas nos últimos 30 dias, por endereço"
+     continua, com cada endereço marcado na lista ou fora dela, e sem a frase de conclusão.
+   - Para receber de um endereço novo da operadora, o operador o inclui em Endereços extras.
+   - `PATCH /api/v1/trunks/[id]/inbound-filter` fica para o cliente antigo: `enabled: false`
+     responde 409 `filter_always_on` em toda linha; `enabled: true` responde 200 com a linha, sem
+     gravar nada. A linha de outra organização dá 404 antes disso.
+   - O fragmento é `operator_action`: antes de atualizar, o operador confere de onde vieram as
+     ligações de cada linha por registro e inclui em Endereços extras, depois de confirmar com a
+     operadora, os endereços dela que estiverem fora da lista. O aviso prévio saiu nas notas da
+     0.59.0.
+   - Testes: a migration liga a linha por registro com `false` e mantém a por IP; o render ignora
+     qualquer valor de filtro; com a coluna `false` gravada, o endpoint sai com `deny` (`test:db`),
+     também depois de a linha passar a IP; a rota recusa desligar com 409 e dá 404 para a linha
+     de outra organização; o e2e mede `401` (`Not match Endpoint ACL`) para a origem fora da lista
+     com o `line` certo, também depois do pedido para desligar, `200` depois de a origem entrar em
+     Endereços extras pela tela, e `401` de novo quando ela sai.
 
 ## 4. Critério de aceite
 
