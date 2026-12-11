@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { hashToken } from "./password";
+import { organizationSuspended } from "./suspension";
 import type { Db, OrgQuery } from "./types";
 import { withOrg, withSystem } from "./with-org";
 
@@ -75,7 +76,8 @@ export async function revokeShareLinks(q: OrgQuery, callId: string, now: Date): 
 
 /**
  * Acha o link vivo de um visitante sem sessão, com a chamada que ele entrega. Inválido, vencido,
- * revogado, esgotado e chamada apagada a pedido do titular produzem o mesmo `null`: quem sonda não
+ * revogado, esgotado, chamada apagada a pedido do titular e organização suspensa (seção 3.3 do
+ * desenho do R8) produzem o mesmo `null`: quem sonda não
  * descobre qual foi. Só a busca pelo hash atravessa organizações (`withSystem`, permitido aqui no
  * core), porque quem abre o link ainda não disse de qual organização é; a chamada já é lida com
  * `withOrg`, na organização do link. Não gasta uso.
@@ -89,8 +91,10 @@ export async function findLiveShare(db: Db, token: string, now: Date): Promise<L
     ),
   );
   if (!link) return null;
-  const call = await withOrg(db, link.organizationId, (q) =>
-    q.one<{ startedAt: Date; endedAt: Date | null }>(`select started_at as "startedAt", ended_at as "endedAt" from calls where id = $1 and erased_at is null`, [link.callId]),
+  const call = await withOrg(db, link.organizationId, async (q) =>
+    (await organizationSuspended(q))
+      ? null
+      : q.one<{ startedAt: Date; endedAt: Date | null }>(`select started_at as "startedAt", ended_at as "endedAt" from calls where id = $1 and erased_at is null`, [link.callId]),
   );
   return call ? { ...link, ...call } : null;
 }

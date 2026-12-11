@@ -215,6 +215,7 @@ alter table organizations add column deleting_at timestamptz;   -- a lápide (fa
 | Linhas | **Continuam registradas.** Tirar a linha do ar faria quem liga ouvir o erro da operadora, e não a fala | `trunks.ts` não muda |
 | Mensagem de WhatsApp | Não responde, e grava evento | sem resposta automática, que seria disparo |
 | Painel | Quem só tem vínculo com ela vê a tela "Esta organização está suspensa", com o motivo, e mais nada. Quem tem outras organizações troca para elas | `requireSession` |
+| Link de gravação para quem ligou | A página e o download respondem como link que não existe, e nenhum uso é gasto. Reativada, o link volta a valer no prazo e nos usos que tinha | `findLiveShare` |
 | Servidor MCP | O token dela é recusado em todo método (`initialize`, `tools/list`, `tools/call`) com 409 e `organization_suspended`, antes de qualquer leitura, e o uso não é carimbado. Reativada, o mesmo token volta a valer | `findMcpServerToken` e a rota `api/mcp` |
 
 **A fala gravada** segue o molde do aviso da caixa postal: um WAV por idioma, gerado por script
