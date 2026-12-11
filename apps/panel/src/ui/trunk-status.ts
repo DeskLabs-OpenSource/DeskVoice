@@ -36,17 +36,21 @@ export interface AllowedView {
  * resolveu e que não tem Endereços extras). A linha cujo nome nunca resolveu e que tem extras
  * mostra só os extras, que é o que a central aceita dela (contrato 8); o aviso diz por quê.
  *
- * | lista         | aviso gravado pelo processo de voz | valor       | outros | aviso          |
+ * O aviso vem de `inboundWarning` (a coluna `trunks.inbound_warning`, que só o processo de voz grava
+ * ao calcular o conjunto), e não da saúde da linha: vale com qualquer `status`, também a linha
+ * `fail` (o provedor não responde) e a recém-recarregada.
+ *
+ * | lista         | `inboundWarning`                   | valor       | outros | aviso          |
  * |---------------|------------------------------------|-------------|--------|----------------|
  * | com endereços | nenhum ou outro                    | list        | sim    | nenhum         |
  * | com endereços | só os extras até o nome resolver   | list        | sim    | nameOnlyExtras |
  * | vazia         | nenhum ou outro                    | allowedNone | não    | nenhum         |
  * | vazia         | recusa tudo até o nome resolver    | allowedNone | não    | nameRefusesAll |
  */
-export function allowedView(trunk: Pick<Trunk, "status" | "lastError" | "inboundAllowed">): AllowedView {
+export function allowedView(trunk: Pick<Trunk, "inboundWarning" | "inboundAllowed">): AllowedView {
   const listed = (trunk.inboundAllowed ?? []).length > 0;
-  const lastError = trunk.status === "warn" ? (trunk.lastError ?? "") : "";
-  const warning = !listed && lastError.startsWith(REFUSES_UNTIL_NAME) ? "nameRefusesAll" : listed && lastError.startsWith(ONLY_EXTRAS_UNTIL_NAME) ? "nameOnlyExtras" : null;
+  const inboundWarning = trunk.inboundWarning ?? "";
+  const warning = !listed && inboundWarning.startsWith(REFUSES_UNTIL_NAME) ? "nameRefusesAll" : listed && inboundWarning.startsWith(ONLY_EXTRAS_UNTIL_NAME) ? "nameOnlyExtras" : null;
   return listed ? { value: "list", others: true, warning } : { value: "allowedNone", others: false, warning };
 }
 

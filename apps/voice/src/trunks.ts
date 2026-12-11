@@ -561,7 +561,7 @@ export interface TrunksPlan {
    * O que está gravado hoje, para gravar só o que mudou. `host` e `authMode` como lidos: a gravação
    * só vale se a linha não mudou de destino no meio (o painel zera as colunas nessa hora).
    */
-  stored: Map<string, { allowed: string[]; fromName: string[]; seen: SeenAt; lastError: string | null; host: string; authMode: string }>;
+  stored: Map<string, { allowed: string[]; fromName: string[]; seen: SeenAt; inboundWarning: string | null; lastError: string | null; host: string; authMode: string }>;
 }
 
 /** Lê as linhas do banco, monta o arquivo e calcula o conjunto liberado de cada uma. Não grava nada. */
@@ -579,10 +579,11 @@ async function planTrunks(deps: TrunksDeps): Promise<TrunksPlan> {
       inbound_allowed: string[] | null;
       inbound_from_name: string[] | null;
       inbound_from_name_seen: SeenAt | null;
+      inbound_warning: string | null;
       last_error: string | null;
       public_ip: unknown;
     }>(
-      `select t.id, t.organization_id, t.host, t.username, t.secret_enc, t.auth_mode, t.match_extra, t.outbound_host, t.inbound_allowed, t.inbound_from_name, t.inbound_from_name_seen, t.last_error,
+      `select t.id, t.organization_id, t.host, t.username, t.secret_enc, t.auth_mode, t.match_extra, t.outbound_host, t.inbound_allowed, t.inbound_from_name, t.inbound_from_name_seen, t.inbound_warning, t.last_error,
               (select s.value from settings s where s.organization_id = t.organization_id and s.key = 'network.public_ip') as public_ip
          from trunks t
         -- A linha da organização com lápide (exclusão pedida, R8 fatia 9b) sai do arquivo antes da
@@ -614,7 +615,7 @@ async function planTrunks(deps: TrunksDeps): Promise<TrunksPlan> {
   // O `conf` dela não é usado (e, se fosse, toda linha sairia só com o `deny`: falha fechada).
   const { skipped: invalid, emitted } = renderTrunksConf(trunks);
   const stored = new Map(
-    rows.map((row) => [row.id, { allowed: row.inbound_allowed ?? [], fromName: row.inbound_from_name ?? [], seen: row.inbound_from_name_seen ?? {}, lastError: row.last_error, host: row.host, authMode: row.auth_mode }]),
+    rows.map((row) => [row.id, { allowed: row.inbound_allowed ?? [], fromName: row.inbound_from_name ?? [], seen: row.inbound_from_name_seen ?? {}, inboundWarning: row.inbound_warning, lastError: row.last_error, host: row.host, authMode: row.auth_mode }]),
   );
   const emittedSet = new Set(emitted);
   const computed = await computeAllowed(
@@ -637,12 +638,14 @@ const sameSeen = (a: Readonly<SeenAt>, b: Readonly<SeenAt>): boolean =>
  * Grava o conjunto de cada linha, só onde mudou (`is distinct from`, como `setStatus`), com a hora, e
  * à parte o que veio do nome, com a hora em que cada endereço dele veio. Só grava se a linha ainda tem o `host` e o modo que foram lidos: se o
  * painel trocou o destino no meio (e zerou as colunas), o conjunto do destino antigo não volta.
- * A linha com aviso do conjunto fica `warn` com o motivo; quando o motivo some, o aviso sai.
+ * O aviso do conjunto vai para a coluna própria (`trunks.inbound_warning`), que só esta função e o
+ * painel (ao trocar o destino) escrevem: as conferências da saúde (`checkTrunks`) não a apagam.
+ * A linha com aviso também fica `warn` com o motivo, na hora; quando o motivo some, o aviso sai.
  */
 async function recordAllowed(deps: TrunksDeps, plan: TrunksPlan): Promise<void> {
   const now = deps.clock.now();
   await withSystem(deps.db, async (q) => {
-    for (const [id, { addresses, fromName, seen }] of plan.allowed) {
+    for (const [id, { addresses, fromName, seen, problem }] of plan.allowed) {
       const stored = plan.stored.get(id);
       if (!stored) continue;
       if (!sameList(stored.allowed, addresses)) {
@@ -658,12 +661,23 @@ async function recordAllowed(deps: TrunksDeps, plan: TrunksPlan): Promise<void> 
           [id, fromName, storableJsonText(seen), stored.host, stored.authMode],
         );
       }
+      if (stored.inboundWarning !== (problem ?? null)) {
+        await q.exec(
+          "update trunks set inbound_warning = $2 where id = $1 and host = $3 and auth_mode = $4 and inbound_warning is distinct from $2",
+          [id, problem ?? null, stored.host, stored.authMode],
+        );
+      }
     }
   });
   const problems = [...plan.allowed].flatMap(([id, entry]) => (entry.problem === undefined ? [] : [{ id, status: "warn" as const, detail: entry.problem }]));
   await setStatus(deps, problems);
   for (const { id, detail } of problems) deps.log("error", "the allowed addresses of a line need attention", { trunkId: id, detail });
-  const recovered = [...plan.allowed].filter(([id, entry]) => entry.problem === undefined && isAllowedWarning(plan.stored.get(id)?.lastError));
+  // A volta: sem motivo agora, e havia aviso gravado (na coluna, ou só em `last_error`, o texto de
+  // quem atualiza de uma versão anterior à coluna). A coluna já foi zerada acima.
+  const recovered = [...plan.allowed].filter(([id, entry]) => {
+    const stored = plan.stored.get(id);
+    return entry.problem === undefined && (stored?.inboundWarning != null || isAllowedWarning(stored?.lastError));
+  });
   if (recovered.length === 0) return;
   await withSystem(deps.db, async (q) => {
     for (const [id] of recovered) {
@@ -701,10 +715,10 @@ export async function refreshAllowed(deps: TrunksDeps): Promise<boolean> {
  * organização com lápide (R8, fatia 9b). Sem plano aplicado ainda, o relógio aplica.
  */
 const lastPlanned = new WeakMap<TrunksDeps, string>();
-const plannedIds = (plan: Pick<TrunksPlan, "stored">): string => [...plan.stored.keys()].sort().join(",");
+const plannedIds = (plan: { stored: ReadonlyMap<string, unknown> }): string => [...plan.stored.keys()].sort().join(",");
 
 /** Se o conjunto de ids das linhas planejadas é outro que o do último plano aplicado. */
-export function plannedLinesChanged(previous: string | undefined, plan: Pick<TrunksPlan, "stored">): boolean {
+export function plannedLinesChanged(previous: string | undefined, plan: { stored: ReadonlyMap<string, unknown> }): boolean {
   return previous !== plannedIds(plan);
 }
 
@@ -761,13 +775,16 @@ export async function applyTrunks(deps: TrunksDeps): Promise<{ applied: boolean;
  * o registro aparece como `ok`. O conserto é ler o registro pela AMI, se isso enganar alguém.
  */
 export async function checkTrunks(deps: TrunksDeps): Promise<TrunkHealth[]> {
-  const rows = await withSystem(deps.db, (q) => q.many<{ id: string; last_error: string | null }>("select id, last_error from trunks order by id"));
+  const rows = await withSystem(deps.db, (q) =>
+    q.many<{ id: string; last_error: string | null; inbound_warning: string | null }>("select id, last_error, inbound_warning from trunks order by id"),
+  );
   const ids = rows.map((row) => row.id);
   // Linha deixada de fora do arquivo continua mostrando o motivo, e não "não carregada".
   const leftOut = new Map(rows.flatMap((row) => (row.last_error?.startsWith(LEFT_OUT) ? [[row.id, row.last_error] as const] : [])));
   // O aviso do conjunto (nome que não resolveu, conjunto vazio, nome acima do teto) não derruba a
-  // linha, mas pede atenção.
-  const unresolved = new Map(rows.flatMap((row) => (isAllowedWarning(row.last_error) ? [[row.id, row.last_error] as const] : [])));
+  // linha, mas pede atenção. Vem da coluna própria, que nenhum ramo daqui apaga: depois de uma
+  // recarga ("ainda não conferida") ou de o provedor cair, a linha volta a `warn`, nunca a `ok`.
+  const unresolved = new Map(rows.flatMap((row) => (row.inbound_warning !== null ? [[row.id, row.inbound_warning] as const] : [])));
   let health: TrunkHealth[];
   try {
     const states = new Map((await deps.ari.listEndpoints("PJSIP")).map((endpoint) => [endpoint.resource, endpoint.state ?? "unknown"]));
