@@ -1,4 +1,4 @@
-import { findMcpServerToken, markMcpServerTokenUsed, withOrg } from "@deskvoice/core";
+import { findMcpServerToken, markMcpServerTokenUsed, recordOrgEvent, withOrg } from "@deskvoice/core";
 import type { McpServerPrincipal } from "@deskvoice/core";
 import type { OrgQuery } from "@deskvoice/core";
 import type { ServerDeps } from "./context";
@@ -51,9 +51,16 @@ export async function authenticateMcpToken(deps: ServerDeps, token: string): Pro
   return findMcpServerToken(deps.db, token);
 }
 
-/** Marca o uso. Falhar aqui não derruba a chamada: o token vale; o carimbo é conveniência da tela. */
+/**
+ * Marca o uso. Falhar aqui não derruba a chamada (o token vale; o carimbo é conveniência da tela),
+ * mas a falha fica no log do painel.
+ */
 export async function touchMcpToken(deps: ServerDeps, principal: McpPrincipal): Promise<void> {
-  await markMcpServerTokenUsed(deps.db, principal.tokenId);
+  try {
+    await markMcpServerTokenUsed(deps.db, principal);
+  } catch (error) {
+    process.stderr.write(`[panel] could not mark the use of MCP server token ${principal.tokenId}: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
 }
 
 /**
@@ -197,7 +204,13 @@ export async function handleMcpMessage(deps: ServerDeps, principal: McpPrincipal
     const args = isRecord(params.arguments) ? params.arguments : {};
     if (typeof name !== "string") return { status: 200, body: rpcError(id, -32602, "Esperava \"params.name\" com o nome da ferramenta.") };
     try {
-      const data = await withOrg(deps.db, principal.organizationId, (q) => runTool(q, name, args));
+      // O rastro da leitura vai na mesma transação: argumento recusado desfaz os dois, e leitura
+      // atendida nunca fica sem registro de qual token leu o quê.
+      const data = await withOrg(deps.db, principal.organizationId, async (q) => {
+        const result = await runTool(q, name, args);
+        await recordOrgEvent(q, "mcp_tool_called", { tokenId: principal.tokenId, tool: name, ...(name === "ler_ligacao" ? { callId: args.id } : {}) }, deps.clock.now());
+        return result;
+      });
       return {
         status: 200,
         body: {

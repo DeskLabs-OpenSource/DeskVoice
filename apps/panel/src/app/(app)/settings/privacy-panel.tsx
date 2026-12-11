@@ -168,6 +168,8 @@ export function describe(entry: Entry, t: PrivacyDictionary, locale: Locale): st
       return fill(t.history.organization_suspended, { reason: typeof p.reason === "string" ? p.reason : "", n: typeof p.canceled_tasks === "number" ? p.canceled_tasks : 0 });
     case "organization_reactivated":
       return fill(t.history.organization_reactivated, { n: typeof p.canceled_tasks === "number" ? p.canceled_tasks : 0 });
+    case "mcp_tool_called":
+      return fill(t.history.mcp_tool_called, { tool: typeof p.tool === "string" ? p.tool : "" });
   }
 }
 
