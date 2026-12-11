@@ -398,6 +398,61 @@ describe("motor pipeline: say, guide e o fim do turno pela guarda", () => {
     await session.close();
   });
 
+  it("`answering` diz que a resposta vem enquanto o pedido ao cérebro corre, e deixa de dizer quando a rodada acaba", async () => {
+    brain = await startFakeBrain();
+    const voice = countedVoice();
+    const held = gate();
+    brain.reply([held.hold, text("Pois não."), usage(10, 2)]);
+    const { session, log } = await open(piecesOf(voice.synthesizer, [{ afterAudioMs: 20, text: "Quero falar com a Ana.", final: true }]));
+    expect(session.answering?.()).toBe(false);
+    speak(session, 20);
+    await until(() => brain?.requests.length === 1, "o pedido");
+    expect(session.answering?.()).toBe(true);
+    held.release();
+    await until(() => log.events.includes("agent: Pois não."), "a resposta");
+    expect(session.answering?.()).toBe(false);
+    await session.close();
+  });
+
+  it("`answering` segue verdadeiro com a ferramenta pendente, e falso depois do `close` com a rodada aberta", async () => {
+    brain = await startFakeBrain();
+    const voice = countedVoice();
+    brain.reply([tool("c1", "agendar", '{"dia":"terça"}'), usage(40, 5)], [text("Marquei."), usage(60, 3)]);
+    const { session, log } = await open(piecesOf(voice.synthesizer, [{ afterAudioMs: 20, text: "Quero terça.", final: true }, { afterAudioMs: 40, text: "Obrigado.", final: true }]));
+    speak(session, 20);
+    await until(() => log.toolCalls.length === 1, "a ferramenta");
+    expect(session.answering?.()).toBe(true);
+    session.sendToolResult("c1", { ok: true });
+    await until(() => log.events.includes("agent: Marquei."), "a resposta depois da ferramenta");
+    expect(session.answering?.()).toBe(false);
+
+    const held = gate();
+    brain.reply([held.hold, text("Pois não."), usage(10, 2)]);
+    speak(session, 20);
+    await until(() => brain?.requests.length === 3, "o pedido seguinte");
+    expect(session.answering?.()).toBe(true);
+    await session.close();
+    expect(session.answering?.()).toBe(false);
+    held.release();
+  });
+
+  it("`answering` segue verdadeiro quando o texto do cérebro acabou e a voz ainda não devolveu áudio", async () => {
+    brain = await startFakeBrain();
+    const voice = gatedVoice();
+    brain.reply([text("Pois não."), usage(10, 2)]);
+    const { session, log } = await openRecorded(piecesOf(voice.synthesizer, [{ afterAudioMs: 20, text: "Oi.", final: true }]));
+    voice.holdOpening();
+    speak(session, 20);
+    // O `done` do cérebro cobra o pedido: a rodada acabou, e a fala dela espera a voz abrir.
+    await until(() => log.pieceUsage.some((line) => line.piece === "brain"), "o fim do texto do cérebro");
+    expect(log.audioBytes()).toBe(0);
+    expect(session.answering?.()).toBe(true);
+    voice.releaseOpening();
+    await until(() => log.events.includes("agent: Pois não."), "a resposta");
+    expect(session.answering?.()).toBe(false);
+    await session.close();
+  });
+
   it("o final atrasado que estende o parcial que `closeCallerTurn` usou: só o resto vira turno, e nada se perde", async () => {
     brain = await startFakeBrain();
     const voice = countedVoice();
@@ -563,6 +618,46 @@ describe("motor pipeline: a falha (3.4) nunca deixa a sessão muda", () => {
     expect(log.events.filter((event) => event !== "activity")).toEqual(["error transcriber rate_limited segue", "turn ended (transcript)", "user: Quero marcar.", "agent: Pois não."]);
     expect(log.events).not.toContain("closed failed");
     expect(log.errors[0]).toMatchObject({ piece: "transcriber", reason: "rate_limited", fatal: false });
+    await session.close();
+  });
+
+  it("o final que a transcrição descartou (o eco do vocabulário) não vira turno nem fim de vez: sai `transcriptDiscarded`, e a fala real seguinte vira turno (DESA-588)", async () => {
+    brain = await startFakeBrain();
+    brain.reply([text("Pois não."), usage(10, 2)]);
+    const voice = countedVoice();
+    let heard: SimulatedTranscription | undefined;
+    const transcriber = createSimulatedTranscriber({ script: [], onSession: (opened) => (heard = opened) });
+    const { session, log } = await open(piecesOf(voice.synthesizer, [], { transcriber: { piece: transcriber, apiKey: "" } }));
+    session.on("transcriptDiscarded", (discarded) => log.events.push(`discarded ${discarded.reason} ${discarded.words}`));
+    const piece = (value: object) => (heard as unknown as { emit(event: string, value: unknown): void }).emit("piece", { alternatives: [], ...value });
+    speak(session, 20);
+    piece({ text: "Helena, Clínica Aurélia, ", final: false, endMs: 100 });
+    piece({ text: "", final: true, endMs: 2000, discarded: { reason: "echoed_vocabulary", words: 7 } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(brain.requests).toEqual([]);
+    expect(log.events).toEqual(["activity", "discarded echoed_vocabulary 7"]);
+    piece({ text: "Quero marcar.", final: true, endMs: 3000 });
+    await until(() => log.events.includes("agent: Pois não."), "a resposta à fala real");
+    expect(log.events.filter((event) => event !== "activity")).toEqual(["discarded echoed_vocabulary 7", "turn ended (transcript)", "user: Quero marcar.", "agent: Pois não."]);
+    expect(brain.requests).toHaveLength(1);
+    expect(brain.requests[0]?.messages.filter((message) => message.role === "user")).toEqual([{ role: "user", content: "Quero marcar." }]);
+    await session.close();
+  });
+
+  it("depois do final descartado, o parcial do eco não fica para a guarda: `closeCallerTurn()` não acha o que fechar e o cérebro não é chamado (DESA-588, C4)", async () => {
+    brain = await startFakeBrain();
+    brain.reply([text("Pois não."), usage(10, 2)]);
+    const voice = countedVoice();
+    let heard: SimulatedTranscription | undefined;
+    const transcriber = createSimulatedTranscriber({ script: [], onSession: (opened) => (heard = opened) });
+    const { session } = await open(piecesOf(voice.synthesizer, [], { transcriber: { piece: transcriber, apiKey: "" } }));
+    const piece = (value: object) => (heard as unknown as { emit(event: string, value: unknown): void }).emit("piece", { alternatives: [], ...value });
+    speak(session, 20);
+    piece({ text: "Helena, Clínica Aurélia, ", final: false, endMs: 100 });
+    piece({ text: "", final: true, endMs: 2000, discarded: { reason: "echoed_vocabulary", words: 7 } });
+    expect(session.closeCallerTurn()).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(brain.requests).toEqual([]);
     await session.close();
   });
 

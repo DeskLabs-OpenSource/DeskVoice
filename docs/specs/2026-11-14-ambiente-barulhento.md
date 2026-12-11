@@ -140,12 +140,20 @@ mede e ajusta):
 | Prazo | Valor inicial | O que vence |
 |---|---|---|
 | `AFTER_WORDS_MS` | 2500 | sem texto novo de quem ligou e sem resposta do agente, depois do último texto |
-| `WITHOUT_WORDS_MS` | 8000 | houve início de fala, mas nenhum texto e nenhuma resposta (é o caso do OpenAI, cuja transcrição só chega depois do fim do turno) |
+| `WITHOUT_WORDS_MS` | 8000 | houve início de fala, sem texto e sem resposta, e a detecção de fala do provedor já viu o fim dela (é o caso do OpenAI, cuja transcrição só chega depois do fim do turno). Conta do primeiro sinal do turno, e vale ao menos `AFTER_WORDS_MS` depois do fim da fala |
+| `WHILE_SPEAKING_MS` | 20000 | houve início de fala, sem texto, e a detecção de fala do provedor ainda não viu o fim dela. É o teto do ruído contínuo: conta do primeiro sinal do turno, e nem o início de fala repetido nem o vaivém de início e fim o adiam |
 | `AFTER_CLOSE_MS` | 4000 | o turno foi fechado à força e o agente continua calado |
+
+Histórico: até a DESA-586 (30/11), o `WITHOUT_WORDS_MS` contava desde o primeiro início de fala sem
+texto, e toda fala contínua de mais de 8 s pelo OpenAI Realtime era fechada à força, com o agente
+falando por cima (ligação 975b006c, de 30/11). Desde então, o fim da fala visto pela detecção do
+provedor (`callerTurnEnded` com `source: "vad"`, o `speech_stopped` do OpenAI) passa à guarda
+(`callerSpeechStopped`), e o prazo sem esse fim é o `WHILE_SPEAKING_MS`. Os provedores em que o texto
+chega durante a fala não mudam.
 
 **O que faz, em ordem, uma vez por turno de quem ligou:**
 
-1. Vence `AFTER_WORDS_MS` ou `WITHOUT_WORDS_MS`: chama `closeCallerTurn()`. O agente responde ao que
+1. Vence `AFTER_WORDS_MS`, `WITHOUT_WORDS_MS` ou `WHILE_SPEAKING_MS`: chama `closeCallerTurn()`. O agente responde ao que
    ouviu, que é o melhor desfecho, porque a pessoa já falou.
 2. Vence `AFTER_CLOSE_MS`: chama `say()` com um pedido curto para repetir, no idioma do agente:
    "Desculpe, a linha está com bastante barulho. Pode repetir, por favor?".

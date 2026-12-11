@@ -2,7 +2,7 @@
 
 import { Plus } from "@phosphor-icons/react";
 import { WEBHOOK_DEFAULT_TIMEOUT_SECONDS, WEBHOOK_MAX_TIMEOUT_SECONDS, WEBHOOK_MIN_TIMEOUT_SECONDS } from "@deskvoice/tools/webhook-timeout";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { fill } from "../../../../i18n/locales";
 import en from "../../../../i18n/en/mcp";
 import es from "../../../../i18n/es/mcp";
@@ -11,6 +11,8 @@ import { useDict } from "../../../../i18n/provider";
 import { ApiFailure, api, useApi } from "../../../../ui/api";
 import { ActionStatus, useAction, useErrorText } from "../../../../ui/errors";
 import { Badge, Button, Field, Notice, Panel, TextInput } from "../../../../ui/kit";
+import { McpNoTools, McpOAuthConnect, McpOAuthReturnNotice, readOAuthReturn, type McpOAuthReturn } from "../../../../ui/mcp-oauth";
+import { useSupportSession } from "../../../../ui/me";
 import type { McpLookup, McpServer, McpTool } from "../../../../ui/types";
 import { URL_PREFIX } from "../setting-api";
 
@@ -35,6 +37,8 @@ interface Draft {
   gone: string[];
   omitted: number;
   incomplete: boolean;
+  /** A última busca deu com um servidor que pede login OAuth antes de listar. */
+  oauthRequired: boolean;
 }
 
 const blank = (): Draft => ({
@@ -50,6 +54,7 @@ const blank = (): Draft => ({
   gone: [],
   omitted: 0,
   incomplete: false,
+  oauthRequired: false,
 });
 
 const fromServer = (server: McpServer): Draft => ({
@@ -86,6 +91,27 @@ export function McpServers() {
   const [removing, setRemoving] = useState<McpServer | null>(null);
   const [typed, setTyped] = useState("");
   const [confirmTyped, setConfirmTyped] = useState("");
+  const support = useSupportSession();
+  const connect = useAction();
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [oauthBack, setOAuthBack] = useState<McpOAuthReturn | null>(null);
+
+  // A volta do OAuth é lida uma vez e sai da barra de endereço: recarregar a página não repete o aviso.
+  useEffect(() => {
+    const read = readOAuthReturn(window.location.href);
+    if (read === null) return;
+    setOAuthBack(read.back);
+    window.history.replaceState(null, "", read.cleaned);
+  }, []);
+
+  /** Pede a URL de autorização e leva o navegador até ela; a volta chega a esta tela com o resultado. */
+  const startOAuth = (slug: string): void => {
+    setConnecting(slug);
+    void connect.run(async () => {
+      const { authorizeUrl } = await api<{ authorizeUrl: string }>(`/mcp-servers/${slug}/oauth/start`, { method: "POST", body: {} });
+      window.location.assign(authorizeUrl);
+    });
+  };
 
   const patch = (next: Partial<Draft>): void => setDraft((current) => (current ? { ...current, ...next } : current));
   const close = (): void => {
@@ -129,6 +155,7 @@ export function McpServers() {
         gone: (lookup.changes ?? []).filter((item) => item.change === "gone").map((item) => item.name),
         omitted: lookup.omitted,
         incomplete: lookup.incomplete,
+        oauthRequired: lookup.oauthRequired === true,
       });
     });
   };
@@ -191,6 +218,7 @@ export function McpServers() {
   return (
     <Panel title={t.title} description={t.lead}>
       <div className="grid gap-4" data-testid="mcp-servers">
+        {oauthBack ? <McpOAuthReturnNotice back={oauthBack} servers={servers.data} /> : null}
         {servers.error ? <Notice tone="fail">{errorText(servers.error)}</Notice> : null}
         {servers.data?.length === 0 && draft === null ? <p className="text-muted">{t.empty}</p> : null}
         <ul className="grid gap-3">
@@ -216,6 +244,8 @@ export function McpServers() {
                       })
                     : t.usedByNone}
                 </p>
+                <McpOAuthConnect server={server} support={support} busy={connect.busy && connecting === server.slug} onConnect={() => startOAuth(server.slug)} />
+                {connecting === server.slug && connect.error ? <Notice tone="fail">{connect.error}</Notice> : null}
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="ghost"
@@ -344,6 +374,7 @@ export function McpServers() {
                       tools: null,
                       changes: {},
                       gone: [],
+                      oauthRequired: false,
                     })
                   }
                   required
@@ -352,7 +383,7 @@ export function McpServers() {
               <Field label={t.headerName}>
                 <TextInput mono value={draft.headerName} onChange={(event) => patch({ headerName: event.target.value })} maxLength={64} />
               </Field>
-              <Field label={t.secret} hint={draft.original?.secret.configured ? t.secretHint : undefined}>
+              <Field label={t.secret} hint={draft.original?.oauth?.connected ? t.secretOAuth : draft.original?.secret.configured ? t.secretHint : undefined}>
                 <TextInput
                   mono
                   type="password"
@@ -386,7 +417,7 @@ export function McpServers() {
             {draft.tools !== null ? (
               <fieldset className="grid gap-2">
                 <legend className="mb-2 font-medium">{t.toolsTitle}</legend>
-                {draft.tools.length === 0 ? <p className="text-muted">{t.toolsNone}</p> : null}
+                {draft.oauthRequired || draft.tools.length === 0 ? <McpNoTools oauthRequired={draft.oauthRequired} /> : null}
                 <ul className="grid gap-1">
                   {draft.tools.map((tool) => {
                     const change = changeText(draft.changes[tool.name]);

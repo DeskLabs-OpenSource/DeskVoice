@@ -4,6 +4,7 @@ import type { InboundSeen } from "@deskvoice/core/inbound-seen";
 import type { EngineVoice, ProcessingLocation } from "@deskvoice/voice-engine";
 import type { KeyCheckView } from "../server/engine-key";
 import type { HealthLine, HealthStatus } from "../server/health";
+import type { McpOAuthView } from "../server/mcp-servers";
 export type Role = "owner" | "admin" | "operator";
 export interface Me {
   name: string;
@@ -17,6 +18,8 @@ export interface Me {
   organizationLanguage?: "pt-BR" | "en" | "es" | null;
   /** Se a conta administra a instalação (`isInstallationAdmin`, seção 3.2 do desenho do R8). */
   installationAdmin?: boolean;
+  /** A sessão é de suporte da instalação: a tela não oferece o que a API recusa a ela. */
+  support?: boolean;
 }
 
 export interface Agent {
@@ -213,15 +216,21 @@ export interface Trunk {
   /** Quando o conjunto mudou pela última vez (o que a tela mostra quando o `host` é nome). */
   inboundResolvedAt: string | null;
   /**
-   * Se o filtro de entrada vale para a linha (R14, contrato 11). Começa desligado só na linha por
-   * registro que já existia antes do filtro; a linha por IP filtra sempre.
+   * O filtro de entrada vale para toda linha (R14, contrato 11): sempre `true`. Fica na resposta
+   * para o cliente que ainda o lê; a tela não decide nada por ele.
    */
-  inboundFilter: boolean;
+  inboundFilter: true;
   /**
    * De onde vieram as ligações recebidas pela linha (endereço → última e quantas), como o processo
    * de voz gravou. Só a linha por registro grava; a tela mostra os últimos 30 dias.
    */
   inboundSeen?: InboundSeen;
+  /**
+   * O aviso do conjunto liberado (o nome da linha por registro que não resolve, por exemplo), como o
+   * processo de voz gravou ao calcular o conjunto; `null` sem aviso. Fica à parte da saúde
+   * (`status`/`lastError`): as conferências da linha não o apagam.
+   */
+  inboundWarning: string | null;
   status: string;
   lastCheckAt: string | null;
   lastError: string | null;
@@ -437,6 +446,8 @@ export interface McpServer {
   tools: McpTool[];
   /** Os agentes que usam ferramenta deste servidor, pelo nome. */
   agents: Array<{ id: string; name: string; tools: string[] }>;
+  /** A conexão OAuth, quando o servidor tem uma. */
+  oauth?: McpOAuthView;
 }
 
 /** O que a descoberta e a busca de novo devolvem. */
@@ -446,4 +457,6 @@ export interface McpLookup {
   incomplete: boolean;
   /** Só na busca de novo: o que mudou por ferramenta. */
   changes?: Array<{ name: string; change: "new" | "changed" | "gone" | "same" }>;
+  /** O servidor pede login OAuth antes de listar: a lista vem vazia, e ele é conectado depois de gravado. */
+  oauthRequired?: boolean;
 }

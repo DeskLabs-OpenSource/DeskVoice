@@ -97,8 +97,10 @@ describe("ferramenta MCP com aprovação ligada", () => {
     expect(result.message).toMatch(/Diga à pessoa/);
     expect(calls(fake)).toBe(0);
     expect(fake.requests).toHaveLength(0);
-    expect(await lastResult(ctx)).toMatchObject({ name: "erp__abrir_chamado", ok: false, budget: "mcp:erp" });
+    expect(await lastResult(ctx)).toMatchObject({ name: "erp__abrir_chamado", ok: false, budget: "mcp:erp", server: "erp" });
     expect(await lastResult(ctx)).not.toHaveProperty("spent");
+    // O servidor não foi chamado: nenhum tempo dele, e a espera da aprovação não vira tempo de resposta.
+    expect(await lastResult(ctx)).not.toHaveProperty("serverMs");
     // Enquanto espera, a linha não fica muda.
     expect(ctx.said).toEqual([MCP_APPROVAL_WAIT_LINES["pt-BR"]]);
   });
@@ -227,8 +229,9 @@ describe("o teto de pedidos de aprovação das MCP (decisão B de 29/11)", () =>
     const requested = await requestedOf(ctx);
     expect(requested).toHaveLength(MAX_MCP_APPROVALS_PER_CALL);
     expect(requested.map((event) => event.payload.budget)).toEqual(Array(MAX_MCP_APPROVALS_PER_CALL).fill(MCP_APPROVAL_BUDGET));
-    // A recusa do teto não gasta a vaga de chamadas do servidor.
+    // A recusa do teto não gasta a vaga de chamadas do servidor, nem grava tempo de um servidor que não foi chamado.
     expect(await lastResult(ctx)).not.toHaveProperty("spent");
+    expect(await lastResult(ctx)).not.toHaveProperty("serverMs");
   });
 
   it("o pedido aprovado também gasta o teto, e o vencido também", async () => {

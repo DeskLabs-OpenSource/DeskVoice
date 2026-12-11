@@ -3,6 +3,111 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.62.1] - 2026-12-11
+
+### Corrigido
+
+- **A tela Linha mantém o aviso da linha cujo nome não resolve** Na linha por registro cujo nome do servidor não resolve, a tela Linha passa a mostrar o aviso ("a central recusa as ligações desta linha até o nome resolver" ou "só os Endereços extras até o nome resolver") o tempo todo enquanto o nome não resolve: depois de salvar, de testar e de reiniciar, e também com o provedor sem responder. Antes, depois de uma dessas, a linha aparecia "ok" por alguns minutos. Quando o nome volta a resolver, o aviso sai sozinho. O que a central aceita ou recusa não muda. Crédito: @melgarafael.
+- **No OpenAI Realtime, o aviso de gravação toca até o fim mesmo com quem ligou falando por cima** Quando a pessoa falava durante o aviso de gravação, por exemplo um "oi" logo ao atender, o motor OpenAI Realtime cortava o aviso como corta qualquer fala do agente, e ela ouvia só o começo da frase. Em seis ligações reais pelo WhatsApp do mesmo dia, o aviso parou em cerca de 1 segundo em três. Agora, com o motor OpenAI Realtime, o aviso não se interrompe: na abertura das ligações recebidas, junto da saudação que vem depois dele, e no início das ligações feitas pela central. O DeskVoice pede ao provedor que não corte essa fala e não descarta o áudio dela quando a pessoa fala por cima. No Gemini Live e no pipeline, o aviso segue como antes. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+- **O agente do pipeline deixa de pedir para repetir enquanto prepara a resposta** Quando a guarda contra o silêncio fechava a vez de quem ligou e a resposta demorava, por exemplo enquanto o agente consultava uma ferramenta, o agente do pipeline dizia "Desculpe, a linha está com bastante barulho. Pode repetir, por favor?" e respondia logo em seguida. Numa ligação real pelo WhatsApp, o pedido saiu no momento em que o agente chamava duas ferramentas, com a resposta ainda a caminho. Agora, com o motor pipeline, a guarda vê que a resposta ainda está sendo preparada, no cérebro, nas ferramentas ou na voz, e espera mais 4 segundos em vez de pedir, como já fazia com o motor OpenAI Realtime. Se a resposta não tocar nesse tempo, o pedido sai como antes. No Gemini Live nada muda. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
+## [0.62.0] - 2026-12-11
+
+### Requer atenção
+
+- **O filtro de entrada vale para todas as linhas por registro** Antes de atualizar, abra a tela Linha de cada linha por registro, confira de onde vieram as ligações e inclua em Endereços extras, depois de confirmar com a operadora, os endereços dela que estiverem fora da lista. Na atualização, o filtro passa a valer para essas linhas, e a ligação que chegar de um endereço fora da lista é recusada. A linha cujo nome nunca resolveu passa a aceitar só os Endereços extras; sem nenhum, a central recusa as ligações dela até o nome resolver.
+
+### Alterado
+
+- **O filtro de entrada vale para todas as linhas por registro** A central passa a aceitar a ligação de toda linha por registro só dos endereços da lista dela: o servidor do registro e os Endereços extras. O filtro não tem mais botão de desligar. Para receber de um endereço novo da operadora, inclua-o em Endereços extras. A ligação recusada pelo filtro não chega ao DeskVoice e não aparece na lista de ligações recebidas da tela Linha. As linhas por IP não mudam. Crédito: @melgarafael.
+
+## [0.61.0] - 2026-12-11
+
+### Adicionado
+
+- **O Claude Haiku 5.5 aparece com preço no cérebro Anthropic** Com a chave da Anthropic, o Claude Haiku 5.5 passa a ser oferecido entre os modelos do cérebro, com o
+  preço de US$ 0,10 por milhão de tokens de entrada e US$ 0,50 de saída, conferido em 11/12/2026. Antes
+  ele vinha na lista sem preço e não era oferecido. Esse preço vale para pedidos de até 100 mil tokens de
+  prompt; num pedido maior, a Anthropic cobra mais, e o custo dele fica como não medido, nunca abaixo do
+  cobrado. Nenhum outro modelo muda de preço. Crédito: @melgarafael.
+- **O DeskVoice como servidor MCP de leitura, com a tela dos tokens** O DeskVoice passa a atender MCP no sentido inverso: um sistema de fora, com token da organização, chama em `/mcp`, no endereço público da instalação, três ferramentas de leitura — `listar_ligacoes`, `ler_ligacao` e `listar_agentes` — por JSON-RPC 2.0, com o resultado preso à organização dona do token (isolamento na mesma transação das rotas do painel, não em filtro escrito à mão). Em Configurações → Integrações, a seção "O DeskVoice como servidor MCP" mostra esse endereço e o cabeçalho com o token, e deixa quem administra a organização criar, ver e revogar os tokens. O token aparece uma vez só, na criação, com o botão de copiar, e fica guardado só como hash; revogar pede confirmação com o nome do token, e o revogado continua na lista, marcado. A sessão de suporte vê criar e revogar desativados. Enquanto a organização estiver suspensa, o token dela é recusado com `organization_suspended`, e volta a valer na reativação. Cada leitura atendida fica no Registro da privacidade, com a ferramenta usada; o Registro mostra as 20 leituras mais recentes, sem que elas tirem da tela as exportações e os apagamentos. A escrita fica para uma fatia seguinte. Nada a configurar em instalações existentes. Crédito: @webtecnica.
+
+### Alterado
+
+- **O link de gravação para quem ligou não vale enquanto a organização estiver suspensa** Enquanto a organização estiver suspensa, a página do link e o download da gravação respondem como um link que não vale mais, e nenhum download é gasto. Reativada a organização, o link volta a valer no prazo e nos downloads que ainda tinha. Crédito: @melgarafael.
+
+## [0.60.0] - 2026-12-10
+
+### Adicionado
+
+- **Servidores MCP que pedem login OAuth se conectam pela tela de integrações** Agora dá para conectar servidores MCP que pedem login OAuth, pela tela de integrações: em
+  Configurações → Integrações, cada servidor cadastrado tem o botão Conectar com OAuth, que leva à
+  autorização do servidor e volta com a confirmação ou com o motivo da falha. O servidor precisa
+  oferecer por https os metadados de autorização e o registro dinâmico de cliente, pelo qual o
+  DeskVoice se registra sozinho; o guia de servidores de ferramentas (MCP) lista o que é pedido. O
+  endereço de volta fica no endereço público do painel, e numa instalação sem domínio, com o painel em
+  http, o servidor de autorização pode recusá-lo. O acesso fica guardado cifrado e é renovado sozinho
+  quando vence, se o servidor permitir; quando não dá para renovar, a tela avisa e oferece reconectar.
+  O servidor que pede login já na lista de ferramentas se cadastra sem ferramentas e é conectado em
+  seguida, e Buscar de novo traz as ferramentas com o acesso do OAuth. Nada a configurar em
+  instalações existentes. Aguardando prova real: o fluxo foi testado com um servidor de autorização
+  simulado, e nenhum navegador real nem servidor de autorização real passou por ele. Crédito: @webtecnica.
+
+## [0.59.2] - 2026-12-10
+
+### Alterado
+
+- **A linha do tempo mostra quanto o servidor de fora levou para responder** Quando uma ferramenta de servidor MCP responde durante a ligação, a linha do tempo da chamada passa
+  a mostrar quem respondeu e em quanto tempo, sem contar a espera da aprovação humana. Até aqui o
+  evento guardava só o tempo total da chamada, com essa espera dentro, e ele não aparecia em tela
+  nenhuma; o tempo só do servidor passa a ser medido nesta versão, então as ligações feitas antes da
+  atualização continuam sem essa linha. Nada a configurar em instalações existentes. Crédito: @webtecnica.
+
+## [0.59.1] - 2026-12-09
+
+### Corrigido
+
+- **Correções de segurança nas bibliotecas da ligação pelo WhatsApp e das ferramentas do agente** A biblioteca que leva o áudio da ligação pelo WhatsApp entre o serviço de voz e o serviço de ligação do WhatsApp passou da 0.28.0 para a 0.29.3. Desde a 0.29.2, na conexão criptografada do áudio (DTLS 1.2), ela confere que o outro lado tem a chave do próprio certificado e que a negociação não foi alterada no caminho; antes, confiava só na impressão do certificado. A biblioteca com que as ferramentas do agente chamam endereços externos recebeu as correções de segurança do fornecedor, e o WhatsApp de mensagens passa para a versão 2026.11.1. Nada a configurar. Quem instalou o serviço de WhatsApp pela tela baixa na atualização a imagem nova dele, que ocupa cerca de 3 GB em disco: confira o espaço livre antes. Aguardando prova real: nenhuma ligação real pelo WhatsApp passou ainda pela versão nova da biblioteca do áudio. Crédito: @dependabot.
+
+## [0.59.0] - 2026-12-03
+
+### Requer atenção
+
+- **As ferramentas MCP marcadas no agente passam a ser oferecidas nas ligações** Reveja as ferramentas marcadas antes de atualizar. Quem marcou ferramentas MCP num agente desde a 0.54.0 marcou com a promessa de que nenhuma ligação mudava. Ao atualizar, esses agentes passam a chamar esses servidores nas ligações. Na tela de cada agente, desmarque as que ele não deve usar, e em Configurações → Integrações confira quais servidores estão cadastrados e quais ferramentas estão liberadas e marcadas como "escrevem fora".
+
+### Adicionado
+
+- **A ligação pelo WhatsApp que passa 10 segundos conectada sem nenhum som de quem ligou fica registrada** O processo de voz conta o áudio de quem ligou do jeito que ele chega do WaCalls, antes do silêncio que o próprio processo entrega à conversa nas pausas. Quando a ligação atendida pelo agente fica 10 segundos ou mais conectada sem nenhuma amostra diferente de zero, ela grava o evento `caller_audio_missing`, com o número de mensagens e de amostras recebidas e o tempo conectada, e o registro do processo ganha um aviso. A linha do tempo da ligação mostra uma frase com quanto tempo ela ficou conectada e que nenhum som de quem ligou chegou. Assim, o áudio de quem liga que para de chegar deixa rastro sem `-debug`. Quem ligou e ficou calado esse tempo todo também gera o evento, porque o WhatsApp manda silêncio exato quando ninguém fala; por isso ele é um aviso, e não uma falha. A fala de indisponível não grava o evento. Crédito: @melgarafael.
+
+### Alterado
+
+- **O filtro de entrada vai passar a valer para todas as linhas por registro** Numa próxima versão, anunciada antes nas notas de versão, o filtro de entrada passa a valer para todas as linhas por registro, e a linha com o filtro desligado será ligada na atualização. Para se preparar, confira na tela Linha de onde vieram as ligações e inclua em Endereços extras, depois de confirmar com a operadora, os endereços dela que estiverem fora da lista. Crédito: @melgarafael.
+- **As ferramentas MCP marcadas no agente passam a ser oferecidas nas ligações** Até aqui, as ferramentas dos servidores MCP marcadas na tela do agente ficavam só gravadas, e nenhuma ligação mudava por isso. A partir desta versão, cada ligação lê os servidores MCP da própria organização ao abrir o atendimento de cada agente, e oferece ao agente as ferramentas marcadas nele, junto das que ele já tinha; o teste do agente monta as mesmas ferramentas. O agente pode então chamar o servidor de fora durante a ligação, inclusive as ferramentas que escrevem fora do DeskVoice, com a aprovação de uma pessoa quando a caixa dela está marcada. Desmarcar uma ferramenta vale a partir da ligação seguinte. Se a leitura dos servidores falhar, a ligação abre só com as outras ferramentas do agente, e o erro fica no log. Aguardando prova real: nenhuma ligação usou uma ferramenta MCP, e não se mediu quanto tempo quem liga espera enquanto o servidor responde nem se cada motor aceita as ferramentas convertidas. Crédito: @melgarafael.
+
+### Corrigido
+
+- **A guarda contra o silêncio não corta mais quem fala mais de 8 s seguidos (OpenAI Realtime)** Nas ligações pelo OpenAI Realtime, quem falava mais de 8 s sem pausa era interrompido: a guarda contra o silêncio dava a fala por encerrada no meio, e o agente respondia por cima. Agora a guarda espera a detecção de fala do provedor ver o fim da fala. Se o agente não responde em 2,5 s depois desse fim, ela age como antes. A fala curta continua com o prazo de 8 s. Com ruído contínuo, quando o provedor nunca vê o fim da fala, a guarda passa a agir aos 20 s, e não mais aos 8 s, e a ligação continua sem ficar muda para sempre. A fala de mais de 20 s sem pausa ainda é fechada. O Gemini Live e o motor por etapas não mudam. Nada a configurar. Crédito: @melgarafael.
+- **O aviso do teto de gasto mostra o destino que não é número** Na linha com vários números, a ligação recusada pelo teto de gasto do mês que chega com um destino que não é número (um texto como `abc`, no lugar do número discado) gerava um aviso no painel com "um número que este tronco não informou". Agora o aviso mostra o destino como veio, entre aspas e com até 80 caracteres, como o aviso da recusa comum já mostra desde a 0.58.2. A ligação em que o tronco não informou o destino segue com a frase de sempre, e na linha com um número só o aviso segue com o número da linha. Nada a configurar. Crédito: @melgarafael.
+- **A lista de termos do agente não aparece mais como fala de quem ligou (transcrição da OpenAI)** Com ruído ou respiração na linha, o modelo de transcrição da OpenAI às vezes devolve a própria lista de termos do agente (o vocabulário) no lugar da fala de quem ligou. Esse texto aparecia como fala de quem ligou na transcrição, no resumo, na análise e na memória de quem ligou. No motor por etapas com a transcrição da OpenAI, o agente ainda respondia a uma fala que ninguém disse. Agora a transcrição que só repete o vocabulário é descartada, nos dois motores: ela não vira fala nem turno, e a ligação guarda só o registro do descarte, sem o texto. O custo dessa transcrição continua no extrato. Quem diz de verdade um ou dois termos do vocabulário, ou uma frase com eles, é ouvido como antes. A mensagem ao provedor não muda. Nada a configurar. Crédito: @melgarafael.
+
+## [0.58.2] - 2026-12-01
+
+### Corrigido
+
+- **A ligação da sua linha que chega com um destino que não é número é atendida** Uma ligação para a sua linha que chegava com um destino que não é número era recusada em silêncio; agora, se a linha tem um número só, ela é atendida pelo agente desse número. Com vários números, ela é recusada e aparece um aviso no painel. É o caso da operadora que manda o usuário da conta, ou um texto como `abc`, no lugar do número discado: a ligação chega com o destino começando por letra, `*` ou `#`, e o aviso mostra o destino como veio. A atualização recarrega o dialplan do Asterisk sem reiniciá-lo, e nada muda para a ligação que chega com o número. Crédito: @melgarafael.
+
+## [0.58.1] - 2026-12-01
+
+### Alterado
+
+- **A conferência de faixa de linha tem um teto por organização no dia** Além do limite de 10 por minuto, cada organização passa a fazer no máximo 60 conferências de faixa de linha por dia (UTC). Conta cada gravação de linha que confere se a faixa cruza a de outra organização, com resposta sim ou não. Acima disso, a gravação não é salva, e a tela da linha diz que a organização chegou ao limite do dia e que pode tentar de novo no dia seguinte. Mudar só o nome, o número ou o filtro de uma linha não confere e segue passando. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
+### Corrigido
+
+- **A conta da Anthropic sem crédito aparece como falta de crédito, e não como resposta inesperada** Quando a conta da Anthropic fica sem saldo, a API responde com um erro de pedido inválido, e só o texto da resposta diz que falta crédito. O DeskVoice lia apenas o tipo do erro e mostrava "resposta inesperada", na linha do tempo da ligação e no teste da chave. Agora essa resposta aparece como falta de crédito, com a orientação de adicionar crédito no site do provedor. Do texto do provedor, só essa frase é procurada, e ele continua sem ser guardado. Crédito: @melgarafael.
+- **A linha da Twilio consegue ligar para fora** Numa linha por IP com endereço de saída, a forma usada com a Twilio Elastic SIP Trunking, a ligação de saída era recusada na hora: o DeskVoice discava o número sem o `+`, e a Twilio responde a esse formato com o erro 32101. A ligação ficava como falha, e a causa registrada era "Interworking, unspecified". Agora a linha com endereço de saída disca o número com `+`. As outras linhas continuam discando sem ele, como antes, porque há operadoras que só aceitam os dígitos. Nada a fazer em instalações existentes. Crédito: @edgariamaguti.
+- **A voz da ElevenLabs escolhida no bloco Pipeline com outro motor avisa que só fala com o Pipeline** Na tela do agente, com o campo Motor fora do Pipeline, a voz marcada no bloco Pipeline sumia depois do salvar, e a tela não dizia nada. Agora, junto da voz marcada, um aviso diz que ela só fala numa ligação com o Pipeline no campo Motor, qual é o motor de agora, e que o salvar não grava essa escolha. O botão "Usar o Pipeline neste agente" troca o campo Motor para o Pipeline sem salvar: quem grava é o Salvar, como antes. Depois de salvar com outro motor, a voz continua marcada na tela, e a tela continua dizendo que há mudança não salva. Nada muda nos agentes gravados nem nas ligações. Crédito: @melgarafael.
+
 ## [0.58.0] - 2026-12-01
 
 ### Adicionado

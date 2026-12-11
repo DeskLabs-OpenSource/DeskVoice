@@ -9,7 +9,7 @@ import { openTestDbs } from "../../../packages/core/test/helpers";
 import { notificationsOf, putSetting, tasksOf } from "../../../packages/tools/test/helpers";
 import { startCallSession, TRANSFER_RETURN_GREETINGS } from "./call-session";
 import { approvalsOf, callOf, createAgent, createCall, createOrganization, eventsOf, kindsOf, ledgerOf, manualEngine, manualTransport, sessionHarness, type AgentOptions, type ManualEngine, type ManualTransport, type SessionHarness } from "./testing/db";
-import { AFTER_CLOSE_MS, AFTER_WORDS_MS, WITHOUT_WORDS_MS } from "./silence-guard";
+import { AFTER_CLOSE_MS, AFTER_WORDS_MS, WHILE_SPEAKING_MS, WITHOUT_WORDS_MS } from "./silence-guard";
 import { waitFor } from "./testing/helpers";
 import type { TransferOptions, TransferOutcome } from "./transport";
 
@@ -289,7 +289,7 @@ describe("transferência com volta para o agente", { timeout: 120_000 }, () => {
     // A sessão que fechou ainda manda sinal de fala (o provedor não parou de uma vez).
     manual.emitOn(0, "callerActivity", { words: true });
     manual.emitOn(0, "callerActivity", { words: false });
-    for (const delay of [AFTER_WORDS_MS, WITHOUT_WORDS_MS, AFTER_CLOSE_MS]) {
+    for (const delay of [AFTER_WORDS_MS, WITHOUT_WORDS_MS, WHILE_SPEAKING_MS, AFTER_CLOSE_MS]) {
       h.clock.advance(delay);
       expect(h.timers.fire(delay), `${delay}`).toBe(0);
     }

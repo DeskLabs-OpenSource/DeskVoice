@@ -156,7 +156,13 @@ export async function runTool(tool: Tool, rawArgs: unknown, ctx: ToolContext): P
   }
 
   // Quem respondeu de fora e quanto demorou: só da ferramenta que declara `server`, e só se ela rodou.
-  const remote = tool.server === undefined ? {} : { server: tool.server, ...(startedAt !== undefined && { durationMs: Math.round(performance.now() - startedAt) }) };
+  // `durationMs` é o tempo total da chamada, com a espera da aprovação, como sempre foi gravado.
+  // `serverMs` só existe quando o servidor respondeu, medido por quem fala com ele: é ele que a linha
+  // do tempo mostra. Aprovação negada, teto, prazo estourado e erro antes da resposta ficam sem ele.
+  const remote =
+    tool.server === undefined
+      ? {}
+      : { server: tool.server, ...(startedAt !== undefined && { durationMs: Math.round(performance.now() - startedAt) }), ...(result.serverMs !== undefined && { serverMs: result.serverMs }) };
   try {
     await recordEvent(
       ctx.q,

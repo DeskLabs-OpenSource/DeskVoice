@@ -19,8 +19,8 @@
  *   - https://platform.claude.com/docs/en/api/errors  (401 `authentication_error`, 402 `billing_error`,
  *     403 `permission_error`, 404 `not_found_error`, 429 `rate_limit_error`, que também é teto de gasto do
  *     nível, 500 `api_error`, 504 `timeout_error`, 529 `overloaded_error`. O teto de gasto definido pela
- *     organização volta como 400 e só o texto diz isso: aqui fica `unexpected_response`, porque o texto
- *     do provedor nunca é lido)
+ *     organização volta como 400 e só o texto diz isso: aqui fica `unexpected_response`. A conta sem saldo
+ *     também volta como 400 `invalid_request_error`, e essa frase é a única lida do texto: vira `no_credit`)
  *   - https://platform.claude.com/docs/en/about-claude/pricing  (preços, tabela "Model pricing")
  *   - https://platform.claude.com/docs/en/build-with-claude/streaming  (conferida em 2026-11-17, para `chat`:
  *     `message_start` com a `Message` e o `usage` dela; os blocos com `content_block_start`, `content_block_delta`
@@ -59,7 +59,7 @@ import type { Usage } from "../types";
 const API_URL = "https://api.anthropic.com/v1";
 const ANTHROPIC_VERSION = "2026-10-21";
 const PRICING_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing";
-const PRICING_CHECKED_ON = "2026-11-16";
+const PRICING_CHECKED_ON = "2026-12-11";
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 20;
 /** O teto de saída do pedido: o raciocínio também conta aqui. O JSON da análise é pequeno. */
@@ -75,15 +75,16 @@ const price = (input: number, cachedInput: number, output: number): BrainPrice =
 
 /**
  * Preço por modelo, em centavos por milhão de tokens (entrada, leitura de cache, saída), lido em
- * 2026-11-16 na tabela "Model pricing". É dado de preço, não a lista de modelos: nunca faz um modelo
+ * 2026-12-11 na tabela "Model pricing". É dado de preço, não a lista de modelos: nunca faz um modelo
  * aparecer nem sumir. Modelo que a API lista e esta tabela não tem aparece sem preço.
  *
  * Todo modelo tem preço de escrita em cache, que o `BrainPrice` não tem. Aqui ele não pesa: o pedido não
  * manda `cache_control`, e sem isso o Messages API não escreve cache. Se uma resposta trouxer escrita em
  * cache, o consumo volta vazio, e quem chama trata como custo desconhecido (`usageOf`).
  *
- * Ficaram de fora, de propósito: o Claude Haiku 5.5, que muda de preço acima de 100 mil tokens de
- * entrada; o Opus 4.1, o Opus 4 e o Sonnet 4, que estão aposentados na API da Anthropic. Preço do pedido
+ * O Claude Haiku 5.5 tem aqui o preço da faixa até 100 mil tokens de prompt; acima disso o consumo volta
+ * vazio (`usageOf`). Ficaram de fora, de propósito, o Opus 4.1, o Opus 4 e o Sonnet 4, que estão
+ * aposentados na API da Anthropic. Preço do pedido
  * com `inference_geo: "us"` é 1,1 vez este; o pedido não manda o campo, e vale o preço da tabela.
  */
 const PRICES = new Map<string, BrainPrice>([
@@ -103,8 +104,16 @@ const PRICES = new Map<string, BrainPrice>([
   ["claude-sonnet-5", price(200, 20, 1000)],
   ["claude-sonnet-4-6", price(300, 30, 1500)],
   ["claude-sonnet-4-5-20250929", price(300, 30, 1500)],
+  ["claude-haiku-5-5", price(10, 1, 50)],
   ["claude-haiku-4-5-20251001", price(100, 10, 500)],
 ]);
+
+/**
+ * O limite do prompt da faixa de preço da tabela, só nos modelos que mudam de preço acima dele ("Long
+ * context pricing": o prompt conta a entrada, a leitura e a escrita em cache, e o pedido acima do limite
+ * paga o preço mais alto inteiro).
+ */
+const PROMPT_TIER_LIMIT = new Map<string, number>([["claude-haiku-5-5", 100_000]]);
 
 /** O preço do modelo pela tabela, só com o id exato. */
 export const priceOf = (id: string): BrainPrice | undefined => PRICES.get(id);
@@ -171,20 +180,33 @@ const messageUsage = z.object({
 });
 
 /**
- * O consumo de `/v1/messages`. A escrita em cache tem preço próprio, que o `BrainPrice` não tem: se ela
- * aparecer, o consumo volta vazio, e o custo é desconhecido, nunca menor que o cobrado.
+ * O consumo de `/v1/messages` do `model` (id exato, como no `priceOf`). A escrita em cache tem preço
+ * próprio, que o `BrainPrice` não tem: se ela aparecer, o consumo volta vazio, e o custo é desconhecido,
+ * nunca menor que o cobrado. Pela mesma regra, no modelo com limite de faixa (`PROMPT_TIER_LIMIT`), o
+ * prompt maior que o limite (entrada + leitura de cache + escrita em cache) também volta vazio: a tabela
+ * só tem o preço da faixa de baixo.
  */
-export function usageOf(body: unknown): Usage {
+export function usageOf(body: unknown, model: string): Usage {
   const usage = messageUsage.safeParse(body).data?.usage;
   if (!usage || (usage.cache_creation_input_tokens ?? 0) > 0) return {};
+  const limit = PROMPT_TIER_LIMIT.get(model);
+  const prompt = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+  if (limit !== undefined && prompt > limit) return {};
   return { inputTokens: usage.input_tokens, cachedInputTokens: usage.cache_read_input_tokens ?? 0, outputTokens: usage.output_tokens };
 }
 
-const providerError = z.object({ error: z.object({ type: z.string().nullish() }) });
+const providerError = z.object({ error: z.object({ type: z.string().nullish(), message: z.string().nullish() }) });
 
-/** O código do erro, lido do tipo; o texto (`error.message`) nunca é lido. */
+// Medido em 01/12/2026 numa conta sem saldo: a API respondeu 400 `invalid_request_error` com "Your credit
+// balance is too low to access the Anthropic API", e não o 402 `billing_error` da documentação. Só esta
+// frase é procurada no texto, que não é guardado nem repassado.
+const NO_CREDIT_TEXT = /credit balance is too low/i;
+
+/** O código do erro, lido do tipo; do texto (`error.message`), só a frase do saldo sem crédito. */
 const failureOf = (status: number, body: unknown): BrainFailure => {
-  if (providerError.safeParse(body).data?.error.type === "billing_error") return "no_credit";
+  const error = providerError.safeParse(body).data?.error;
+  if (error?.type === "billing_error") return "no_credit";
+  if (status === 400 && error?.type === "invalid_request_error" && NO_CREDIT_TEXT.test(error.message ?? "")) return "no_credit";
   return brainFailureByStatus(status);
 };
 
@@ -333,6 +355,10 @@ function messagesFormat(apiKey: string, request: BrainChatRequest): ChatFormat {
             const start = startEvent.safeParse(json);
             if (!start.success) return BAD;
             startUsage = start.data.message.usage ?? {};
+            // A entrada já é conhecida: o corte daqui em diante a usa, e só a saída fica estimada (#746).
+            // Com escrita em cache ou acima da faixa, `usageOf` não dá preço, e a estimativa por byte fica.
+            const { inputTokens, cachedInputTokens } = usageOf({ usage: { output_tokens: 0, ...startUsage } }, request.model);
+            if (inputTokens !== undefined) sink.input?.({ inputTokens, ...(cachedInputTokens ? { cachedInputTokens } : {}) });
             return "more";
           }
           case "content_block_start": {
@@ -383,7 +409,7 @@ function messagesFormat(apiKey: string, request: BrainChatRequest): ChatFormat {
             if (usage) {
               const merged = { ...startUsage, ...usage };
               // Declarado só com a entrada e a saída conhecidas; a saída é o último valor, nunca a soma.
-              if (typeof merged.input_tokens === "number" && typeof merged.output_tokens === "number") sink.declare(usageOf({ usage: merged }));
+              if (typeof merged.input_tokens === "number" && typeof merged.output_tokens === "number") sink.declare(usageOf({ usage: merged }, request.model));
             }
             return "more";
           }
@@ -456,7 +482,7 @@ const brain: Brain = {
       return { ok: false, failure, status: response.status, model, usage: {} };
     }
     // Um 200 fora da forma também foi cobrado: o consumo volta sempre.
-    const usage = usageOf(response.body);
+    const usage = usageOf(response.body, model);
     const parsed = messageBody.safeParse(response.body).data;
     // Cortado pelo teto (`max_tokens`) ou recusado (`refusal`), o texto não é o JSON inteiro.
     const finished = parsed?.stop_reason === "end_turn" || parsed?.stop_reason === "stop_sequence";

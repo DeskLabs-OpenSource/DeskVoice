@@ -18,6 +18,7 @@ import { useCanConfigure } from "../../../../ui/me";
 import type { Agent, Setting } from "../../../../ui/types";
 import { URL_PREFIX, put } from "../setting-api";
 import { agentsLosing, newHookNames } from "./agents-losing";
+import { McpServerTokens } from "./mcp-server-tokens";
 import { McpServers } from "./mcp-servers";
 
 interface Hook {
@@ -156,6 +157,8 @@ export default function IntegrationsSettings() {
       </Panel>
       {/* Os servidores MCP são só de quem administra: a leitura também, porque mostra destino e uso. */}
       {canConfigure ? <McpServers /> : null}
+      {/* O DeskVoice como servidor MCP: a lista de tokens também é só de quem administra, como a rota. */}
+      {canConfigure ? <McpServerTokens /> : null}
     </div>
   );
 }

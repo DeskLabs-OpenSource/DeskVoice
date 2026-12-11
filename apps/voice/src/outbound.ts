@@ -29,14 +29,14 @@ export async function startOutboundCall(deps: OutboundDeps, input: { organizatio
   const to = toE164(input.toE164);
   if (!to) return { code: "invalid_number", message: "The destination is not a valid phone number." };
 
-  type Line = { id: string; caller_id_e164: string | null };
+  type Line = { id: string; caller_id_e164: string | null; outbound_host: string | null };
   const prepared = await withOrg(db, input.organizationId, async (q): Promise<{ callId: string; trunk: Line } | { code: string; message: string }> => {
     const agent = await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [input.agentId]);
     if (!agent) return { code: "agent_not_found", message: "This agent does not exist in this organization." };
     if (!agent.enabled) return { code: "agent_disabled", message: "This agent is turned off." };
     // A linha de saída é a do número do agente; sem número, a única linha da organização.
     const trunks = await q.many<Line>(
-      `select t.id, t.caller_id_e164 from trunks t
+      `select t.id, t.caller_id_e164, t.outbound_host from trunks t
         where exists (select 1 from phone_numbers p where p.trunk_id = t.id and p.agent_id = $1)
            or not exists (select 1 from phone_numbers p where p.agent_id = $1)
         order by t.id limit 2`,
@@ -66,7 +66,8 @@ export async function startOutboundCall(deps: OutboundDeps, input: { organizatio
   deps.calls.expect({ callId, channelId: callId, organizationId: input.organizationId, agentId: input.agentId, trunkId: trunk.id });
   try {
     await ari.originate({
-      endpoint: dialString(to, trunk.id),
+      // A linha com endereço de saída (a da Twilio) disca o E.164 com `+` (#675).
+      endpoint: dialString(to, trunk.id, { keepPlus: Boolean(trunk.outbound_host?.trim()) }),
       context: "deskvoice-audio",
       extension: "s",
       channelId: callId,

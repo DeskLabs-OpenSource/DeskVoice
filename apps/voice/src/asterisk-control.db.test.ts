@@ -30,7 +30,7 @@ import {
   type FakeAri,
 } from "./testing/db";
 import { waitFor } from "./testing/helpers";
-import { applyTrunks, BLOCK_TOO_WIDE_REASON, checkTrunks, extraNameReason, refreshAllowed, type ResolveName, type TrunksDeps } from "./trunks";
+import { applyTrunks, BLOCK_TOO_WIDE_REASON, checkTrunks, EMPTY_ALLOWED, extraNameReason, ONLY_EXTRAS, refreshAllowed, type ResolveName, type TrunksDeps } from "./trunks";
 import { createSimulatedEngine } from "@deskvoice/voice-engine";
 
 const { app, owner } = openTestDbs();
@@ -495,7 +495,7 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     expect(permitsOf(await readFile(file, "utf8"), line)).toEqual(["203.0.113.63", "203.0.113.64", "198.51.100.61"]);
   });
 
-  it("nome que nunca resolveu, com extras: a linha sai SEM filtro e fica 'warn'; quando o nome resolve, o filtro liga com o nome e os extras", async () => {
+  it("nome que nunca resolveu, com extras (contrato 8): a linha aceita só os extras e fica 'warn'; quando o nome resolve, o nome entra junto", async () => {
     const organizationId = await createOrganization(app, "filter-extras-only");
     const name = `sip.${randomInt(1, 1_000_000)}.so-extras.example`;
     const line = await createTrunk(app, organizationId, { host: name, matchExtra: ["198.51.100.71"] });
@@ -505,16 +505,16 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     ari.loadsFile = file;
     const deps = () => trunksDeps(ari, file, fakeClock(), resolve);
     await applyTrunks(deps());
-    expect(aclOf(await readFile(file, "utf8"), line)).toEqual([]);
-    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringContaining("its filter stays off until the name") });
-    expect((await allowedRow(line))?.inbound_allowed).toEqual([]);
+    expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=198.51.100.71"]);
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringMatching(/^Until the name .* resolves, the exchange accepts this line's calls only from Extra addresses\./) });
+    expect((await allowedRow(line))?.inbound_allowed).toEqual(["198.51.100.71"]);
 
     resolve = async (asked) => (asked === name ? ["203.0.113.71"] : anyName(asked));
     await applyTrunks(deps());
     expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.71", "permit=198.51.100.71"]);
   });
 
-  it("conjunto vazio de linha ativa: sem deny, e a linha fica 'warn'; o nome resolve, o deny e o permit entram e o aviso sai", async () => {
+  it("nome que nunca resolveu e sem extras (contrato 8): só o deny, e a linha fica 'warn'; o nome resolve, o permit entra e o aviso sai", async () => {
     const organizationId = await createOrganization(app, "filter-empty");
     const name = `sip.${randomInt(1, 1_000_000)}.nunca.example`;
     const line = await createTrunk(app, organizationId, { host: name });
@@ -526,8 +526,8 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     expect(await applyTrunks(deps())).toMatchObject({ applied: true });
     const conf = await readFile(file, "utf8");
     expect(conf).toContain(`[trunk-${line}]\ntype=endpoint`);
-    expect(aclOf(conf, line)).toEqual([]);
-    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringContaining("its filter stays off until the name") });
+    expect(aclOf(conf, line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0"]);
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: expect.stringMatching(/^The exchange refuses this line's calls until the name .* resolves\. Add the provider's addresses to Extra addresses\./) });
     expect(await allowedRow(line)).toEqual({ inbound_allowed: [], inbound_resolved_at: null });
 
     resolve = async (asked) => (asked === name ? ["203.0.113.51"] : anyName(asked));
@@ -536,57 +536,163 @@ describe("o filtro de entrada por linha (R14, fatia 2)", { timeout: 120_000 }, (
     expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
   });
 
-  it("filtro desligado na linha (contrato 11): o conjunto é calculado e gravado para a tela, mas o endpoint sai sem deny e a linha não fica 'warn'; ligado, o filtro entra", async () => {
-    const organizationId = await createOrganization(app, "filter-switched-off");
-    const name = `sip.${randomInt(1, 1_000_000)}.desligado.example`;
+  it("o filtro vale para toda linha (contrato 11): a coluna `inbound_filter` desligada não tira o deny, nem na linha por registro nem na que passa a IP", async () => {
+    const organizationId = await createOrganization(app, "filter-column-off");
+    const name = `sip.${randomInt(1, 1_000_000)}.coluna.example`;
     const line = await createTrunk(app, organizationId, { host: name, matchExtra: ["198.51.100.71"] });
+    // A coluna ainda existe: quem voltou a uma versão anterior pode tê-la desligado. Ela não é lida.
     await withSystem(app, (q) => q.exec("update trunks set inbound_filter = false where id = $1", [line]));
     const resolve: ResolveName = async (asked) => (asked === name ? ["203.0.113.71"] : anyName(asked));
     const ari = fakeAri();
-    const file = path.join(scratch, "filter-switched-off", "pjsip_trunks.conf");
+    const file = path.join(scratch, "filter-column-off", "pjsip_trunks.conf");
     ari.loadsFile = file;
     const deps = () => trunksDeps(ari, file, fakeClock(), resolve);
     expect(await applyTrunks(deps())).toMatchObject({ applied: true });
-    const conf = await readFile(file, "utf8");
-    expect(conf).toContain(`[trunk-${line}]\ntype=endpoint`);
-    expect(aclOf(conf, line)).toEqual([]);
+    expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.71", "permit=198.51.100.71"]);
     expect((await allowedRow(line))?.inbound_allowed).toEqual(["203.0.113.71", "198.51.100.71"]);
     expect((await trunkRow(line))?.status).not.toBe("warn");
 
-    await withSystem(app, (q) => q.exec("update trunks set inbound_filter = true where id = $1", [line]));
-    expect(await applyTrunks(deps())).toMatchObject({ applied: true });
-    expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", "permit=203.0.113.71", "permit=198.51.100.71"]);
-  });
-
-  it("a linha por registro com o filtro desligado que passa a IP filtra na hora: o filtro efetivo ignora a coluna (contrato 11)", async () => {
-    const organizationId = await createOrganization(app, "filter-off-to-ip");
-    const name = `sip.${randomInt(1, 1_000_000)}.vira-ip.example`;
-    const line = await createTrunk(app, organizationId, { host: name });
-    await withSystem(app, (q) => q.exec("update trunks set inbound_filter = false where id = $1", [line]));
-    const ari = fakeAri();
-    const file = path.join(scratch, "filter-off-to-ip", "pjsip_trunks.conf");
-    ari.loadsFile = file;
-    const deps = () => trunksDeps(ari, file, fakeClock(), async (asked) => (asked === name ? ["203.0.113.73"] : anyName(asked)));
-    expect(await applyTrunks(deps())).toMatchObject({ applied: true });
-    expect(aclOf(await readFile(file, "utf8"), line)).toEqual([]);
-
-    // A troca de modo como o painel grava: zera o conjunto e NÃO mexe em `inbound_filter`. Endereço
+    // A troca de modo como o painel grava: zera o conjunto e não mexe em `inbound_filter`. Endereço
     // sorteado, para não cair no grupo de outra linha deste banco.
     const ip = `100.${randomInt(65, 128)}.${randomInt(0, 256)}.${randomInt(1, 255)}`;
     await withSystem(app, (q) =>
-      q.exec("update trunks set auth_mode = 'ip', host = $2, username = null, secret_enc = null, inbound_allowed = '{}', inbound_from_name = '{}', inbound_resolved_at = null where id = $1", [line, ip]),
+      q.exec("update trunks set auth_mode = 'ip', host = $2, username = null, secret_enc = null, match_extra = '{}', inbound_allowed = '{}', inbound_from_name = '{}', inbound_resolved_at = null where id = $1", [line, ip]),
     );
-    expect((await withSystem(app, (q) => q.one<{ inbound_filter: boolean }>("select inbound_filter from trunks where id = $1", [line])))?.inbound_filter).toBe(false);
     expect(await applyTrunks(deps())).toMatchObject({ applied: true });
     expect(aclOf(await readFile(file, "utf8"), line)).toEqual(["deny=0.0.0.0/0.0.0.0", "deny=::/0", `permit=${ip}`]);
+  });
+
+  it("o aviso do conjunto vazio gravado pela versão anterior sai quando o nome resolve", async () => {
+    const organizationId = await createOrganization(app, "filter-previous-warning");
+    const name = `sip.${randomInt(1, 1_000_000)}.aviso-antigo.example`;
+    const line = await createTrunk(app, organizationId, { host: name });
+    await withSystem(app, (q) =>
+      q.exec("update trunks set status = 'warn', last_error = $2 where id = $1", [line, "The telephony server does not know yet which addresses this line receives calls from; its filter stays off until the name resolves."]),
+    );
+    const ari = fakeAri();
+    const file = path.join(scratch, "filter-previous-warning", "pjsip_trunks.conf");
+    ari.loadsFile = file;
+    expect(await applyTrunks(trunksDeps(ari, file, fakeClock(), async (asked) => (asked === name ? ["203.0.113.74"] : anyName(asked))))).toMatchObject({ applied: true });
+    expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
+  });
+});
+
+describe("o aviso do conjunto em coluna própria (#737)", { timeout: 120_000 }, () => {
+  const warningOf = async (id: string): Promise<string | null | undefined> =>
+    (await withSystem(app, (q) => q.one<{ inbound_warning: string | null }>("select inbound_warning from trunks where id = $1", [id])))?.inbound_warning;
+  const dnsDown: ResolveName = async (name) => {
+    throw Object.assign(new Error(`queryA ENOTFOUND ${name}`), { code: "ENOTFOUND" });
+  };
+  /** Uma linha por registro cujo nome não resolve, aplicada como na partida da voz (o Asterisk a lista como "unknown"). */
+  async function scene(label: string, matchExtra: string[] = []) {
+    const organizationId = await createOrganization(app, label);
+    const name = `sip.${randomInt(1, 1_000_000)}.${label}.example`;
+    const line = await createTrunk(app, organizationId, { host: name, matchExtra });
+    let answer: ResolveName = async (asked) => (asked === name ? dnsDown(asked) : anyName(asked));
+    const ari = fakeAri();
+    const file = path.join(scratch, label, "pjsip_trunks.conf");
+    ari.loadsFile = file;
+    const deps = trunksDeps(ari, file, fakeClock(), (asked) => answer(asked));
+    /** A conferência de saúde com o provedor da linha no estado pedido; `undefined` volta ao Asterisk que lê o arquivo. */
+    const check = async (state?: "online" | "offline") => {
+      ari.loadsFile = state === undefined ? file : undefined;
+      ari.endpoints = state === undefined ? [] : [{ resource: `trunk-${line}`, state }];
+      const health = (await checkTrunks(deps)).find((trunk) => trunk.id === line);
+      ari.loadsFile = file;
+      return health;
+    };
+    return { line, name, ari, deps, check, resolves: (addresses: string[]) => void (answer = async (asked) => (asked === name ? addresses : anyName(asked))) };
+  }
+
+  it("T1: recarga, depois 'não conferida', depois o provedor responde: a linha volta a 'warn' com o aviso, nunca 'ok'", async () => {
+    const { line, deps, check } = await scene("aviso-sem-extras");
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    const warning = await warningOf(line);
+    expect(warning?.startsWith(EMPTY_ALLOWED)).toBe(true);
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: warning });
+
+    // Logo depois da recarga, o Asterisk ainda não conferiu o provedor: a saúde diz isso, e o aviso fica.
+    expect(await check()).toMatchObject({ status: "warn", detail: expect.stringContaining("has not been checked yet") });
+    expect(await warningOf(line)).toBe(warning);
+    // O provedor responde: a linha segue pedindo atenção, com o aviso.
+    expect(await check("online")).toEqual({ id: line, status: "warn", detail: warning });
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: warning });
+    expect(await warningOf(line)).toBe(warning);
+
+    // Reiniciar a voz (aplicar de novo) e conferir de novo dá o mesmo.
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    expect(await check()).toMatchObject({ status: "warn" });
+    expect(await check("online")).toEqual({ id: line, status: "warn", detail: warning });
+    expect(await warningOf(line)).toBe(warning);
+  });
+
+  it("T2: com extras, o provedor cai e volta: a linha 'fail' mantém o aviso, e volta a 'warn' com ele", async () => {
+    const { line, deps, check } = await scene("aviso-com-extras", ["198.51.100.91"]);
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    const warning = await warningOf(line);
+    expect(warning?.startsWith(ONLY_EXTRAS)).toBe(true);
+
+    expect(await check("offline")).toMatchObject({ status: "fail", detail: expect.stringContaining("does not answer") });
+    expect(await trunkRow(line)).toMatchObject({ status: "fail", last_error: expect.stringContaining("does not answer") });
+    expect(await warningOf(line)).toBe(warning);
+    expect(await check("online")).toEqual({ id: line, status: "warn", detail: warning });
+    expect(await trunkRow(line)).toMatchObject({ status: "warn", last_error: warning });
+  });
+
+  it("T3: o nome passa a resolver: o relógio tira o aviso sem ninguém mexer, e a linha que responde fica 'ok'", async () => {
+    const { line, deps, check, resolves } = await scene("aviso-resolve");
+    await applyTrunks(deps);
+    expect(await check("online")).toMatchObject({ status: "warn" });
+    expect(await warningOf(line)).not.toBeNull();
+    // A última conferência deixou a saúde em "ainda não conferida": o aviso segue só na coluna.
+    expect(await check()).toMatchObject({ status: "warn", detail: expect.stringContaining("has not been checked yet") });
+
+    resolves(["203.0.113.93"]);
+    expect(await refreshAllowed(deps)).toBe(true);
+    expect(await warningOf(line)).toBeNull();
+    expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
+    expect(await check("online")).toEqual({ id: line, status: "ok", detail: "The provider answers." });
+  });
+
+  it("o aviso do destino antigo não volta: o nome antigo falha enquanto a tela troca o host, e a coluna fica vazia", async () => {
+    const organizationId = await createOrganization(app, "aviso-destino-antigo");
+    const name = `sip.${randomInt(1, 1_000_000)}.aviso-antigo.example`;
+    const line = await createTrunk(app, organizationId, { host: name });
+    const ari = fakeAri();
+    const file = path.join(scratch, "aviso-destino-antigo", "pjsip_trunks.conf");
+    ari.loadsFile = file;
+    // O nome antigo não resolve, e no meio a tela troca o host (e zera as colunas, como faz o painel).
+    const resolve: ResolveName = async (asked) => {
+      if (asked !== name) return anyName(asked);
+      await withSystem(app, (q) => q.exec("update trunks set host = $2, inbound_from_name = '{}', inbound_from_name_seen = '{}', inbound_allowed = '{}', inbound_resolved_at = null, inbound_warning = null where id = $1", [line, `novo.${name}`]));
+      return dnsDown(asked);
+    };
+    await applyTrunks(trunksDeps(ari, file, fakeClock(), resolve));
+    expect(await warningOf(line)).toBeNull();
+  });
+
+  it("T4: o aviso gravado só em last_error (de quem atualiza, sem a coluna) sai quando o nome resolve", async () => {
+    const { line, name, deps, resolves } = await scene("aviso-so-no-last-error");
+    const old = `${EMPTY_ALLOWED} ${name} resolves. Add the provider's addresses to Extra addresses.`;
+    await withSystem(app, (q) => q.exec("update trunks set status = 'warn', last_error = $2, inbound_warning = null where id = $1", [line, old]));
+    resolves(["203.0.113.94"]);
+    expect(await applyTrunks(deps)).toMatchObject({ applied: true });
+    expect(await trunkRow(line)).toMatchObject({ status: "unverified", last_error: null });
+    expect(await warningOf(line)).toBeNull();
   });
 });
 
 describe("ligação de saída", { timeout: 120_000 }, () => {
-  async function scene(label: string, policy: "on" | "off") {
+  async function scene(label: string, policy: "on" | "off", line: { outboundHost?: string } = {}) {
     const organizationId = await createOrganization(app, label);
     const agentId = await createAgent(app, organizationId);
-    const trunkId = await createTrunk(app, organizationId, { callerId: "+553133334444" });
+    const trunkId = await createTrunk(
+      app,
+      organizationId,
+      line.outboundHost === undefined
+        ? { callerId: "+553133334444" }
+        : { callerId: "+553133334444", authMode: "ip", host: "54.172.60.0/30", username: null, password: null, outboundHost: line.outboundHost },
+    );
     await createPhoneNumber(app, organizationId, trunkId, "+553133334444", agentId);
     if (policy === "on") await withSystem(app, (q) => q.exec("insert into outbound_policy (organization_id, enabled, window_start, window_end) values ($1, true, '00:00', '23:59')", [organizationId]));
     const ari = fakeAri();
@@ -620,6 +726,13 @@ describe("ligação de saída", { timeout: 120_000 }, () => {
       { endpoint: `PJSIP/5531999998888@trunk-${trunkId}`, context: "deskvoice-audio", extension: "s", channelId: callId, callerId: "+553133334444", variables: { AUDIOSOCKET_UUID: callId } },
     ]);
     expect(expected).toEqual([{ callId, channelId: callId, organizationId, agentId, trunkId }]);
+  });
+
+  it("linha com endereço de saída (Twilio): o número vai com o + do E.164, que a Twilio exige (#675)", async () => {
+    const { organizationId, trunkId, ari, dial } = await scene("outbound-plus", "on", { outboundHost: "conta.pstn.twilio.example" });
+    await dial("+5541999990000");
+    const callId = (await callsOf(app, organizationId))[0]?.id ?? "";
+    expect(ari.originated).toEqual([expect.objectContaining({ endpoint: `PJSIP/+5541999990000@trunk-${trunkId}`, channelId: callId })]);
   });
 
   // Corrida: sem a trava na política, as duas transações contam zero e as duas ligam.

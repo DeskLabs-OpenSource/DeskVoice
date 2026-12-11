@@ -98,7 +98,9 @@ export interface BrainChatEvents {
    * O consumo do pedido. Todo pedido que saiu emite **exatamente um**, antes de `done` ou `error`, ou
    * depois de `cancel`. `estimated: false` quando o provedor declarou; `true` quando não declarou
    * (corte, prazo, `cancel`, provedor que não manda), pela regra do Jev: um token por byte UTF-8 de
-   * `messages` + `tools` enviados na entrada, e do texto + `args` recebidos na saída. Resposta de erro
+   * `messages` + `tools` enviados na entrada, e do texto + `args` recebidos na saída. A entrada que o
+   * provedor já declarou antes do corte (a Anthropic, no `message_start`) vale no lugar da contagem por
+   * byte; a linha segue estimada, pela saída. Resposta de erro
    * HTTP (fora de 2xx) é recusa e vem com `{}` e `false`, como no Jev. Pedido que nem saiu (a rede
    * recusou a conexão) não tem `usage`.
    *

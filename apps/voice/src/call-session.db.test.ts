@@ -41,7 +41,7 @@ import {
 } from "./testing/db";
 import { waitFor } from "./testing/helpers";
 import { IDLE_ASK, IDLE_ASK_AGAIN, IDLE_END_MS, IDLE_FAREWELL, IDLE_FIRST_MS, IDLE_SECOND_MS } from "./caller-idle";
-import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WITHOUT_WORDS_MS } from "./silence-guard";
+import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WHILE_SPEAKING_MS, WITHOUT_WORDS_MS } from "./silence-guard";
 import { failureTone } from "./transport";
 
 const { app, owner } = openTestDbs();
@@ -628,9 +628,9 @@ describe("guarda contra o silêncio (antipadrão 15)", { timeout: 120_000 }, () 
 
     // O agente responde: a guarda desarma e nada mais acontece.
     manual.emit("callerActivity", { words: false });
-    expect(harness.timers.held()).toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
     manual.emit("audio", Buffer.alloc(320));
-    expect(harness.timers.held()).not.toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).not.toContain(WHILE_SPEAKING_MS);
 
     // Este `callerActivity` cai dentro da janela do áudio de 20 ms logo acima, então a guarda não
     // arma: estas linhas conferem só que desligar encerra a sessão sem prazo pendurado e sem fechar
@@ -641,6 +641,51 @@ describe("guarda contra o silêncio (antipadrão 15)", { timeout: 120_000 }, () 
     expect(await session.done).toMatchObject({ status: "completed", endReason: "caller_hangup" });
     expect(harness.timers.held()).toEqual([]);
     expect(manual.callerTurnsClosed).toBe(1);
+  });
+});
+
+describe("guarda contra o silêncio: o fim da fala visto pelo VAD (DESA-586)", { timeout: 120_000 }, () => {
+  it("T7, a ligação passa o fim da fala do VAD à guarda: fecha 2,5 s depois dele, e o fim por transcrição não muda nada", async () => {
+    const manual = manualEngine({ keyless: true });
+    const { callId, transport, start, harness } = await scene("silence-guard-vad-stopped", { engine: "manual" }, manual);
+    const session = start();
+    await waitFor(async () => (await kindsOf(app, callId)).includes("call_answered"), "the call to be answered");
+
+    // Fala longa, sem texto: o teto do ruído arma; aos 10 s o VAD vê o fim da fala.
+    manual.emit("callerActivity", { words: false });
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
+    harness.clock.advance(10_000);
+    manual.emit("callerTurnEnded", { source: "vad" });
+    expect(harness.timers.held()).not.toContain(WHILE_SPEAKING_MS);
+    expect(harness.timers.held()).toContain(AFTER_WORDS_MS);
+    harness.clock.advance(AFTER_WORDS_MS);
+    expect(harness.timers.fire(AFTER_WORDS_MS)).toBe(1);
+    expect(manual.callerTurnsClosed).toBe(1);
+    await waitFor(async () => (await kindsOf(app, callId)).includes("caller_unanswered"), "the guard event");
+    // O agente responde: a guarda desarma.
+    manual.emit("audio", Buffer.alloc(320));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // O mesmo turno com o fim por transcrição (Gemini): o teto segue armado e fecha aos 20 s.
+    harness.clock.advance(1000);
+    manual.emit("callerActivity", { words: false });
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
+    harness.clock.advance(10_000);
+    manual.emit("callerTurnEnded", { source: "transcript" });
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
+    expect(harness.timers.held()).not.toContain(AFTER_WORDS_MS);
+    harness.clock.advance(WHILE_SPEAKING_MS - 10_000);
+    expect(harness.timers.fire(WHILE_SPEAKING_MS)).toBe(1);
+    expect(manual.callerTurnsClosed).toBe(2);
+    await waitFor(async () => (await kindsOf(app, callId)).filter((kind) => kind === "caller_unanswered").length === 2, "the second guard event");
+    const guardEvents = (await eventsOf(app, callId)).filter((event) => event.kind === "caller_unanswered");
+    expect(guardEvents.map((event) => event.payload)).toEqual([
+      { action: "turn_closed", waitedMs: 10_000 + AFTER_WORDS_MS, words: false },
+      { action: "turn_closed", waitedMs: WHILE_SPEAKING_MS, words: false },
+    ]);
+
+    transport.callerHangup();
+    expect(await session.done).toMatchObject({ status: "completed", endReason: "caller_hangup" });
   });
 });
 
@@ -686,6 +731,7 @@ describe("guarda contra o silêncio: ferramenta e despedida", { timeout: 120_000
     manual.emit("callerActivity", { words: false });
     expect(harness.timers.held()).not.toContain(AFTER_WORDS_MS);
     expect(harness.timers.held()).not.toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).not.toContain(WHILE_SPEAKING_MS);
     expect(manual.callerTurnsClosed).toBe(0);
     expect(manual.said).toEqual([]);
 
@@ -866,7 +912,7 @@ describe("guarda contra o silêncio: a janela do áudio e o desligar", { timeout
     manual.emit("interrupted");
     manual.emit("callerActivity", { words: false });
     expect(transport.cleared).toBe(1);
-    expect(harness.timers.held()).toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
 
     transport.callerHangup();
     await session.done;
@@ -1261,7 +1307,7 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
   afterEach(() => fake.stop());
 
   /** O motor OpenAI de verdade, falando com o servidor falso. A chave não importa: o servidor é nosso. */
-  async function openaiCall(label: string) {
+  async function openaiCall(label: string, finishOpening = true) {
     fake = await startFakeProvider();
     const engine: VoiceEngine = {
       ...openaiRealtime,
@@ -1278,12 +1324,64 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
     await fake.waitFor((message) => message.type === "session.update");
     fake.send({ type: "session.updated", session: {} });
     await waitFor(async () => (await kindsOf(app, callId)).includes("call_answered"), "the call to be answered");
+    if (!finishOpening) return { callId, transport, session, harness };
     // A saudação: o servidor responde e termina, e a fila de falas do motor fica livre.
     await fake.waitFor((message) => message.type === "response.create");
     fake.send({ type: "response.created", response: {} });
     fake.send({ type: "response.done", response: {} });
     return { callId, transport, session, harness };
   }
+
+  it("o aviso da abertura não se interrompe: a fala por cima dele não descarta o áudio, e a de depois descarta (#743)", async () => {
+    const { callId, transport, session, harness } = await openaiCall("notice-unbroken-openai", false);
+    const turnDetection = (message: Record<string, unknown>) =>
+      (message.session as { audio: { input: { turn_detection: { interrupt_response: boolean } } } }).audio.input.turn_detection.interrupt_response;
+
+    // A abertura de entrada pede ao servidor que não corte, e só então pede a fala.
+    expect(turnDetection(await fake.waitFor((message) => message.type === "session.update"))).toBe(false);
+    await fake.waitFor((message) => message.type === "response.create");
+    fake.send({ type: "response.created", response: {} });
+    // 2 s do aviso chegam à ponte de uma vez (μ-law 8 kHz, um byte por amostra).
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(16_000, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 32_000, "the notice audio");
+    // Quem ligou fala por cima do aviso. O pedaço seguinte marca que o motor já tratou o sinal.
+    fake.send({ type: "input_audio_buffer.speech_started" });
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(160, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 32_320, "the rest of the notice");
+    expect(transport.cleared).toBe(0);
+    fake.send({ type: "response.done", response: {} });
+    expect(turnDetection(await fake.waitFor((message) => message.type === "session.update"))).toBe(true);
+
+    // O aviso acabou de tocar (2 020 ms): a fala por cima da próxima resposta volta a descartar.
+    harness.clock.advance(2_100);
+    fake.send({ type: "response.created", response: {} });
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(8_000, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 48_320, "the answer audio");
+    fake.send({ type: "input_audio_buffer.speech_started" });
+    await waitFor(() => transport.cleared === 1, "the interruption");
+
+    transport.callerHangup();
+    await session.done;
+    // Desligou depois do aviso: ele tocou inteiro, e a linha do tempo não diz que foi cortado.
+    expect(await kindsOf(app, callId)).not.toContain("recording_notice_cut");
+  });
+
+  it("quem desliga com o aviso tocando: a linha do tempo diz quanto da fala tocou (#743)", async () => {
+    const { callId, transport, session, harness } = await openaiCall("notice-cut-openai", false);
+    await fake.waitFor((message) => message.type === "response.create");
+    fake.send({ type: "response.created", response: {} });
+    // 2 s do aviso chegam à ponte de uma vez; quem ligou desliga 1,2 s depois.
+    fake.send({ type: "response.output_audio.delta", delta: Buffer.alloc(16_000, 0xff).toString("base64") });
+    await waitFor(() => transport.sentBytes === 32_000, "the notice audio");
+    harness.clock.advance(1_200);
+    transport.callerHangup();
+    await session.done;
+
+    const kinds = await kindsOf(app, callId);
+    expect(kinds.indexOf("recording_notice_cut")).toBeLessThan(kinds.indexOf("call_ended"));
+    const events = await eventsOf(app, callId);
+    expect(events.filter((event) => event.kind === "recording_notice_cut").map((event) => event.payload)).toEqual([{ heardMs: 1_200 }]);
+  });
 
   it("interrupção com o agente tocando: o sinal de fala que vem junto arma a guarda", async () => {
     const { transport, session, harness } = await openaiCall("silence-guard-openai-interrupt");
@@ -1295,7 +1393,7 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
     // inversa, a janela ainda aberta engoliria o sinal.
     fake.send({ type: "input_audio_buffer.speech_started" });
     await waitFor(() => transport.cleared === 1, "the interruption");
-    expect(harness.timers.held()).toContain(WITHOUT_WORDS_MS);
+    expect(harness.timers.held()).toContain(WHILE_SPEAKING_MS);
 
     transport.callerHangup();
     await session.done;
@@ -1319,19 +1417,19 @@ describe("guarda contra o silêncio com o motor OpenAI (servidor falso)", { time
   };
   /**
    * Um turno de barulho: o servidor vê o início da fala e nunca o fim (sem `speech_stopped`, sem item
-   * fechado). A guarda fecha a vez aos 8 s, e o motor age: manda o `commit` e pede a resposta.
+   * fechado). A guarda fecha a vez aos 20 s (`WHILE_SPEAKING_MS`), e o motor age: manda o `commit` e pede a resposta.
    * `stoppedAfter`: o servidor manda o `speech_stopped` depois do `commit` manual.
    */
   const noiseClosed = async (harness: SessionHarness, stoppedAfter: boolean): Promise<void> => {
     fake.send({ type: "input_audio_buffer.speech_started" });
-    await waitFor(() => harness.timers.held().includes(WITHOUT_WORDS_MS), "the guard to arm on the noise");
-    harness.clock.advance(WITHOUT_WORDS_MS);
-    expect(harness.timers.fire(WITHOUT_WORDS_MS)).toBe(1);
+    await waitFor(() => harness.timers.held().includes(WHILE_SPEAKING_MS), "the guard to arm on the noise");
+    harness.clock.advance(WHILE_SPEAKING_MS);
+    expect(harness.timers.fire(WHILE_SPEAKING_MS)).toBe(1);
     await fake.waitFor((message) => message.type === "input_audio_buffer.commit");
     if (stoppedAfter) fake.send({ type: "input_audio_buffer.speech_stopped" });
     harness.clock.advance(1000);
   };
-  const noiseUnanswered = [{ action: "turn_closed", waitedMs: WITHOUT_WORDS_MS, words: false }];
+  const noiseUnanswered = [{ action: "turn_closed", waitedMs: WHILE_SPEAKING_MS, words: false }];
 
   it("L3a: o servidor fecha o item e responde em 3000 ms: a guarda fecha a vez sem o motor agir, e o turno lento entra na conta", async () => {
     const { callId, transport, session, harness } = await openaiCall("latency-openai-slow");
@@ -1704,5 +1802,55 @@ describe("gravação a pedido de quem ligou", { timeout: 120_000 }, () => {
     expect(await kindsOf(app, silent.made.callId)).not.toContain("recording_paused");
     expect(await paradaDaChamada(silent.made.callId)).toEqual({ recording_paused_by: null, recording_pause_reason: null, recording_paused_at: null });
     await rm(silent.dir, { recursive: true, force: true });
+  });
+});
+
+describe("o eco do vocabulário na transcrição de quem ligou (DESA-588), com o motor OpenAI e o servidor falso", { timeout: 120_000 }, () => {
+  let fake: Awaited<ReturnType<typeof startFakeProvider>>;
+  afterEach(() => fake.stop());
+  const ECHO = "Names and terms that may appear: Helena, Clínica Aurélia, botox, Dra. Camila Duarte.";
+
+  it("o eco vira `transcript_discarded` com `{ reason, words }` e sem o texto; o custo da transcrição fica no extrato; o resumo e a análise não leem o eco", async () => {
+    fake = await startFakeProvider();
+    const engine: VoiceEngine = {
+      ...openaiRealtime,
+      keyless: true,
+      connect: (config) => openaiRealtime.connect(config, "sk-teste", { baseUrl: fake.url, model: "modelo-x" }),
+    };
+    const organizationId = await createOrganization(app, "transcript-echo-discarded");
+    const agentId = await createAgent(app, organizationId, { engine: engine.id, vocabulary: ["Helena", "Clínica Aurélia", "botox", "Dra. Camila Duarte"] });
+    await harness?.approvals.close();
+    harness = await sessionHarness(app, [engine]);
+    const callId = await createCall(app, organizationId, agentId, harness.clock.now(), "inbound");
+    const transport = manualTransport();
+    const session = startCallSession(harness.deps, { organizationId, callId, agentId, transport });
+    const update = await fake.waitFor((message) => message.type === "session.update");
+    expect(JSON.stringify(update)).toContain('"prompt":"Names and terms that may appear: Helena, Clínica Aurélia, botox, Dra. Camila Duarte."');
+    fake.send({ type: "session.updated", session: {} });
+    await waitFor(async () => (await kindsOf(app, callId)).includes("call_answered"), "the call to be answered");
+
+    const usage = { type: "tokens", total_tokens: 140, input_tokens: 120, output_tokens: 20 };
+    fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "i1", content_index: 0, transcript: ECHO, usage });
+    fake.send({ type: "conversation.item.input_audio_transcription.completed", item_id: "i2", content_index: 0, transcript: "Helena, botox?" });
+    await waitFor(async () => (await kindsOf(app, callId)).includes("transcript_user"), "the real caller turn");
+    transport.callerHangup();
+    await session.done;
+
+    const events = await eventsOf(app, callId);
+    expect(events.filter((event) => event.kind === "transcript_discarded").map((event) => event.payload)).toEqual([{ reason: "echoed_vocabulary", words: 13 }]);
+    expect(events.filter((event) => event.kind === "transcript_user").map((event) => event.payload)).toEqual([{ text: "Helena, botox?" }]);
+    // Nenhum evento da ligação guarda o texto ecoado: nem o descarte, nem outro.
+    expect(events.filter((event) => JSON.stringify(event.payload).includes("Names and terms"))).toEqual([]);
+
+    // O custo da transcrição do eco é real: a linha do modelo de transcrição está no extrato.
+    const lines = await withSystem(app, (q) => q.many<{ model: string | null; input_tokens: number; output_tokens: number }>("select model, input_tokens, output_tokens from usage_ledger where call_id = $1 and model is not null order by at", [callId]));
+    expect(lines).toContainEqual({ model: "gpt-4o-mini-transcribe", input_tokens: 120, output_tokens: 20 });
+
+    // O que o resumo e a análise leem (a mesma consulta de `summarize_call` e de `classify_call_outcome`): a fala real, sem o eco.
+    const read = await withSystem(app, (q) =>
+      q.many<{ kind: string; text: string | null }>("select kind, payload->>'text' as text from call_events where call_id = $1 and kind in ('transcript_user', 'transcript_agent', 'tool_called') order by id", [callId]),
+    );
+    expect(read.filter((row) => row.kind === "transcript_user")).toEqual([{ kind: "transcript_user", text: "Helena, botox?" }]);
+    expect(read.some((row) => row.text?.includes("Clínica Aurélia"))).toBe(false);
   });
 });

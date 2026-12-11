@@ -151,9 +151,9 @@ describe("aviso de faixa sobreposta", () => {
     // O formulário manda a linha inteira de volta: os mesmos endereços também não perguntam.
     expect((await call(patchTrunk, { method: "PATCH", cookie: s.personA.cookie, params: { id }, body: { name: "Outro", host: "203.0.113.5", authMode: "ip", matchExtra: [] } })).status).toBe(200);
     expect((await call(patchTrunk, { method: "PATCH", cookie: s.personB.cookie, params: { id: s.bTrunk }, body: { name: "Renomeada" } })).status).toBe(200);
-    // A rota do filtro de entrada não mexe em endereço: nunca pergunta.
+    // A rota do filtro de entrada não mexe em endereço: nunca pergunta (responde a linha, sem gravar).
     const reg = await s.create({ host: "203.0.113.6", authMode: "register", username: "conta100", password: "segredo", confirmOverlap: true });
-    const filter = await call(switchTrunkFilter, { method: "PATCH", cookie: s.personA.cookie, params: { id: (reg.data as { id: string }).id }, body: { enabled: false } });
+    const filter = await call(switchTrunkFilter, { method: "PATCH", cookie: s.personA.cookie, params: { id: (reg.data as { id: string }).id }, body: { enabled: true } });
     expect(filter.status).toBe(200);
   });
 

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./deskcomm-channel": "./src/connectors/deskcomm-channel.ts",
     "./mcp-client": "./src/mcp/client.ts",
+    "./mcp-oauth": "./src/mcp/oauth.ts",
     "./mcp-schema": "./src/mcp/schema.ts",
     "./mcp-servers": "./src/mcp/servers.ts",
     "./safe-fetch": "./src/net/safe-fetch.ts",
@@ -19,7 +20,7 @@
   "dependencies": {
     "@deskvoice/core": "workspace:^",
     "@deskvoice/voice-engine": "workspace:^",
-    "undici": "^7.30.2",
+    "undici": "^7.30.5",
     "zod": "^4.6.7"
   }
 }

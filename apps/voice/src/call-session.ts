@@ -14,6 +14,7 @@ import {
   recordingPath,
   rememberedBlock,
   spokenLanguageOf,
+  withOrg,
   type CallerMemory,
   type CallEventKind,
   type CallStatus,
@@ -97,6 +98,7 @@ import { createSilenceGuard, type SilenceGuard } from "./silence-guard";
 import {
   composeInstructions,
   enabledToolsFor,
+  sessionMcpServers,
   engineKeySetting,
   handoffItems,
   inboundOpening,
@@ -479,6 +481,9 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
   /** Os agentes por onde a ligação passou: os limites da ligação são os menores entre eles. */
   const visited: AgentRow[] = [];
   let handoffs = 0;
+  // A fala que não se interrompe do primeiro agente, a que começa pelo aviso (#743): quando começou a
+  // tocar e até quando toca. Só o motor que a marca (`uninterruptible`) a preenche.
+  let notice: { startedAt: number; until: number } | undefined;
   let handingOff = false;
   /**
    * A transferência com volta (Vapi · fatia 5a) está tocando: o motor fechou, as ferramentas foram
@@ -582,6 +587,10 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     // transporte, que desliga como antes se ninguém atender.
     const end: Ending = transferring && pendingTransfer && !requested.released ? { ...pendingTransfer, released: true } : requested;
     ending = true;
+    // Quem desligou com o aviso tocando não o ouviu inteiro, e a linha do tempo diz quanto tocou. Nos
+    // outros fins a fila toca antes de soltar a linha (`hangup` e `transfer`), e o aviso sai inteiro.
+    const now = clock.now().getTime();
+    const noticeCut = end.callerGone && notice && now < notice.until ? { heardMs: Math.max(0, now - notice.startedAt) } : undefined;
     guard?.stop();
     // A ligação que encerra (a transferência para a equipe inclusive) não pergunta mais "ainda está
     // aí?". Um estado de espera da transferência que não encerre a sessão para esta guarda ao entrar nele.
@@ -600,6 +609,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       await voice?.close();
       // A peça do trecho também entrega o último consumo ao fechar; sem peça, nada muda aqui.
       if (leg?.piece) await closePiece(leg);
+      if (noticeCut) await event("recording_notice_cut", noticeCut);
       for (const [kind, payload] of end.events ?? []) await event(kind, payload);
       if (end.notice) await panelNotice(q, clock, callId, end.notice);
       // O trecho de volta terminou sem ninguém ficar com o próximo passo: o aviso "retorne a ligação"
@@ -1304,10 +1314,22 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
 
   /**
    * As ferramentas que o motor recebe para o agente (`session-config.ts`, a mesma escolha do teste do
-   * agente). O canal e a volta da transferência são os desta ligação, lidos na hora.
+   * agente). O canal e a volta da transferência são os desta ligação, lidos na hora. Os servidores MCP
+   * são os da organização da ligação, lidos aqui pelo `q` dela, uma vez por trecho (a abertura e a
+   * passagem): a chamada da ferramenta só lê de novo o token OAuth vencido, e nada fica para a ligação seguinte.
    */
-  const toolsFor = (names: readonly string[], targets: readonly HandoffTarget[]): Map<string, Tool> =>
-    enabledToolsFor({ installed: deps.tools, names, targets, canTransfer, returned: returned !== undefined, log });
+  const toolsFor = async (names: readonly string[], targets: readonly HandoffTarget[]): Promise<Map<string, Tool>> =>
+    enabledToolsFor({
+      installed: deps.tools,
+      names,
+      targets,
+      canTransfer,
+      returned: returned !== undefined,
+      mcpServers: await sessionMcpServers(q, deps.secretKey, log),
+      // A renovação do token grava numa transação curta própria: o `q` da ligação confirma cada consulta sozinha.
+      mcpTokenStore: { secretKey: deps.secretKey, transaction: (fn) => withOrg(deps.db, organizationId, fn) },
+      log,
+    });
 
   /**
    * `pipeline_piece_unpriced` (3b-2): uma peça do pipeline sem preço conhecido. É motivo da linha do
@@ -1620,6 +1642,9 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     const current = (): boolean => leg === self;
     // Cada sessão conta o que tocou do zero: na passagem de agente, a fala do anterior não é desta.
     const spokenAtStart = transport.playedMs?.() ?? 0;
+    // Até quando o áudio do agente que já chegou toca, e até quando toca o da fala que não se interrompe.
+    let speakingUntil = 0;
+    let unbrokenUntil = 0;
     session.on("callerActivity", (signal) => {
       if (!current()) return;
       // Antes do filtro da guarda, que ignora fala durante o áudio do agente: quem diz "tchau" por cima
@@ -1633,11 +1658,22 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     session.on("callerTurnEnded", (signal) => {
       if (!current()) return;
       latency.callerTurnEnded(legEngine.id, signal.source, toolsRunning.size > 0);
+      // O fim da fala visto pelo VAD do provedor (OpenAI: `speech_stopped`) destrava a guarda (DESA-586).
+      if (signal.source === "vad") silenceGuard.callerSpeechStopped();
     });
-    session.on("audio", (pcm) => {
+    session.on("audio", (pcm, speech) => {
       if (!current()) return;
-      silenceGuard.agentAudio(pcm.length / PCM16_8K_BYTES_PER_MS);
-      idle?.agentAudio(pcm.length / PCM16_8K_BYTES_PER_MS);
+      // O áudio sai na cadência real, um pedaço atrás do outro: o fim do que já foi entregue é o fim
+      // da fala na linha. O da fala que não se interrompe (o aviso, #743) segura a interrupção.
+      const ms = pcm.length / PCM16_8K_BYTES_PER_MS;
+      const startsAt = Math.max(clock.now().getTime(), speakingUntil);
+      speakingUntil = startsAt + ms;
+      if (speech?.uninterruptible) {
+        unbrokenUntil = speakingUntil;
+        if (handoffs === 0) notice = { startedAt: notice?.startedAt ?? startsAt, until: speakingUntil };
+      }
+      silenceGuard.agentAudio(ms);
+      idle?.agentAudio(ms);
       if (ending) return;
       transport.sendAudio(pcm);
       // A latência conta até o áudio entregue ao transporte, e não até o que o motor mandou.
@@ -1646,6 +1682,8 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     });
     session.on("interrupted", () => {
       if (!current()) return;
+      // Quem ligou falou por cima do aviso: ele toca até o fim, e o que vem atrás dele também fica.
+      if (clock.now().getTime() < unbrokenUntil) return;
       silenceGuard.agentInterrupted();
       idle?.agentInterrupted();
       latency.interrupted();
@@ -1675,6 +1713,11 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
         .catch(logFailure("could not record the reading of a caller turn"))
         .finally(() => readingsRunning.delete(reading));
       readingsRunning.add(reading);
+    });
+    // O trecho que o motor descartou (o eco do vocabulário do agente): fica o registro, sem o texto, que é a
+    // própria lista do agente. Sem texto, o evento fica fora do apagamento e da retenção.
+    session.on("transcriptDiscarded", (discarded) => {
+      event("transcript_discarded", { reason: discarded.reason, words: discarded.words }).catch(logFailure("could not record a discarded transcript"));
     });
     session.on("toolCall", (toolCall) => {
       // Ferramenta em curso, aprovação em espera inclusive: a guarda não age até ela acabar.
@@ -1795,7 +1838,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       const next = await q.one<AgentRow>(`select ${AGENT_COLUMNS} from agents where id = $1`, [target.id]);
       if (!next) return { ok: false, problem: "unavailable", detail: "the target agent was not found in this organization" };
       const targets = await targetsOf(next);
-      const enabled = toolsFor(next.tools, targets);
+      const enabled = await toolsFor(next.tools, targets);
       // O teto de 1 500 vale para o bloco inteiro, com o motivo e o resumo: o corte é refeito a partir
       // da memória lida no começo da ligação, e nunca em cima do corte de uma passagem anterior.
       const handoff = { fromName: from.agent.name, reason: input.reason, summary: input.summary };
@@ -2042,7 +2085,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     resolveRecordingDecided();
 
     const targets = await targetsOf(first);
-    const enabled = toolsFor(overrides?.tools ?? first.tools, targets);
+    const enabled = await toolsFor(overrides?.tools ?? first.tools, targets);
     // A religação da ligação que caiu (desenho 2026-11-16-follow-up-da-ligacao-que-caiu, seção 3.6): uma
     // linha fixa, na língua do agente, somada às instruções. Nada da conversa anterior entra por aqui.
     const ownInstructions = overrides?.instructions ?? first.instructions;
@@ -2070,16 +2113,20 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     // Chave ausente ou inválida: a chamada não fica muda. É recusada com evento, aviso e sinal.
     const opened = await connectEngine(
       engineId,
-      sessionConfig(
-        first,
-        composeInstructions(baseInstructions, targets, undefined, memory?.items),
-        // O aviso vem antes de tudo, e os motores falam a abertura ao conectar: o aviso entra
-        // na frente da saudação. Lição do DeskcommCRM: na ligação recebida quem atende fala
-        // primeiro; na que nós fazemos, quem atende diz "alô" e o agente responde a isso, então
-        // não há saudação, e o aviso sai por `say` assim que a pessoa atende.
-        call.direction === "inbound" ? inboundOpening(recordingNotice, first.greeting) : undefined,
-        enabled,
-      ),
+      {
+        ...sessionConfig(
+          first,
+          composeInstructions(baseInstructions, targets, undefined, memory?.items),
+          // O aviso vem antes de tudo, e os motores falam a abertura ao conectar: o aviso entra
+          // na frente da saudação. Lição do DeskcommCRM: na ligação recebida quem atende fala
+          // primeiro; na que nós fazemos, quem atende diz "alô" e o agente responde a isso, então
+          // não há saudação, e o aviso sai por `say` assim que a pessoa atende.
+          call.direction === "inbound" ? inboundOpening(recordingNotice, first.greeting) : undefined,
+          enabled,
+        ),
+        // A abertura de entrada começa pelo aviso: quem ligou falando por cima não o corta (#743).
+        ...(call.direction === "inbound" && { greetingUninterruptible: true }),
+      },
       first,
     );
     if (ending) {
@@ -2140,7 +2187,8 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     ];
     if (call.direction !== "inbound") {
       latency.notAnswer();
-      session.say(recordingNotice);
+      // O "alô" de quem atende cai em cima do aviso: ele não se interrompe (#743).
+      session.say(recordingNotice, { uninterruptible: true });
     }
     answeredAt = clock.now();
     durationLimitSeconds = first.max_call_seconds;
