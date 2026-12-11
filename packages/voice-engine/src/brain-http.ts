@@ -176,6 +176,11 @@ export interface ChatSink {
   output(bytes: number): void;
   /** O consumo declarado pelo provedor; o último vale. Sem ele, o fim leva a estimativa. */
   declare(usage: Usage): void;
+  /**
+   * A entrada que o provedor já declarou antes do fim (a Anthropic, no `message_start`): se o pedido
+   * acabar sem `declare`, a estimativa usa esta entrada no lugar da contagem por byte (#746).
+   */
+  input?(usage: Pick<Usage, "inputTokens" | "cachedInputTokens">): void;
 }
 
 /** O que um `data:` deu: seguir, o fim normal, ou uma falha no vocabulário fechado (o status é o do 200). */
@@ -366,9 +371,9 @@ export function chatTransport(url: string, request: BrainChatRequest, format: Ch
     }
   };
 
-  const inputTokens = format.request?.inputTokens ?? 0;
+  let input: Pick<Usage, "inputTokens" | "cachedInputTokens"> = { inputTokens: format.request?.inputTokens ?? 0 };
   let outputBytes = 0;
-  const estimate = (): Usage => ({ inputTokens, outputTokens: outputBytes });
+  const estimate = (): Usage => ({ ...input, outputTokens: outputBytes });
 
   const controller = new AbortController();
   let finished = false;
@@ -449,6 +454,9 @@ export function chatTransport(url: string, request: BrainChatRequest, format: Ch
       },
       declare(usage) {
         declared = usage;
+      },
+      input(usage) {
+        input = usage;
       },
     };
     const read = format.reader();

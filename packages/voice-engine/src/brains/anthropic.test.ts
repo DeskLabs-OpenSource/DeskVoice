@@ -654,16 +654,14 @@ describe("brains/anthropic: chat em streaming", () => {
     ]);
   });
 
-  it("4. cortado depois do message_start e antes do message_delta: usage estimado, entrada > 0, e unexpected_response", async () => {
+  it("4. cortado depois do message_start e antes do message_delta: a entrada é a do message_start, a saída estimada, e unexpected_response", async () => {
     const fake = await chatServer((_req, res) => sseReply(res, [START, textStart(0), textDelta(0, "Meia frase")]));
     const got = collectChat(openChat(fake));
     await got.ended;
-    const body = fake.bodies[0] as { system: string; messages: unknown; tools: unknown };
     const { usage, estimated } = await got.usage;
     expect(estimated).toBe(true);
-    expect(usage.inputTokens).toBe(chatBytes(body.system) + chatBytes(JSON.stringify(body.messages)) + chatBytes(JSON.stringify(body.tools)));
-    expect(usage.inputTokens).toBeGreaterThan(0);
-    expect(usage.outputTokens).toBe(chatBytes("Meia frase"));
+    // A entrada declarada no `message_start` (472), e não um token por byte do que foi enviado (#746).
+    expect(usage).toEqual({ inputTokens: 472, outputTokens: chatBytes("Meia frase") });
     expect(got.events.at(-1)).toEqual(["error", "unexpected_response", 200]);
   });
 
@@ -687,8 +685,43 @@ describe("brains/anthropic: chat em streaming", () => {
     await settleChat();
     expect(fake.sawAbort()).toBe(true);
     expect(estimated).toBe(true);
-    expect(got.events).toEqual([["text", "Primeiro pedaço"], ["usage", { inputTokens: expect.any(Number), outputTokens: chatBytes("Primeiro pedaço") }, true]]);
-    expect(usage.inputTokens).toBeGreaterThan(0);
+    expect(got.events).toEqual([["text", "Primeiro pedaço"], ["usage", { inputTokens: 472, outputTokens: chatBytes("Primeiro pedaço") }, true]]);
+    expect(usage.inputTokens).toBe(472);
+  });
+
+  it("5b. cancel antes do message_start: a entrada fica estimada, um token por byte do que foi enviado", async () => {
+    let release: () => void = () => undefined;
+    let answered: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const fake = await chatServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": ping\n\n");
+      release = () => {
+        if (!res.destroyed) res.end(START + MESSAGE_STOP);
+      };
+      answered();
+    });
+    const chat = openChat(fake);
+    const got = collectChat(chat);
+    await reached;
+    chat.cancel();
+    release();
+    const { usage, estimated } = await got.usage;
+    const body = fake.bodies[0] as { system: string; messages: unknown; tools: unknown };
+    expect(estimated).toBe(true);
+    expect(usage).toEqual({ inputTokens: chatBytes(body.system) + chatBytes(JSON.stringify(body.messages)) + chatBytes(JSON.stringify(body.tools)), outputTokens: 0 });
+  });
+
+  it("5c. message_start com escrita em cache: a entrada não tem preço, e o corte fica com a estimativa por byte", async () => {
+    const start = ev("message_start", { message: { content: [], usage: { input_tokens: 472, cache_creation_input_tokens: 900, output_tokens: 1 } } });
+    const fake = await chatServer((_req, res) => sseReply(res, [start, textStart(0), textDelta(0, "Meia frase")]));
+    const got = collectChat(openChat(fake));
+    await got.ended;
+    const body = fake.bodies[0] as { system: string; messages: unknown; tools: unknown };
+    const { usage } = await got.usage;
+    expect(usage.inputTokens).toBe(chatBytes(body.system) + chatBytes(JSON.stringify(body.messages)) + chatBytes(JSON.stringify(body.tools)));
   });
 
   it("6. prazo estourado no meio vira error(unreachable, null), depois do usage estimado", async () => {

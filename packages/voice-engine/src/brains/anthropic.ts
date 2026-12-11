@@ -355,6 +355,10 @@ function messagesFormat(apiKey: string, request: BrainChatRequest): ChatFormat {
             const start = startEvent.safeParse(json);
             if (!start.success) return BAD;
             startUsage = start.data.message.usage ?? {};
+            // A entrada já é conhecida: o corte daqui em diante a usa, e só a saída fica estimada (#746).
+            // Com escrita em cache ou acima da faixa, `usageOf` não dá preço, e a estimativa por byte fica.
+            const { inputTokens, cachedInputTokens } = usageOf({ usage: { output_tokens: 0, ...startUsage } }, request.model);
+            if (inputTokens !== undefined) sink.input?.({ inputTokens, ...(cachedInputTokens ? { cachedInputTokens } : {}) });
             return "more";
           }
           case "content_block_start": {
