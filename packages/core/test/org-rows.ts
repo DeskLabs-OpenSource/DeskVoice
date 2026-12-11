@@ -51,6 +51,8 @@ export function organizationFactories(nextAccount: () => string): Record<string,
     }),
     invites: (organization_id, p) => ({ organization_id, email: `${unique("invite")}@example.com`, name: "Invited", role: "operator", token_hash: unique("invite-token"), expires_at: at, created_by: p.users?.id }),
     settings: (organization_id) => ({ organization_id, key: unique("key"), value: { on: true } }),
+    // A credencial do servidor MCP: só hash, como o convite de equipe.
+    mcp_server_tokens: (organization_id) => ({ organization_id, name: unique("mcp-token").slice(0, 60), token_hash: unique("mcp-token-hash") }),
     trunks: (organization_id) => ({ organization_id, name: "Trunk", host: "sip.example.com", auth_mode: "register" }),
     analysts: (organization_id, p) => ({
       organization_id,
