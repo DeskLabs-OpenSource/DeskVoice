@@ -56,6 +56,8 @@ export interface Agent {
   dropFollowUpMessage?: string | null;
   /** O analista ao vivo do agente (R6); nulo é "Nenhum", o de fábrica. */
   analystId?: string | null;
+  /** As integrações da central que o `call_webhook` deste agente pode chamar, pelo nome. Vazia de fábrica. */
+  allowedWebhooks?: string[];
 }
 
 /** Uma objeção do analista: a `key` é o que os eventos guardam; o rótulo e a orientação são do operador. */

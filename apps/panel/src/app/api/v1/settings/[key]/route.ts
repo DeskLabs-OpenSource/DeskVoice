@@ -45,6 +45,7 @@ export const PUT = handle(
     if (definition.engine) await q.exec("delete from settings where key = $1", [keyCheckSetting(definition.engine.id)]);
     if (body.value === null || body.value === undefined) {
       await q.exec("delete from settings where key = $1", [key]);
+      await definition.saved?.(q, previous?.value ?? null, null);
       return { key, value: null };
     }
     await definition.check?.(body.value, q);
@@ -60,6 +61,7 @@ export const PUT = handle(
        on conflict (organization_id, key) do update set value = excluded.value, secret = excluded.secret, updated_at = excluded.updated_at`,
       [q.organizationId, key, storableJsonText(stored), definition.secret, deps.clock.now()],
     );
+    await definition.saved?.(q, previous?.value ?? null, stored);
     const test = definition.engine && typeof stored === "string" ? { engine: definition.engine, stored } : undefined;
     return { key, value: definition.view(stored), ...(test && { test }) };
   },

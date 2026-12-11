@@ -127,6 +127,7 @@ const timeline: TimelineDictionary = {
     tool_running: "Running.",
     tool_args: "Data sent",
     tool_operator_detail: "Detail for the operator",
+    tool_not_allowed_for_agent: "Integration not on this agent's list",
     tool_remote: "The server {server} answered in {seconds} s (not counting the approval wait).",
     tool_cancelled: "The voice engine dropped the {tool} tool (the caller talked over it): its result was not passed to the agent. Whatever it had already done stays done.",
     approval_requested: "Asked a person for approval",

@@ -55,3 +55,28 @@ describe("linha do tempo: o relatório da ligação entregue ou não ao webhook"
     }
   });
 });
+
+describe("linha do tempo: a integração recusada por estar fora da lista do agente", () => {
+  const refusal = (reason: string | undefined, id: string): CallEvent =>
+    ({
+      id,
+      kind: "tool_result",
+      at: "2026-11-20T12:00:02.000Z",
+      payload: { name: "call_webhook", ok: false, message: 'Não existe integração chamada "crm", e nada foi chamado.', ...(reason !== undefined && { reason }) },
+    }) as CallEvent;
+
+  it("o motivo `not_allowed_for_agent` aparece para o operador, nos três idiomas", () => {
+    for (const [locale, dict] of [["pt-BR", ptBR], ["en", en], ["es", es]] as const) {
+      const html = visible(locale, [refusal("not_allowed_for_agent", "3")]);
+      expect(html).toContain(dict.events.tool_not_allowed_for_agent);
+      expect(html).not.toContain("not_allowed_for_agent");
+    }
+  });
+
+  it("o nome que não existe na central e o evento antigo, sem motivo, não ganham a frase", () => {
+    for (const [locale, dict] of [["pt-BR", ptBR], ["en", en], ["es", es]] as const) {
+      expect(visible(locale, [refusal("unknown_name", "4")])).not.toContain(dict.events.tool_not_allowed_for_agent);
+      expect(visible(locale, [refusal(undefined, "5")])).not.toContain(dict.events.tool_not_allowed_for_agent);
+    }
+  });
+});

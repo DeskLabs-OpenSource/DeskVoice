@@ -86,6 +86,13 @@ export interface ToolResult {
    */
   outcome?: "unknown";
   /**
+   * Por que a ferramenta recusou, só para o operador: o `runTool` grava no `tool_result` e tira do que
+   * devolve, e o modelo nunca o recebe. `call_webhook` usa para separar o nome que não existe na central
+   * (`unknown_name`) do que existe mas está fora da lista do agente (`not_allowed_for_agent`), recusas
+   * que para o modelo têm a mesma resposta.
+   */
+  reason?: "unknown_name" | "not_allowed_for_agent";
+  /**
    * Quanto o servidor de fora levou para responder, medido por quem fala com ele (o MCP), sem contar a
    * espera da aprovação humana. Só existe quando o servidor respondeu: aprovação negada, teto, prazo
    * estourado e erro antes da resposta ficam sem ele. O `tool_result` grava este número em `serverMs`,

@@ -325,6 +325,39 @@ describe("runMigrations", () => {
     expect(await filter(fresh)).toBe(true);
     expect(await filter(await trunk("198.51.100.80", "ip", [], []))).toBe(true);
   });
+  it("o agente que já tem call_webhook fica com as integrações da central da organização dele, na ordem dela; o resto e a central fora da forma ficam vazios", async () => {
+    const ALLOWED = "20261211T210335_integracoes_por_agente.sql";
+    for (const name of await readdir(REAL_MIGRATIONS)) if (name < ALLOWED) await copyFile(path.join(REAL_MIGRATIONS, name), path.join(dir, name));
+    await runMigrations(db, dir);
+    const orgs = (await db.pool.query<{ id: string }>("insert into organizations (name) values ('A'), ('B'), ('Sem'), ('Torta'), ('Itens') returning id")).rows.map((row) => row.id);
+    const [a, b, bare, malformed, items] = orgs;
+    const central = (org: string | undefined, value: unknown) => db.pool.query("insert into settings (organization_id, key, value, secret) values ($1, 'webhooks.allowed', $2, true)", [org, JSON.stringify(value)]);
+    // A e B têm uma integração com o mesmo nome, `x`: cada agente fica só com a da própria organização.
+    await central(a, [{ name: "crm", url: "https://a.example/crm" }, { name: "x", url: "https://a.example/x" }]);
+    await central(b, [{ name: "x", url: "https://b.example/x" }, { name: "so-b", url: "https://b.example/so-b" }]);
+    await central(malformed, { name: "x", url: "https://t.example/x" });
+    await central(items, [{ name: "x", url: "https://i.example/x" }, { url: "https://i.example/sem-nome" }, { name: 7 }, "solto", null, [], { name: "" }, { name: "x" }, { name: "ok" }]);
+    // Outra configuração da organização com forma de lista de nomes não conta.
+    await db.pool.query("insert into settings (organization_id, key, value) values ($1, 'outra.coisa', $2)", [bare, JSON.stringify([{ name: "nao" }])]);
+    const agent = async (org: string | undefined, name: string, tools: string[]) =>
+      (await db.pool.query<{ id: string }>("insert into agents (organization_id, name, engine, tools) values ($1, $2, 'simulated', $3) returning id", [org, name, tools])).rows[0]?.id;
+    const withHook = await agent(a, "Com", ["end_call", "call_webhook"]);
+    const without = await agent(a, "Sem", ["end_call"]);
+    const ofB = await agent(b, "De B", ["call_webhook"]);
+    const ofBare = await agent(bare, "Sem central", ["call_webhook"]);
+    const ofMalformed = await agent(malformed, "Torta", ["call_webhook"]);
+    const ofItems = await agent(items, "Itens", ["call_webhook"]);
+
+    await copyFile(path.join(REAL_MIGRATIONS, ALLOWED), path.join(dir, ALLOWED));
+    expect(await runMigrations(db, dir)).toEqual([ALLOWED]);
+    const lists = new Map((await db.pool.query<{ id: string; allowed_webhooks: string[] }>("select id, allowed_webhooks from agents")).rows.map((row) => [row.id, row.allowed_webhooks]));
+    expect([withHook, without, ofB, ofBare, ofMalformed, ofItems].map((id) => lists.get(id ?? ""))).toEqual([["crm", "x"], [], ["x", "so-b"], [], [], ["x", "ok"]]);
+
+    // Agente novo nasce vazio, mesmo com a ferramenta, e a lista não aceita nulo.
+    expect(await agent(a, "Depois", ["call_webhook"])).toBeDefined();
+    expect((await db.pool.query("select allowed_webhooks from agents where name = 'Depois'")).rows).toEqual([{ allowed_webhooks: [] }]);
+    await expect(db.pool.query("update agents set allowed_webhooks = null where id = $1", [withHook])).rejects.toThrow(/allowed_webhooks/);
+  });
   it("o filtro passa a valer para toda linha: a linha por registro com a coluna desligada fica ligada, e a por IP continua ligada", async () => {
     const ALL_LINES = "20261211T160000_filtro_de_entrada_em_todas_as_linhas.sql";
     for (const name of await readdir(REAL_MIGRATIONS)) if (name < ALL_LINES) await copyFile(path.join(REAL_MIGRATIONS, name), path.join(dir, name));

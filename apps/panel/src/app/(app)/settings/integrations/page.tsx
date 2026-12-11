@@ -15,8 +15,9 @@ import { useApi } from "../../../../ui/api";
 import { ActionStatus, useAction } from "../../../../ui/errors";
 import { Button, Field, Notice, Panel, TextInput } from "../../../../ui/kit";
 import { useCanConfigure } from "../../../../ui/me";
-import type { Setting } from "../../../../ui/types";
+import type { Agent, Setting } from "../../../../ui/types";
 import { URL_PREFIX, put } from "../setting-api";
+import { agentsLosing, newHookNames } from "./agents-losing";
 import { McpServerTokens } from "./mcp-server-tokens";
 import { McpServers } from "./mcp-servers";
 
@@ -36,6 +37,8 @@ export default function IntegrationsSettings() {
   const common = useDict(commonPtBR, commonEn, commonEs);
   const canConfigure = useCanConfigure();
   const webhooks = useApi<Setting<Array<{ name: string; url: string; token: { configured: boolean }; timeoutSeconds?: number; events?: string[] }>>>("/settings/webhooks.allowed");
+  // Os agentes da organização, para dizer quantos perdem o acesso a uma integração apagada ou renomeada.
+  const agents = useApi<Agent[]>("/agents");
   const saveHooks = useAction();
   const [hooks, setHooks] = useState<Hook[]>([]);
   // A remoção espera confirmação: o botão só abre o pedido, nunca remove.
@@ -51,6 +54,11 @@ export default function IntegrationsSettings() {
         })));
   }, [webhooks.data]);
 
+  const savedNames = (webhooks.data?.value ?? []).map((hook) => hook.name);
+  const currentNames = hooks.map((hook) => hook.name);
+  const hasNew = newHookNames(savedNames, currentNames).length > 0;
+  const losing = agentsLosing(savedNames, currentNames, agents.data ?? []);
+
   const setHook = (index: number, patch: Partial<Hook>): void => setHooks(hooks.map((hook, position) => (position === index ? { ...hook, ...patch } : hook)));
   const dropHook = (index: number): void => {
     setHooks(hooks.filter((_, position) => position !== index));
@@ -65,7 +73,11 @@ export default function IntegrationsSettings() {
           onSubmit={(event) => {
             event.preventDefault();
             const value = hooks.map((hook) => ({ name: hook.name, url: hook.url, ...(hook.token && { token: hook.token }), timeoutSeconds: Number(hook.timeoutSeconds), events: hook.report ? ["call.report"] : [] }));
-            void saveHooks.run(() => put("webhooks.allowed", value)).then(webhooks.reload);
+            // Depois de gravar, a central limpou a lista dos agentes: as duas leituras voltam.
+            void saveHooks.run(() => put("webhooks.allowed", value)).then(() => {
+              webhooks.reload();
+              agents.reload();
+            });
           }}
         >
           {hooks.length === 0 ? <p className="text-muted">{t.hooksEmpty}</p> : <p className="text-[0.87rem] text-muted">{fill(t.hookTimeoutHint, { max: WEBHOOK_MAX_TIMEOUT_SECONDS })}</p>}
@@ -124,6 +136,11 @@ export default function IntegrationsSettings() {
               </div>
             ))}
           </fieldset>
+          {canConfigure && losing.count > 0 ? (
+            <Notice tone="warn">
+              <p>{fill(losing.count === 1 ? t.hookAgentsLoseOne : t.hookAgentsLose, { count: losing.count, names: losing.names.join(", ") })}</p>
+            </Notice>
+          ) : null}
           {canConfigure ? (
             <div className="flex flex-wrap items-center gap-3">
               <Button variant="ghost" icon={<Plus size={18} weight="bold" aria-hidden />} onClick={() => setHooks([...hooks, { name: "", url: "", timeoutSeconds: String(WEBHOOK_DEFAULT_TIMEOUT_SECONDS), report: false }])}>
@@ -132,6 +149,7 @@ export default function IntegrationsSettings() {
               <Button type="submit" busy={saveHooks.busy}>
                 {t.saveHooks}
               </Button>
+              {hasNew ? <span className="text-[0.87rem] text-muted">{t.hookNewHint}</span> : null}
               <ActionStatus action={saveHooks} />
             </div>
           ) : null}
