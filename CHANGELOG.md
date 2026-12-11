@@ -3,6 +3,14 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.62.1] - 2026-12-11
+
+### Corrigido
+
+- **A tela Linha mantém o aviso da linha cujo nome não resolve** Na linha por registro cujo nome do servidor não resolve, a tela Linha passa a mostrar o aviso ("a central recusa as ligações desta linha até o nome resolver" ou "só os Endereços extras até o nome resolver") o tempo todo enquanto o nome não resolve: depois de salvar, de testar e de reiniciar, e também com o provedor sem responder. Antes, depois de uma dessas, a linha aparecia "ok" por alguns minutos. Quando o nome volta a resolver, o aviso sai sozinho. O que a central aceita ou recusa não muda. Crédito: @melgarafael.
+- **No OpenAI Realtime, o aviso de gravação toca até o fim mesmo com quem ligou falando por cima** Quando a pessoa falava durante o aviso de gravação, por exemplo um "oi" logo ao atender, o motor OpenAI Realtime cortava o aviso como corta qualquer fala do agente, e ela ouvia só o começo da frase. Em seis ligações reais pelo WhatsApp do mesmo dia, o aviso parou em cerca de 1 segundo em três. Agora, com o motor OpenAI Realtime, o aviso não se interrompe: na abertura das ligações recebidas, junto da saudação que vem depois dele, e no início das ligações feitas pela central. O DeskVoice pede ao provedor que não corte essa fala e não descarta o áudio dela quando a pessoa fala por cima. No Gemini Live e no pipeline, o aviso segue como antes. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+- **O agente do pipeline deixa de pedir para repetir enquanto prepara a resposta** Quando a guarda contra o silêncio fechava a vez de quem ligou e a resposta demorava, por exemplo enquanto o agente consultava uma ferramenta, o agente do pipeline dizia "Desculpe, a linha está com bastante barulho. Pode repetir, por favor?" e respondia logo em seguida. Numa ligação real pelo WhatsApp, o pedido saiu no momento em que o agente chamava duas ferramentas, com a resposta ainda a caminho. Agora, com o motor pipeline, a guarda vê que a resposta ainda está sendo preparada, no cérebro, nas ferramentas ou na voz, e espera mais 4 segundos em vez de pedir, como já fazia com o motor OpenAI Realtime. Se a resposta não tocar nesse tempo, o pedido sai como antes. No Gemini Live nada muda. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
 ## [0.62.0] - 2026-12-11
 
 ### Requer atenção
