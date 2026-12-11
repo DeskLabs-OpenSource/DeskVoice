@@ -222,6 +222,27 @@ describe("rota MCP: as ferramentas não atravessam a organização", () => {
   });
 });
 
+describe("rota MCP: rastro de leitura", () => {
+  const readsOf = (org: string) =>
+    withOrg(panel.app, org, (q) => q.many<{ payload: Record<string, unknown> }>("select payload from organization_events where kind = 'mcp_tool_called' order by at, id"));
+  const tokenIdOf = async (org: string) => (await withOrg(panel.app, org, (q) => q.one<{ id: string }>("select id from mcp_server_tokens")))?.id;
+
+  it("cada tools/call atendido grava o token, a ferramenta e, em ler_ligacao, a ligação; tools/list e argumento recusado não gravam", async () => {
+    const { org, token, callId } = await scene("rastro");
+    const tokenId = await tokenIdOf(org);
+    expect((await rpc(token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(200);
+    expect((await rpc(token, toolCall("ler_ligacao", { id: "não-é-uuid" }))).json?.error?.code).toBe(-32602);
+    expect(await readsOf(org)).toEqual([]);
+
+    payloadOf(await rpc(token, toolCall("listar_ligacoes")));
+    payloadOf(await rpc(token, toolCall("ler_ligacao", { id: callId })));
+    expect((await readsOf(org)).map((event) => event.payload)).toEqual([
+      { tokenId, tool: "listar_ligacoes" },
+      { tokenId, tool: "ler_ligacao", callId },
+    ]);
+  });
+});
+
 describe("rota MCP: argumento ruim não vira erro de servidor", () => {
   it("recusa com -32602 o que não é do contrato", async () => {
     const { token, callId } = await scene("argumentos");

@@ -114,6 +114,7 @@ const privacy: PrivacyDictionary = {
     organization_suspended: "The installation administration suspended this organization. Reason: {reason}. Tasks canceled: {n}.",
     organization_reactivated: "The installation administration reactivated this organization. Tasks canceled on reactivation: {n}.",
     caller_notes_deleted: "{who} forgot the number ending in {suffix}. Agent notes deleted: {notes}. Closed follow-ups deleted: {followUps}.",
+    mcp_tool_called: "An outside system read this organization's data through the MCP server, with the tool {tool}.",
   },
   noteDeleted: "{who} deleted an agent note.",
   purgedRecordings: "Recordings deleted: {count}.",
