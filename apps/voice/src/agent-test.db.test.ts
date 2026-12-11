@@ -182,6 +182,7 @@ describe("teste do agente no motor simulado", { timeout: 120_000 }, () => {
     // O controle: o mesmo objeto de ferramenta, rodado por `runTool`, chega ao servidor falso.
     const ctx = await createFixture(app, "agent-test-webhook-control");
     await putSetting(app, ctx.organizationId, "webhooks.allowed", [{ name: "abrir_chamado", url: "https://desk.example.com/tickets" }]);
+    await withSystem(app, (q) => q.exec("update agents set allowed_webhooks = '{abrir_chamado}' where id = $1", [ctx.agentId]));
     expect((await runTool(webhook, { name: "abrir_chamado" }, ctx)).ok).toBe(true);
     expect(net.requests).toHaveLength(1);
   });
