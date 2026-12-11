@@ -364,7 +364,8 @@ describe("falha da peça de transcrição", { timeout: 120_000 }, () => {
     await waitFor(async () => (await kindsOf(app, callId)).includes("transcriber_failed"), "the failure to be recorded");
     const events = await eventsOf(app, callId);
     expect(events.find((event) => event.kind === "transcriber_failed")?.payload).toEqual({ transcriber: "simulated", reason: "closed" });
-    expect(JSON.stringify(events)).not.toContain("1006");
+    // O código de fechamento não vaza para a linha do tempo. Sem os ids: um UUID pode ter "1006" por acaso.
+    expect(JSON.stringify(events).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "")).not.toContain("1006");
 
     transport.callerAudio(100);
     expect(manual.audioBytes).toBe(7 * 320);

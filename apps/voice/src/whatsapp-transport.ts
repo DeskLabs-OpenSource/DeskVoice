@@ -112,6 +112,9 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
   // `callerLeft` avisaria a conversa de que quem ligou desligou (o contrato de `onHangup` diz que não).
   let closing = false;
   let lastHeard = 0;
+  // Quanto áudio de quem ligou a conversa já recebeu desde o `connected`, com o silêncio inventado: o
+  // relógio do detector de turno (#745).
+  let callerMs = 0;
   const heard = { messages: 0, samples: 0, nonZero: 0 };
   let connectedAt: number | undefined;
   let endedAt: number | undefined;
@@ -139,12 +142,21 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
   const startIfReady = (): void => {
     if (mediaUp && open()) pacer.start();
   };
-  // ponytail: um tick de 20 ms sem contar desde o começo; o atraso do timer só deixa o silêncio um
-  // pouco mais curto, o que o detector de turno tolera. Contar como o `pacer` se isso aparecer.
+  // O silêncio cobre a pausa inteira, desde o último áudio, e não só o que passou dos 100 ms: contado
+  // desde o `connected`, o áudio entregue acompanha o relógio, apesar do atraso do timer. Antes, cada
+  // pausa ficava 100 ms ou mais curta, e numa ligação de 67 s o detector de turno da transcrição
+  // ficava uns 3 s atrás da hora (#745). O áudio que chega atrasado depois do silêncio inventado adianta
+  // a conta; o silêncio só volta quando a hora a alcança.
   const fillCallerGaps = (): void => {
     cancelFill = options.schedule(() => {
       if (left || released) return;
-      if (audioHandler && options.now() - lastHeard >= CALLER_GAP_MS) audioHandler(CALLER_SILENCE);
+      const now = options.now();
+      if (audioHandler && connectedAt !== undefined && now - lastHeard >= CALLER_GAP_MS) {
+        for (let owed = now - connectedAt - callerMs; owed >= FRAME_MS; owed -= FRAME_MS) {
+          audioHandler(CALLER_SILENCE);
+          callerMs += FRAME_MS;
+        }
+      }
       fillCallerGaps();
     }, FRAME_MS);
   };
@@ -195,6 +207,7 @@ export async function openWhatsAppTransport(leg: WhatsAppLeg, options: WhatsAppT
     }
     if (raw.length === 0) return;
     lastHeard = options.now();
+    if (connectedAt !== undefined) callerMs += raw.length / 2 / (WHATSAPP_SAMPLE_RATE / 1000);
     const pcm = resample(raw, WHATSAPP_SAMPLE_RATE, SAMPLE_RATE);
     if (audioHandler) audioHandler(pcm);
     else if (heldBytes + pcm.length <= MAX_HELD_BYTES) {
