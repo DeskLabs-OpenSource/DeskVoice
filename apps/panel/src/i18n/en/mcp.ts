@@ -79,8 +79,8 @@ const mcp: McpDictionary = {
   serverTokens: {
     title: "DeskVoice as an MCP server",
     lead: "An outside system, such as an AI assistant or an ERP, can read this organization's calls and agents over MCP, with a token created here. Access is read-only: the system cannot place calls or change anything.",
-    endpoint: "Address",
-    header: "Header",
+    endpoint: "MCP server address",
+    header: "Authorization header",
     empty: "No token created.",
     name: "Token name",
     nameHint: "Say who will use it, for example the name of the system.",
