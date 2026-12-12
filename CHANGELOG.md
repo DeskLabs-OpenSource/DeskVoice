@@ -3,6 +3,20 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.64.0] - 2026-12-12
+
+### Adicionado
+
+- **A Saúde avisa quando a última ligação medida pelo WhatsApp chegou sem som de quem ligou** A linha "Ligação pelo WhatsApp" da Saúde passa a avisar quando a última ligação medida pelo WhatsApp, isto é, encerrada depois de ficar 10 s ou mais com o áudio conectado, chegou sem nenhum som de quem ligou, com a hora dela e o comando para recriar o serviço, sem precisar abrir a ligação. É um aviso, e não uma falha: pode ser só quem ligou que ficou calado. O aviso some sozinho quando uma ligação atendida, de pelo menos 20 segundos, termina com som de quem ligou; por enquanto, também some com a ligação atendida de 20 s ou mais em que o áudio nunca conectou, que não é medida (#761). A ligação recusada, a mais curta e a que ainda está em andamento não mexem nele. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
+### Alterado
+
+- **A atualização para esta versão reinicia a telefonia uma vez** O Asterisk passa a ter uma conexão interna de gerência, só de leitura, por onde o processo de voz
+  lê os avisos de segurança da telefonia. A porta dela não sai da rede interna da instalação e usa a
+  mesma senha que já existe entre a voz e o Asterisk, então não há nada a configurar. Como o Asterisk
+  ganha um arquivo de configuração novo, a atualização para esta versão o reinicia uma vez, e as
+  ligações em andamento nesse momento caem: atualize fora do horário de ligações. Crédito: @melgarafael.
+
 ## [0.63.0] - 2026-12-11
 
 ### Adicionado
