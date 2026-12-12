@@ -7,6 +7,14 @@ import { observe, type WhatsAppView } from "../../../../../server/whatsapp";
 import { observeCalls, type WhatsAppCallsView } from "../../../../../server/whatsapp-calls";
 
 /**
+ * A ligação pelo WhatsApp atendida que chega a acender ou apagar o aviso de "sem som de quem ligou":
+ * a medição do processo de voz exige 10 s conectada (`CALLER_AUDIO_MIN_CONNECTED_MS`), e os outros
+ * 10 s são a folga entre essa régua e `ended_at - answered_at` (o tempo até a mídia conectar e até
+ * a ligação ser gravada como encerrada). Na dúvida, a ligação não conta, e o aviso fica.
+ */
+const MEASURED_CALL_SECONDS = 20;
+
+/**
  * Pública: o instalador e o `healthcheck.sh` chamam sem sessão. Sem sessão, só as peças da
  * instalação, com estado e um motivo, nunca endereço, nome de linha ou conteúdo de configuração. É
  * também o motivo de usar `withSystem`: sem sessão não há organização para abrir `withOrg`. Com
@@ -79,7 +87,30 @@ export const GET = handlePublic({}, async ({ request, deps }) => {
     const lastCall = since
       ? await org((q) => q.one<{ at: Date | null }>(`select max(started_at) as at from calls where channel = 'whatsapp' and started_at >= $1`, [since]))
       : null;
-    lines.whatsapp_calls = whatsappCallsLine(calls, lastCall?.at ?? null);
+    // A ligação atendida mais recente desde a conexão em que a medição do som de quem ligou valeu, e
+    // se ela chegou sem esse som. A medição (`apps/voice`, `CALLER_AUDIO_MIN_CONNECTED_MS`) só vale
+    // na ligação encerrada que ficou conectada 10 s ou mais: a curta, a ainda em andamento e a
+    // recusada (inclusive a da fala de indisponível, que não grava `answered_at`) não acendem nem
+    // apagam o aviso. A ligação com o evento sempre conta. Sem ele, a régua é `ended_at - answered_at`,
+    // com folga: `answered_at` é gravado antes de a mídia conectar, e `ended_at` depois de ela soltar,
+    // então essa diferença é maior que o tempo conectado que a medição usa.
+    const lastAnswered = since
+      ? await org((q) =>
+          q.one<{ at: Date; callerAudioMissing: boolean }>(
+            `select c.started_at as at, m.missing as "callerAudioMissing"
+               from calls c
+               cross join lateral (
+                 select exists (select 1 from call_events e where e.call_id = c.id and e.kind = 'caller_audio_missing') as missing
+               ) m
+              where c.channel = 'whatsapp' and c.started_at >= $1 and c.answered_at is not null
+                and (m.missing or (c.ended_at is not null and c.ended_at - c.answered_at >= make_interval(secs => $2)))
+              order by c.started_at desc
+              limit 1`,
+            [since, MEASURED_CALL_SECONDS],
+          ),
+        )
+      : null;
+    lines.whatsapp_calls = whatsappCallsLine(calls, lastCall?.at ?? null, lastAnswered ?? null);
   } else if (!database && token) {
     // Sem banco não se confere a sessão: para a tela, as linhas da organização dizem por que faltam.
     lines.agent = agentLine(null, now);

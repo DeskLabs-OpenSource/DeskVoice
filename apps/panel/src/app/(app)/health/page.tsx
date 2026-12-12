@@ -27,6 +27,7 @@ const COMMANDS: Partial<Record<HealthAction, string[]>> = {
   whatsapp_unavailable: ["bash install/update.sh"],
   whatsapp_calls_service_down: [compose("--profile whatsapp-calls logs --tail 50 wacalls")],
   whatsapp_calls_unavailable: ["bash install/update.sh"],
+  whatsapp_calls_no_caller_audio: [compose("--profile whatsapp-calls up -d --force-recreate wacalls")],
 };
 
 const DOT = { ok: "bg-ok", warn: "bg-warn", fail: "bg-fail" } as const;
