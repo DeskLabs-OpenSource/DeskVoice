@@ -167,8 +167,16 @@ export function whatsappLine(view: WhatsAppView | "down" | null): HealthCheck {
  * Pareado e com agente não prova que a ligação chega: o WhatsApp decide, do lado dele, em que
  * aparelhos ela toca, e pode entregá-la só ao celular (#489). Por isso `ok` só depois de uma
  * ligação pelo WhatsApp registrada desde a conexão (`lastCallAt`); antes disso, aviso.
+ *
+ * `lastAnswered`: a ligação atendida mais recente desde a conexão, e se ela chegou sem nenhum som de
+ * quem ligou (`caller_audio_missing`, DESA-591). É aviso, nunca falha: pode ser só quem ligou que
+ * ficou calado. A próxima ligação atendida com som apaga o aviso sozinha; a recusada não mexe nele.
  */
-export function whatsappCallsLine(view: WhatsAppCallsView | "down" | null, lastCallAt: Date | null = null): HealthCheck {
+export function whatsappCallsLine(
+  view: WhatsAppCallsView | "down" | null,
+  lastCallAt: Date | null = null,
+  lastAnswered: { at: Date; callerAudioMissing: boolean } | null = null,
+): HealthCheck {
   if (!view) return warn("needs_database");
   if (view === "down") return warn("whatsapp_calls_service_down");
   if (view.service === "absent" || view.service === "removing") return ok("whatsapp_calls_absent");
@@ -177,6 +185,7 @@ export function whatsappCallsLine(view: WhatsAppCallsView | "down" | null, lastC
   if (view.service === "failed") return warn("whatsapp_calls_service_failed");
   if (view.status === "connected") {
     if (!view.agentId) return warn("whatsapp_calls_no_agent");
+    if (lastAnswered?.callerAudioMissing) return warn("whatsapp_calls_no_caller_audio", { when: lastAnswered.at.toISOString() });
     if (lastCallAt) return ok("whatsapp_calls_connected", { when: lastCallAt.toISOString() });
     return warn("whatsapp_calls_unconfirmed", { when: view.connectedAt?.toISOString() ?? "" });
   }

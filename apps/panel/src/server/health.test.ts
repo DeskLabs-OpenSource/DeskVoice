@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import en from "../i18n/en/health";
 import es from "../i18n/es/health";
 import ptBR from "../i18n/pt-BR/health";
-import { agentLine, anonymousEngineLine, databaseLine, engineLine, healthReport, routinesLine, telephonyLine, trunkLine, voiceLine, whatsappLine, type EngineKeys, type HealthCheck } from "./health";
+import { agentLine, anonymousEngineLine, databaseLine, engineLine, healthReport, routinesLine, telephonyLine, trunkLine, voiceLine, whatsappCallsLine, whatsappLine, type EngineKeys, type HealthCheck } from "./health";
 import type { KeyCheckView } from "./engine-key";
 import type { VoiceHealth } from "./voice";
 import type { WhatsAppView } from "./whatsapp";
+import type { WhatsAppCallsView } from "./whatsapp-calls";
 
 const now = new Date("2026-03-01T15:00:00.000Z");
 const ago = (minutes: number, seconds = 0): Date => new Date(now.getTime() - minutes * 60_000 - seconds * 1000);
@@ -78,6 +79,45 @@ describe("whatsapp line", () => {
     expect(brief(whatsappLine(view("running", "qr")))).toBe("warn whatsapp_no_number");
     expect(brief(whatsappLine(view("running", "connected", false)))).toBe("warn whatsapp_unavailable");
     expect(brief(whatsappLine(null))).toBe("warn needs_database");
+  });
+});
+
+describe("whatsapp calls line: the last answered call without sound from the caller", () => {
+  const calls = (agentId: string | null): WhatsAppCallsView => ({
+    available: true,
+    service: "running",
+    serviceReason: null,
+    serviceWarning: null,
+    disk: null,
+    agent: "responding",
+    status: "connected",
+    failure: null,
+    phone: "+5531988887777",
+    connectedAt: ago(60),
+    agentId,
+    qr: null,
+    messagesPhone: null,
+  });
+  const lastCallAt = ago(5);
+
+  it("warns, never fails, with the time of that call", () => {
+    const line = whatsappCallsLine(calls("agent"), lastCallAt, { at: ago(5), callerAudioMissing: true });
+    expect(line).toEqual({ status: "warn", reason: "whatsapp_calls_no_caller_audio", params: { when: ago(5).toISOString() }, action: "whatsapp_calls_no_caller_audio" });
+  });
+
+  it("an answered call with sound keeps the line ok, as before", () => {
+    expect(brief(whatsappCallsLine(calls("agent"), lastCallAt, { at: ago(5), callerAudioMissing: false }))).toBe("ok whatsapp_calls_connected");
+    expect(brief(whatsappCallsLine(calls("agent"), lastCallAt, null))).toBe("ok whatsapp_calls_connected");
+  });
+
+  it("no agent comes first: nobody answers, so that is what the line says", () => {
+    expect(brief(whatsappCallsLine(calls(null), lastCallAt, { at: ago(5), callerAudioMissing: true }))).toBe("warn whatsapp_calls_no_agent");
+  });
+
+  it("not installed or without a number, the warning never shows", () => {
+    const missing = { at: ago(5), callerAudioMissing: true };
+    expect(brief(whatsappCallsLine({ ...calls("agent"), service: "absent" }, lastCallAt, missing))).toBe("ok whatsapp_calls_absent");
+    expect(brief(whatsappCallsLine({ ...calls("agent"), status: "disconnected" }, lastCallAt, missing))).toBe("warn whatsapp_calls_no_number");
   });
 });
 
