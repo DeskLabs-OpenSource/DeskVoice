@@ -1,6 +1,7 @@
 import { createDb, loadConfig, systemClock } from "@deskvoice/core";
 import { loadTools } from "@deskvoice/tools";
 import { loadDecisionModels, loadEngines } from "@deskvoice/voice-engine";
+import { createAmiClient } from "./ami";
 import { createAriClient } from "./ari";
 import { createLogger, messageOf } from "./log";
 import { startVoiceServer } from "./server";
@@ -14,6 +15,9 @@ const db = createDb(config.databaseUrl, config.systemDatabaseUrl);
 const [engines, tools, decisionModels] = await Promise.all([loadEngines(), loadTools(), loadDecisionModels()]);
 
 const ari = createAriClient({ url: config.ariUrl, app: config.ariApp, username: config.ariUsername, password: config.ariPassword, log });
+// A AMI interna (só leitura de eventos de segurança): o mesmo Asterisk da ARI, na porta 5038, que
+// não é publicada. Mesma senha da ARI, a mesma fronteira entre a voz e o Asterisk.
+const ami = createAmiClient({ host: new URL(config.ariUrl).hostname, port: 5038, username: config.ariUsername, secret: config.ariPassword, events: "security", log });
 const server = await startVoiceServer({
   db,
   clock: systemClock,
@@ -21,6 +25,7 @@ const server = await startVoiceServer({
   tools,
   decisionModels,
   ari,
+  ami,
   secretKey: config.secretKey,
   audioSocketPort: config.audioSocketPort,
   internalPort: Number(process.env.VOICE_INTERNAL_PORT ?? 8090),
@@ -37,6 +42,8 @@ const server = await startVoiceServer({
 // Sem Asterisk no ar o processo não morre: a escuta fica tentando, a saúde diz `fail` com o
 // motivo, e a chamada simulada funciona assim mesmo.
 ari.start();
+// Sem a AMI (o Asterisk ainda sem o manager.conf desta versão), um `warn` por queda, e só.
+ami.start();
 log("info", "voice process started", { audioSocketPort: server.audioSocketPort, internalPort: server.internalPort, webPort: server.webPort, engines: [...engines.keys()], tools: [...tools.keys()], decisionModels: [...decisionModels.keys()] });
 
 let stopping = false;

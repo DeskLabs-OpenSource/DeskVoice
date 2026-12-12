@@ -3,6 +3,7 @@ import type { Tool } from "@deskvoice/tools";
 import type { DecisionModel, VoiceEngine } from "@deskvoice/voice-engine";
 import { agentTestState, startAgentTest } from "./agent-test";
 import { createApprovalWaiter } from "./approvals";
+import type { AmiClient } from "./ami";
 import type { AriClient, AriEvent } from "./ari";
 import { AsteriskCalls } from "./asterisk-transport";
 import { startCallBacks } from "./call-backs";
@@ -33,6 +34,11 @@ export interface VoiceServerDeps {
   /** Os modelos de decisão do filtro da fala (R12, fatia 6). Sem eles, o filtro não liga. */
   decisionModels?: Map<string, DecisionModel>;
   ari: AriClient;
+  /**
+   * A AMI interna do Asterisk (só leitura de eventos de segurança, que a ARI não publica). Sem ela,
+   * o resto funciona igual. Quem fecha o servidor fecha também a conexão.
+   */
+  ami?: AmiClient;
   secretKey: Buffer;
   audioSocketPort: number;
   internalPort: number;
@@ -289,6 +295,7 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
       stopUnpair();
       await callBacks.close();
       ari.close();
+      deps.ami?.close();
       whatsappCalls.close();
       await api.close();
       for (const session of sessions) session.stop("shutdown");
