@@ -17,7 +17,7 @@ const [engines, tools, decisionModels] = await Promise.all([loadEngines(), loadT
 const ari = createAriClient({ url: config.ariUrl, app: config.ariApp, username: config.ariUsername, password: config.ariPassword, log });
 // A AMI interna (só leitura de eventos de segurança): o mesmo Asterisk da ARI, na porta 5038, que
 // não é publicada. Mesma senha da ARI, a mesma fronteira entre a voz e o Asterisk.
-const ami = createAmiClient({ host: new URL(config.ariUrl).hostname, port: 5038, username: config.ariUsername, secret: config.ariPassword, events: "security", log });
+const ami = createAmiClient({ host: new URL(config.ariUrl).hostname, port: 5038, username: config.ariUsername, secret: config.ariPassword, events: "on", log });
 const server = await startVoiceServer({
   db,
   clock: systemClock,
