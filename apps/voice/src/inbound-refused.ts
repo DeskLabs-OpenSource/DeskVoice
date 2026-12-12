@@ -113,7 +113,7 @@ export function createRefusedCallsRecorder(deps: { db: Db; clock: Clock; log?: L
       try {
         if (closed) return;
         const call = refusedCallOf(event);
-        if (call === null || sessions.has(call.sessionId)) return;
+        if (call === null) return;
         let counts = pending.get(call.trunkId);
         if (counts === undefined) {
           if (pending.size >= PENDING_TRUNKS_MAX) return;
