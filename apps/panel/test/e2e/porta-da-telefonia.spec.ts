@@ -101,6 +101,20 @@ async function until(probe: SipProbe, host: string, user: string, accept: (answe
 }
 
 /** O campo pelo começo do rótulo: o nome acessível também leva a dica, e "Provedor" aparece em outros rótulos. */
+// Gravar linha confere a faixa, e a conferência tem limite por minuto por organização (10). Os
+// testes deste arquivo gravam várias linhas na mesma organização; a gravação recusada só pelo
+// limite (429 too_many_attempts) espera a janela passar e tenta de novo. O limite não é o assunto
+// destes testes: ele tem o próprio em linha-faixa-sobreposta.spec.ts.
+async function writeTrunk(write: () => Promise<APIResponse>): Promise<APIResponse> {
+  let response = await write();
+  for (let attempt = 0; attempt < 14 && response.status() === 429; attempt++) {
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("too_many_attempts");
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    response = await write();
+  }
+  return response;
+}
+
 const label = (text: string): RegExp => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 const section = (page: Page, name: string) => page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name, exact: true }) });
 
@@ -302,19 +316,6 @@ test("porta da telefonia: o destino que não é número chega à linha reconheci
     numbers.push(((await added.json()) as { data: { id: string } }).data.id);
   };
   await signIn(page);
-  // Gravar linha confere a faixa, e a conferência tem limite por minuto por organização (10). O
-  // teste anterior grava várias linhas na mesma organização; aqui, a gravação recusada só pelo
-  // limite (429 too_many_attempts) espera a janela passar e tenta de novo. O limite não é o
-  // assunto deste teste: ele tem o próprio em linha-faixa-sobreposta.spec.ts.
-  const writeTrunk = async (write: () => Promise<APIResponse>): Promise<APIResponse> => {
-    let response = await write();
-    for (let attempt = 0; attempt < 14 && response.status() === 429; attempt++) {
-      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("too_many_attempts");
-      await new Promise((resolve) => setTimeout(resolve, 5000));
-      response = await write();
-    }
-    return response;
-  };
   const callsFrom = async (from: string): Promise<CallRow[]> =>
     ((await (await page.request.get("/api/v1/calls")).json()) as { data: CallRow[] }).data.filter((call) => call.from === from);
   const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 4000));
@@ -505,9 +506,9 @@ test("porta da telefonia: a ligação que o filtro da linha recusa fica gravada 
 
     // A linha por registro nasce com o filtro ligado; a lista é o endereço da segunda sonda, onde ela
     // registra. A primeira sonda liga pelo `line` do registro, de fora da lista.
-    const created = await page.request.post("/api/v1/trunks", {
+    const created = await writeTrunk(() => page.request.post("/api/v1/trunks", {
       data: { name, host: `${registrar.local.address}:${registrar.local.port}`, username: "sonda", password: `sonda-${unique()}${unique()}`, authMode: "register" },
-    });
+    }));
     expect(created.status()).toBe(200);
     const born = ((await created.json()) as { data: { id: string; inboundFilter: boolean } }).data;
     trunkId = born.id;
