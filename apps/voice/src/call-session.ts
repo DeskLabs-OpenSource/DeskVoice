@@ -27,12 +27,15 @@ import {
 import {
   autoCommitOrgQuery,
   handoffTargetsOf,
+  loadOrgAgenda,
   MAX_AGENT_HANDOFFS_PER_CALL,
   runTool,
   toolCalledArgs,
   TRANSFER_TO_AGENT,
+  type AgendaClient,
   type HandoffOutcome,
   type HandoffTarget,
+  type McpNet,
   type RecordingStop,
   type Tool,
   type ToolContext,
@@ -145,6 +148,8 @@ export interface CallSessionDeps {
   synthesizers?: Map<string, SpeechSynthesizer>;
   /** O motor pipeline (os testes injetam o `fetch` do cérebro e o cache das falas fixas). Padrão: o da pasta, em `engines`. */
   pipelineEngine?: PipelineEngine;
+  /** A rede do cliente da agenda do CRM (os testes injetam o `fetch`). Padrão: a de verdade. */
+  agendaNet?: McpNet;
   /**
    * A transcrição e a voz simuladas (`simulated`) só abrem por configuração de teste, como no painel
    * (`ServerDeps.simulatedPieces`, fatia 5b-2): sem isto, a coluna `agents.pipeline` escrita à mão com
@@ -493,6 +498,21 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
   let pendingTransfer: Ending | undefined;
   /** A ligação já voltou de uma transferência não atendida: não transfere de novo, por nenhum caminho. */
   let returned: { status: string; transferTo: string } | undefined;
+  /**
+   * A agenda da organização desta ligação (fatia 1b da #330), resolvida pelo `q` dela uma vez, na
+   * primeira escolha de ferramentas. O mesmo cliente atende a consulta e a marcação da ligação, que se
+   * lembram de quando o horário veio provisório. A leitura que falha não derruba a ligação: ela segue
+   * sem agenda, como a organização que não a ligou, e o erro vai ao log.
+   */
+  let agenda: AgendaClient | undefined;
+  let agendaLoaded: Promise<void> | undefined;
+  const loadAgenda = (): Promise<void> =>
+    (agendaLoaded ??= loadOrgAgenda(q, deps.secretKey, { clock, ...(deps.agendaNet !== undefined && { net: deps.agendaNet }) }).then(
+      (client) => {
+        agenda = client ?? undefined;
+      },
+      (error: unknown) => log("error", "could not read the CRM agenda; the call goes on without it", { error: messageOf(error) }),
+    ));
   /** Solta as ferramentas em espera ao começar a transferência. Um novo a cada trecho de volta. */
   let toolsRelease = new AbortController();
   /**
@@ -1127,6 +1147,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     handoff: (target, input) => handOff(session, target, input),
     // O que o motor deste trecho recebeu: a frase de uma ferramenta só manda usar outra que ele tem.
     offeredTools: new Set(enabled.keys()),
+    ...(agenda !== undefined && { agenda }),
   });
 
   async function handleToolCall(owner: Leg, call: { id: string; name: string; args: unknown }): Promise<void> {
@@ -1318,8 +1339,9 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
    * são os da organização da ligação, lidos aqui pelo `q` dela, uma vez por trecho (a abertura e a
    * passagem): a chamada da ferramenta só lê de novo o token OAuth vencido, e nada fica para a ligação seguinte.
    */
-  const toolsFor = async (names: readonly string[], targets: readonly HandoffTarget[]): Promise<Map<string, Tool>> =>
-    enabledToolsFor({
+  const toolsFor = async (names: readonly string[], targets: readonly HandoffTarget[]): Promise<Map<string, Tool>> => {
+    await loadAgenda();
+    return enabledToolsFor({
       installed: deps.tools,
       names,
       targets,
@@ -1328,8 +1350,10 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       mcpServers: await sessionMcpServers(q, deps.secretKey, log),
       // A renovação do token grava numa transação curta própria: o `q` da ligação confirma cada consulta sozinha.
       mcpTokenStore: { secretKey: deps.secretKey, transaction: (fn) => withOrg(deps.db, organizationId, fn) },
+      agenda: agenda !== undefined,
       log,
     });
+  };
 
   /**
    * `pipeline_piece_unpriced` (3b-2): uma peça do pipeline sem preço conhecido. É motivo da linha do
