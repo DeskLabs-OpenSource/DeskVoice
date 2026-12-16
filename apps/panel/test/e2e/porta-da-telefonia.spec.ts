@@ -524,7 +524,7 @@ test("porta da telefonia: a ligação que o filtro da linha recusa fica gravada 
     expect(call.status).toBeGreaterThanOrEqual(400);
     asteriskSaid([call]);
 
-    type Row = { id: string; inboundRefused?: Record<string, { at: string; calls: number }>; inboundSeen?: Record<string, unknown> };
+    type Row = { id: string; inboundRefused?: Record<string, { at: string; calls: number }>; inboundSeen?: Record<string, unknown>; inboundAllowed?: string[] };
     const row = async (): Promise<Row | undefined> => ((await (await page.request.get("/api/v1/trunks")).json()) as { data: Row[] }).data.find((entry) => entry.id === trunkId);
     // A voz grava em lote, no máximo uma vez por minuto por linha.
     await expect.poll(async () => (await row())?.inboundRefused?.[host]?.calls, { timeout: 150_000, intervals: [5_000] }).toBe(1);
@@ -555,6 +555,20 @@ test("porta da telefonia: a ligação que o filtro da linha recusa fica gravada 
     measured("filtro ligado, segunda ligação retransmitida", again);
     expect(again.status).toBeGreaterThanOrEqual(400);
     await expect.poll(async () => (await row())?.inboundRefused?.[host]?.calls, { timeout: 150_000, intervals: [5_000] }).toBe(2);
+
+    // O operador inclui o endereço em Endereços extras: a recusa continua na tela, agora com o selo
+    // "já está na lista" (tom ok), e o aviso da recusa some da Saúde da sessão.
+    expect((await writeTrunk(() => page.request.patch(`/api/v1/trunks/${trunkId}`, { data: { matchExtra: [host] } }))).status()).toBe(200);
+    await expect.poll(async () => (await row())?.inboundAllowed ?? [], { timeout: 60_000, intervals: [2_000] }).toContain(host);
+    await page.goto("/line");
+    const includedRow = section(page, name).locator("li").filter({ hasText: host });
+    const included = includedRow.getByText(line.refusedInList, { exact: true });
+    await expect(included).toBeVisible();
+    await expect(included).toHaveClass(/\bbg-ok-soft\b/);
+    await expect(includedRow).not.toContainText(line.seenOutside);
+    const afterHealth = ((await (await page.request.get("/api/v1/system/health")).json()) as { data: { trunk: { reason: string } } }).data.trunk;
+    test.info().annotations.push({ type: "saúde da linha depois de incluir", description: JSON.stringify(afterHealth) });
+    expect(afterHealth.reason).not.toBe("trunk_refused");
   } finally {
     await probe.close();
     await registrar.close();

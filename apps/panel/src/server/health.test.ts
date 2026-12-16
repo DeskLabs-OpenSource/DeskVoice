@@ -51,9 +51,9 @@ describe("phone line: calls refused by the line filter (T2)", () => {
     expect(brief(trunkLine(voice("ok", ["fail", "ok"]), { trunks: outside, now }))).toBe("fail trunk_down");
   });
 
-  it("an address already on the list, or a refusal 25 hours old, does not warn", () => {
+  it("an address already on the list, or a refusal more than 24 hours old, does not warn", () => {
     const one = (inboundAllowed: string[], hours: number) => brief(trunkLine(voice("ok", ["ok"]), { trunks: [trunk("A", inboundAllowed, { "198.51.100.7": { at: refusedAt(hours), calls: 1 } })], now }));
-    expect([one(["198.51.100.0/24"], 1), one([], 25), one([], 23.9)]).toEqual(["ok trunk_ok", "ok trunk_ok", "warn trunk_refused"]);
+    expect([one(["198.51.100.0/24"], 1), one([], 25), one([], 23.9), one([], 24 + 1 / 60)]).toEqual(["ok trunk_ok", "ok trunk_ok", "warn trunk_refused", "ok trunk_ok"]);
   });
 
   it("without the second argument the line is the same as before", () => {
