@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { INBOUND_SEEN_MAX, withSystem, type Db } from "@deskvoice/core";
+import { createDb, INBOUND_SEEN_MAX, withOrg, withSystem, type Db } from "@deskvoice/core";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { createRefusedCallsRecorder, ENDPOINT_ACL_NAME, REFUSED_FLUSH_MS, REFUSED_SESSIONS_MAX } from "./inbound-refused";
 import type { Logger } from "./log";
@@ -27,6 +27,15 @@ async function line(label: string): Promise<{ organizationId: string; trunkId: s
   const organizationId = await createOrganization(app, label);
   const trunkId = await createTrunk(app, organizationId, { authMode: "register", host: "sip.operadora.example" });
   return { organizationId, trunkId };
+}
+
+/** A URL do ambiente, com toda transação só de leitura (`default_transaction_read_only`). */
+function readOnlyUrl(name: string): string {
+  const url = process.env[name];
+  if (!url) throw new Error(`${name} is not set`);
+  const parsed = new URL(url);
+  parsed.searchParams.set("options", "-c default_transaction_read_only=on");
+  return parsed.toString();
 }
 
 const refusedOf = async (trunkId: string): Promise<unknown> =>
@@ -118,6 +127,69 @@ describe("as ligações recusadas pelo filtro da linha (T3, T4)", { timeout: 120
     expect(after["192.0.2.1"]).toBeUndefined();
     expect(after[`198.51.100.${INBOUND_SEEN_MAX}`]).toBeUndefined();
     expect(after[`198.51.100.${INBOUND_SEEN_MAX - 1}`]).toEqual({ at: ago((INBOUND_SEEN_MAX - 1) / 2), calls: 1 });
+  });
+
+  it("a gravação roda sob o papel da aplicação (RLS), no escopo da organização da linha; o papel de sistema só lê", async () => {
+    const a = await line("refused-rls-a");
+    const b = await line("refused-rls-b");
+    // O papel de sistema (que atravessa organizações) com toda transação só de leitura: ele descobre
+    // a organização da linha, e a gravação só passa se for pelo papel da aplicação, no escopo certo.
+    const system = createDb(readOnlyUrl("TEST_SYSTEM_DATABASE_URL"));
+    try {
+      const { refused, logged } = recorder({ db: { pool: app.pool, systemPool: system.pool, close: () => system.close() } });
+      refused.record(failedAcl(a.trunkId, "IPV4/UDP/203.0.113.9/5060", "rls-a-1"));
+      refused.record(failedAcl(b.trunkId, "IPV4/UDP/198.51.100.7/5060", "rls-b-1"));
+      await refused.flush();
+      expect(logged).toEqual([]);
+      expect(await refusedOf(a.trunkId)).toEqual({ "203.0.113.9": expect.objectContaining({ calls: 1 }) });
+      expect(await refusedOf(b.trunkId)).toEqual({ "198.51.100.7": expect.objectContaining({ calls: 1 }) });
+    } finally {
+      await system.close();
+    }
+    // E pela leitura: sob o papel da aplicação, no escopo de B, a linha que A gravou não aparece.
+    expect(await withOrg(app, b.organizationId, (q) => q.one("select inbound_refused from trunks where id = $1", [a.trunkId]))).toBeNull();
+    expect(await withOrg(app, a.organizationId, (q) => q.one("select inbound_refused from trunks where id = $1", [a.trunkId]))).not.toBeNull();
+  });
+
+  it("o teto das linhas que esperam a gravação: a 257ª linha entre um minuto e outro não entra, e nada quebra", async () => {
+    const PENDING_TRUNKS_MAX = 256;
+    const { trunkId } = await line("refused-pending-trunks");
+    const { refused, time, logged } = recorder();
+    // Linhas que não existem bastam para encher a espera: só a gravação confere se a linha existe.
+    const fillers = Array.from({ length: PENDING_TRUNKS_MAX }, (_, index) => `6f1d2c3b-4a59-4687-9a1b-${index.toString(16).padStart(12, "0")}`);
+    fillers.forEach((filler, index) => refused.record(failedAcl(filler, "IPV4/UDP/198.51.100.7/5060", `cheia-${index}`)));
+    expect(time.held()).toHaveLength(PENDING_TRUNKS_MAX);
+    refused.record(failedAcl(trunkId, "IPV4/UDP/203.0.113.9/5060", "a-257"));
+    expect(time.held()).toHaveLength(PENDING_TRUNKS_MAX);
+    await refused.flush();
+    expect(await refusedOf(trunkId)).toEqual({});
+    expect(logged).toEqual([]);
+    // Depois da gravação a espera esvazia, e a mesma linha, numa ligação nova, entra.
+    refused.record(failedAcl(trunkId, "IPV4/UDP/203.0.113.9/5060", "a-258"));
+    await refused.flush();
+    expect(await refusedOf(trunkId)).toMatchObject({ "203.0.113.9": { calls: 1 } });
+  });
+
+  it("o teto de endereços de uma linha entre um minuto e outro: o 65º endereço não entra, e os outros somam", async () => {
+    const PENDING_ADDRESSES_MAX = 64;
+    const { trunkId } = await line("refused-pending-addresses");
+    const { refused, logged } = recorder();
+    const address = (index: number): string => `10.0.${Math.floor(index / 250)}.${(index % 250) + 1}`;
+    for (let index = 0; index < PENDING_ADDRESSES_MAX; index++) refused.record(failedAcl(trunkId, `IPV4/UDP/${address(index)}/5060`, `e-${index}`));
+    refused.record(failedAcl(trunkId, "IPV4/UDP/1.2.3.4/5060", "e-65"));
+    // Com a mesma hora, a lista de 32 fica com os primeiros na ordem do texto: `1.2.3.4` ficaria, se
+    // tivesse entrado. Um endereço que já espera continua somando.
+    refused.record(failedAcl(trunkId, `IPV4/UDP/${address(0)}/5060`, "e-0-de-novo"));
+    await refused.flush();
+    const after = (await refusedOf(trunkId)) as Record<string, { at: string; calls: number }>;
+    expect(after["1.2.3.4"]).toBeUndefined();
+    expect(after[address(0)]).toMatchObject({ calls: 2 });
+    expect(Object.keys(after)).toHaveLength(INBOUND_SEEN_MAX);
+    expect(logged).toEqual([]);
+    // O Call-ID descartado pelo teto não ficou lembrado: depois da gravação, a mesma ligação entra.
+    refused.record(failedAcl(trunkId, "IPV4/UDP/1.2.3.4/5060", "e-65"));
+    await refused.flush();
+    expect(await refusedOf(trunkId)).toMatchObject({ "1.2.3.4": { calls: 1 } });
   });
 
   it("erro de banco: um warn, a soma daquela vez é descartada, e a próxima grava", async () => {

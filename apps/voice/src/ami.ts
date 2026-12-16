@@ -77,6 +77,14 @@ export interface AmiClientOptions {
   connect?: (port: number, host: string) => Socket;
 }
 
+/**
+ * As opções do cliente AMI do processo de voz: o mesmo Asterisk da ARI, na porta 5038 (que não é
+ * publicada), com a mesma senha da ARI, e só os eventos de segurança.
+ */
+export function voiceAmiOptions(config: { ariUrl: string; ariUsername: string; ariPassword: string }, log: Logger): AmiClientOptions {
+  return { host: new URL(config.ariUrl).hostname, port: 5038, username: config.ariUsername, secret: config.ariPassword, events: "security", log };
+}
+
 const RECONNECT_MIN_MS = 1000;
 /** A espera entre tentativas cresce até este teto. */
 export const AMI_RECONNECT_MAX_MS = 30_000;
