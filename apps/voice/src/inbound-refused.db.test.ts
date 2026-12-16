@@ -175,7 +175,11 @@ describe("as ligações recusadas pelo filtro da linha (T3, T4)", { timeout: 120
     const { trunkId } = await line("refused-pending-addresses");
     const { refused, logged } = recorder();
     const address = (index: number): string => `10.0.${Math.floor(index / 250)}.${(index % 250) + 1}`;
-    for (let index = 0; index < PENDING_ADDRESSES_MAX; index++) refused.record(failedAcl(trunkId, `IPV4/UDP/${address(index)}/5060`, `e-${index}`));
+    for (let index = 0; index < PENDING_ADDRESSES_MAX - 1; index++) refused.record(failedAcl(trunkId, `IPV4/UDP/${address(index)}/5060`, `e-${index}`));
+    // O 64º endereço entra na espera (o piso do teto): uma segunda ligação dele soma. Ele vem antes,
+    // na ordem do texto, de todos os outros, para ficar na lista de 32 depois da gravação.
+    refused.record(failedAcl(trunkId, "IPV4/UDP/1.0.0.64/5060", "e-64"));
+    refused.record(failedAcl(trunkId, "IPV4/UDP/1.0.0.64/5060", "e-64-de-novo"));
     refused.record(failedAcl(trunkId, "IPV4/UDP/1.2.3.4/5060", "e-65"));
     // Com a mesma hora, a lista de 32 fica com os primeiros na ordem do texto: `1.2.3.4` ficaria, se
     // tivesse entrado. Um endereço que já espera continua somando.
@@ -183,6 +187,7 @@ describe("as ligações recusadas pelo filtro da linha (T3, T4)", { timeout: 120
     await refused.flush();
     const after = (await refusedOf(trunkId)) as Record<string, { at: string; calls: number }>;
     expect(after["1.2.3.4"]).toBeUndefined();
+    expect(after["1.0.0.64"]).toMatchObject({ calls: 2 });
     expect(after[address(0)]).toMatchObject({ calls: 2 });
     expect(Object.keys(after)).toHaveLength(INBOUND_SEEN_MAX);
     expect(logged).toEqual([]);

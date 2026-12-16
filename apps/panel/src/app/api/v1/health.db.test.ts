@@ -127,6 +127,47 @@ describe("system health", () => {
     expect((await read()).checks.find((check) => check.id === "trunk")).toMatchObject({ status: "fail", reason: "trunk_down", params: { down: 1, total: 2 } });
   });
 
+  it("T3: the refusal of the line filter warns only the organization of the line, only with a session, and goes away when the address is on the list", async () => {
+    const a = await createOrganization(panel.app, "health refused A");
+    const b = await createOrganization(panel.app, "health refused B");
+    const ownerA = await createUser(panel.app, a, "owner");
+    const ownerB = await createUser(panel.app, b, "owner");
+    const refusedAt = new Date(T0.getTime() - 60 * 60_000).toISOString();
+    const refused = JSON.stringify({ "198.51.100.7": { at: refusedAt, calls: 1 } });
+    const insert = (org: string, authMode: "register" | "ip", inboundRefused: string) =>
+      withOrg(panel.app, org, async (q) =>
+        (
+          await q.one<{ id: string }>(
+            `insert into trunks (organization_id, name, host, auth_mode, inbound_allowed, inbound_refused) values ($1, $2, 'sip.example.test', $3, '{203.0.113.9}', $4::jsonb) returning id`,
+            [org, `Operadora ${authMode}`, authMode, inboundRefused],
+          )
+        )?.id,
+      );
+    const lineA = await insert(a, "register", "{}");
+    // A linha por IP de A com uma recusa gravada: a Saúde não a lê.
+    const ipA = await insert(a, "ip", refused);
+    const lineB = await insert(b, "register", refused);
+    panel.voice.respond = (url) => {
+      if (url === "http://voice.test/health")
+        return Response.json({ asterisk: { status: "ok", detail: "connected" }, trunks: [lineA, ipA, lineB].map((id) => ({ id, status: "ok", detail: "The provider answers." })) });
+      throw new Error(`unexpected request to ${url}`);
+    };
+    expect(line(await read(ownerA.cookie), "trunk")).toBe("ok trunk_ok");
+    expect((await read(ownerB.cookie)).checks.find((check) => check.id === "trunk")).toMatchObject({
+      status: "warn",
+      reason: "trunk_refused",
+      params: { line: "Operadora register", address: "198.51.100.7", when: refusedAt },
+      action: "trunk_refused",
+    });
+    // Sem sessão (o `healthcheck.sh`), nada muda: nem aviso, nem nome de linha, nem endereço.
+    const anonymous = await read();
+    expect(line(anonymous, "trunk")).toBe("ok trunk_ok");
+    expect(JSON.stringify(anonymous)).not.toContain("198.51.100.7");
+    // O operador inclui o endereço: o aviso some.
+    await withOrg(panel.app, b, (q) => q.exec(`update trunks set inbound_allowed = '{203.0.113.9,198.51.100.7}' where id = $1`, [lineB]));
+    expect(line(await read(ownerB.cookie), "trunk")).toBe("ok trunk_ok");
+  });
+
   it("with the voice process down: voice fails, and what depends on it says why it could not check", async () => {
     await routinesRunning();
     panel.voice.respond = () => {

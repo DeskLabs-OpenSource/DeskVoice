@@ -535,6 +535,21 @@ test("porta da telefonia: a ligação que o filtro da linha recusa fica gravada 
     // Recusada antes do plano de discagem, a ligação não entrou: nada em `inbound_seen`.
     expect(first?.inboundSeen).toEqual({});
 
+    // Fatia 2b (T4): a tela Linha mostra de onde veio a ligação recusada, fora da lista, sem botão.
+    await page.goto("/line");
+    const panel = section(page, name);
+    await expect(panel).toContainText(line.refusedTitle);
+    const refusedRow = panel.locator("li").filter({ hasText: host });
+    await expect(refusedRow).toContainText(line.seenCallsOne.split(",")[0] ?? "");
+    await expect(refusedRow).toContainText(line.seenOutside);
+    await expect(refusedRow.getByRole("button")).toHaveCount(0);
+    await expect(panel).toContainText(line.refusedHint);
+    // A Saúde da sessão: a linha com problema vence a recusa, e outra linha da instalação de teste
+    // pode estar com problema; com todas em ordem, o aviso é o desta recusa.
+    const trunkHealth = ((await (await page.request.get("/api/v1/system/health")).json()) as { data: { trunk: { reason: string; params: Record<string, unknown> } } }).data.trunk;
+    test.info().annotations.push({ type: "saúde da linha", description: JSON.stringify(trunkHealth) });
+    if (trunkHealth.reason !== "trunk_down") expect(trunkHealth).toMatchObject({ reason: "trunk_refused", params: { line: name, address: host } });
+
     // Mais uma ligação retransmitida, no minuto seguinte: soma exatamente uma.
     const again = await probe.invite(host, { to: "abc", from: mobile(), line: lineToken(), retransmit: 2 });
     measured("filtro ligado, segunda ligação retransmitida", again);
