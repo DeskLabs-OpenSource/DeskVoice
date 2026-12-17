@@ -198,7 +198,7 @@ describe("invite_existing_account_refused under contention and failure", () => {
       const runs = [1, 2].map((i) => acceptInvite(app, token, existing(`errada-${i}`), now));
       let waiting = 0;
       for (let t = 0; t < 400 && waiting < 2; t++) {
-        waiting = (await owner.pool.query<{ n: number }>("select count(*)::int as n from pg_locks where not granted")).rows[0]?.n ?? 0;
+        waiting = (await owner.pool.query<{ n: number }>("select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where not l.granted and d.datname = current_database()")).rows[0]?.n ?? 0;
         if (waiting < 2) await new Promise((resolve) => setTimeout(resolve, 25));
       }
       expect(waiting).toBeGreaterThanOrEqual(2);
