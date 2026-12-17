@@ -1,14 +1,10 @@
-import { ensureDefaultPlaygroundScenarios, playgroundScenarioInput } from "@deskvoice/core";
+import { playgroundScenarioInput } from "@deskvoice/core";
 import { handle } from "../../../../../server/context";
 import { SCENARIO_COLUMNS } from "../../../../../server/playground";
 
-// A biblioteca de cenários do Playground (spec de 16/12/2026). Os oito de SDR são semeados na
-// primeira leitura: o que já existe pelo `slug` fica como está, e quem apagou um padrão não o
-// recebe de volta.
-export const GET = handle({}, async ({ q }) => {
-  await ensureDefaultPlaygroundScenarios(q);
-  return q.many(`select ${SCENARIO_COLUMNS} from playground_scenarios order by is_default desc, name, id`);
-});
+// A biblioteca de cenários do Playground (spec de 16/12/2026). Nenhum vem semeado: ela começa
+// vazia, e quem testa cria os cenários pela tela (decisão 0024).
+export const GET = handle({}, ({ q }) => q.many(`select ${SCENARIO_COLUMNS} from playground_scenarios order by name, id`));
 
 export const POST = handle({ body: playgroundScenarioInput, configure: true, support: false }, async ({ q, body }) => {
   const created = await q.one<{ id: string }>(

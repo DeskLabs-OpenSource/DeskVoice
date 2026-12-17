@@ -4,7 +4,7 @@ import { SCENARIO_COLUMNS } from "../../../../../../server/playground";
 
 const patchBody = playgroundScenarioInput.partial().refine((value) => Object.keys(value).length > 0, { message: "nothing to change" });
 
-// Editar um cenário da organização. O `slug` é a chave do semeado e pode mudar como o resto.
+// Editar um cenário da organização. O `slug` pode mudar como o resto.
 export const PATCH = handle({ body: patchBody, configure: true, support: false }, async ({ q, params, body }) => {
   const sets: string[] = [];
   const values: unknown[] = [params.id];

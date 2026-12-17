@@ -1,5 +1,5 @@
-// O Playground de Ligação pelas rotas do painel: a biblioteca de cenários (os oito de SDR semeados
-// na primeira leitura, mais o CRUD), a sessão que vira chamada no processo de voz e a avaliação
+// O Playground de Ligação pelas rotas do painel: a biblioteca de cenários (vazia no começo, sem
+// semeadura, pela decisão 0024, mais o CRUD), a sessão que vira chamada no processo de voz e a avaliação
 // guardada no histórico (spec de 16/12/2026).
 import { randomUUID } from "node:crypto";
 import { withSystem } from "@deskvoice/core";
@@ -31,42 +31,51 @@ afterAll(async () => {
   await panel.close();
 });
 
+const scenarioBody = (slug: string) => ({
+  slug,
+  name: "Meu cenário",
+  description: "teste",
+  persona: { name: "Bruna", business: "Salão", challenge: "", revenue: "", urgency: "" },
+  script: [{ say: "Oi", goal: "abrir" }],
+  criteria: ["Falou primeiro"],
+});
+
+async function createScenarioId(slug: string): Promise<string> {
+  const created = await call(createScenario, { cookie: owner.cookie, method: "POST", body: scenarioBody(slug) });
+  expect(created.status).toBe(200);
+  return (created.data as { id: string }).id;
+}
+
 describe("playground: cenários", () => {
-  it("semeia os oito de SDR na primeira leitura, uma vez só", async () => {
+  it("a biblioteca começa vazia: nenhum cenário semeado, nem na segunda leitura", async () => {
     const first = await call(listScenarios, { cookie: operator.cookie });
-    expect(first.status).toBe(200);
-    expect(Array.isArray(first.data)).toBe(true);
-    expect((first.data as unknown[]).length).toBe(8);
+    expect([first.status, first.data]).toEqual([200, []]);
     const second = await call(listScenarios, { cookie: operator.cookie });
-    expect((second.data as unknown[]).length).toBe(8);
+    expect(second.data).toEqual([]);
   });
 
-  it("operador não cria cenário; dono cria, edita e apaga", async () => {
-    const body = {
-      slug: "meu-cenario",
-      name: "Meu cenário",
-      description: "teste",
-      persona: { name: "Bruna", business: "Salão", challenge: "", revenue: "", urgency: "" },
-      script: [{ say: "Oi", goal: "abrir" }],
-      criteria: ["Falou primeiro"],
-    };
+  it("operador não cria cenário; dono cria, lista, edita e apaga", async () => {
+    const body = scenarioBody("meu-cenario");
     expect((await call(createScenario, { cookie: operator.cookie, method: "POST", body })).status).toBe(403);
     const created = await call(createScenario, { cookie: owner.cookie, method: "POST", body });
     expect(created.status).toBe(200);
     const id = (created.data as { id: string }).id;
+    const listed = await call(listScenarios, { cookie: operator.cookie });
+    expect(listed.data).toEqual([expect.objectContaining({ id, slug: "meu-cenario", name: "Meu cenário" })]);
+    expect(Object.keys((listed.data as Array<Record<string, unknown>>)[0] ?? {})).not.toContain("isDefault");
     expect((await call(createScenario, { cookie: owner.cookie, method: "POST", body })).status).toBe(409);
     const edited = await call(patchScenario, { cookie: owner.cookie, method: "PATCH", params: { id }, body: { name: "Outro nome" } });
     expect(edited.status).toBe(200);
     expect((edited.data as { name: string }).name).toBe("Outro nome");
     expect((await call(deleteScenario, { cookie: owner.cookie, method: "DELETE", params: { id } })).status).toBe(200);
     expect((await call(deleteScenario, { cookie: owner.cookie, method: "DELETE", params: { id } })).status).toBe(404);
+    expect((await call(listScenarios, { cookie: owner.cookie })).data).toEqual([]);
   });
 });
 
 describe("playground: sessões", () => {
   it("pede a chamada ao processo de voz com o cenário e os efeitos reais só para dono/admin", async () => {
-    const scenarios = await call(listScenarios, { cookie: owner.cookie });
-    const scenarioId = (scenarios.data as Array<{ id: string }>)[0]?.id ?? "";
+    const scenarioId = await createScenarioId("para-a-sessao");
     panel.voice.respond = () => new Response(JSON.stringify({ callId: randomUUID(), token: "tok", playgroundSessionId: randomUUID() }), { status: 200, headers: { "content-type": "application/json" } });
     const forbidden = await call(createSession, { cookie: operator.cookie, method: "POST", body: { agentId: agent, scenarioId, realEffects: true } });
     expect(forbidden.status).toBe(403);
@@ -88,12 +97,12 @@ describe("playground: sessões", () => {
 
   it("a lista e o detalhe trazem a sessão com a ligação, e a avaliação fica guardada", async () => {
     const callId = await insert(panel.app, org, "insert into calls (organization_id, agent_id, direction, channel, status, started_at) values ($1, $2, 'inbound', 'web', 'completed', now()) returning id", [org, agent]);
-    const scenarioId = (await call(listScenarios, { cookie: owner.cookie })).data as Array<{ id: string }>;
+    const scenarioId = await createScenarioId("para-o-historico");
     const sessionId = await insert(
       panel.app,
       org,
       "insert into playground_sessions (organization_id, agent_id, scenario_id, call_id, user_id) values ($1, $2, $3, $4, $5) returning id",
-      [org, agent, scenarioId[0]?.id ?? null, callId, operator.id],
+      [org, agent, scenarioId, callId, operator.id],
     );
     const list = await call(listSessions, { cookie: operator.cookie });
     expect(list.status).toBe(200);

@@ -5,7 +5,7 @@ import { detectPlayground, detectedChecklist, playgroundEvaluation, type OrgQuer
 import { z } from "zod";
 import { notFound } from "./context";
 
-export const SCENARIO_COLUMNS = `id, slug, name, description, persona, script, criteria, is_default as "isDefault", created_at as "createdAt", updated_at as "updatedAt"`;
+export const SCENARIO_COLUMNS = `id, slug, name, description, persona, script, criteria, created_at as "createdAt", updated_at as "updatedAt"`;
 
 // O custo é o da ligação (`calls.cost_cents`), que soma o extrato inteiro dela (voz, filtro,
 // analista); a transcrição e os eventos moram em `call_events`, pelo `callId`.
