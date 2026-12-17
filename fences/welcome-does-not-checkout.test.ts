@@ -20,8 +20,10 @@ function allowed(uses: string): boolean {
   return /^(actions|github)\//.test(uses) && !REFUSED.some((refused) => uses.startsWith(`${refused}@`) || uses === refused);
 }
 
-/** Dado do evento escrito como expressão dentro do shell: o valor vira código antes de o bash rodar. */
-const EVENT_IN_SHELL = /\$\{\{[^}]*\bgithub\.(event|head_ref)\b[^}]*\}\}/g;
+/** Expressão `${{ }}`, casada sem gula para atravessar o `{0}` de um format(). */
+const EXPRESSION = /\$\{\{([\s\S]*?)\}\}/g;
+/** Dado do evento dentro da expressão, em ponto ou em colchetes: o valor vira código antes de o bash rodar. */
+const EVENT_DATA = /\bgithub\s*(\.\s*|\[\s*['"])(event|head_ref)\b(?!_)/;
 
 function check(root: string): string[] {
   const violations: string[] = [];
@@ -34,7 +36,9 @@ function check(root: string): string[] {
       }
       for (const step of steps) {
         if (typeof step.run !== "string") continue;
-        for (const found of step.run.match(EVENT_IN_SHELL) ?? []) violations.push(`${file}: job \`${name}\` escreve \`${found}\` no shell`);
+        for (const [found, inside] of step.run.matchAll(EXPRESSION)) {
+          if (EVENT_DATA.test(inside)) violations.push(`${file}: job \`${name}\` escreve \`${found}\` no shell`);
+        }
       }
     }
   }
@@ -54,6 +58,8 @@ describe("welcome-does-not-checkout", () => {
       ".github/workflows/after-ci.yml: job `label` usa `actions/checkout@v4`",
       ".github/workflows/after-ci.yml: job `label` usa `actions/download-artifact@v4`",
       ".github/workflows/after-ci.yml: job `label` escreve `${{ github.event.workflow_run.head_branch }}` no shell",
+      ".github/workflows/after-ci.yml: job `label` escreve `${{ format('{0}', github.event.workflow_run.head_branch) }}` no shell",
+      ".github/workflows/after-ci.yml: job `label` escreve `${{ github['event'].workflow_run.head_branch }}` no shell",
       ".github/workflows/welcome.yml: job `greet` usa `actions/checkout@v4`",
       ".github/workflows/welcome.yml: job `greet` usa `someone/comment-action@v1`",
       ".github/workflows/welcome.yml: job `greet` usa `./.github/actions/setup`",
