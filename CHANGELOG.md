@@ -3,6 +3,30 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.66.0] - 2026-12-17
+
+### Adicionado
+
+- **Playground: teste um agente por voz com cenário, avaliação e histórico** O menu Montar ganhou o Playground: escolha o agente e um cenário criado pela tela (ou converse
+  livre), ligue pelo navegador com transcrição ao vivo, cronômetro e custo, e avalie a sessão com
+  checklist, nota e observações. A biblioteca de cenários começa vazia, e só dono ou administrador
+  cria, edita ou apaga um cenário. As sessões ficam no histórico, com transcrição e comparação lado a
+  lado. Por padrão os efeitos reais ficam desligados: agenda, WhatsApp, tarefas e avisos ficam só
+  registrados, e nenhum efeito sai da instalação, nem durante nem depois da ligação. A transferência para uma
+  pessoa também é só anotada, e a ligação continua com o agente. Só dono ou administrador liga os
+  efeitos reais, por sessão. Nada a configurar em instalações existentes. Crédito: @RafAdmin.
+
+## [0.65.0] - 2026-12-17
+
+### Adicionado
+
+- **O agente marca na agenda do DeskcommCRM durante a ligação** Com o conector do DeskcommCRM configurado com o endereço do CRM (Configurações → WhatsApp → Avançado), as ferramentas de agenda (`agenda_horarios_livres`, `agenda_marcar` e `agenda_remarcar`) aparecem na aba Ferramentas do agente. Marcadas, o agente consulta os horários livres, marca e remarca na agenda do CRM durante a ligação, sempre depois de ler o dia e a hora e ouvir o sim de quem ligou. A agenda é de cada organização: a ligação usa o endereço e o token do CRM da própria organização, e a de uma nunca fala com o CRM de outra. Se a configuração não abrir, a ligação segue sem as ferramentas de agenda e o erro vai ao log. Sem o endereço do CRM, nada muda, e as ferramentas continuam fora da aba. Crédito: @edgariamaguti.
+- **A tela Linha mostra de onde vieram as ligações que o filtro da linha recusou** Na linha por registro, a tela Linha telefônica ganha, logo abaixo das ligações recebidas, o bloco das ligações que a central recusou nos últimos 30 dias porque vieram de um endereço fora da lista: cada endereço com quantas ligações e a hora da última, marcado "fora da lista", ou "já está na lista" depois que você o inclui em Endereços extras. A tela não inclui nenhum endereço sozinho: se o endereço for da operadora, confirme com ela e inclua-o você. A Saúde, aberta pela tela, passa a avisar na linha "Linha telefônica" quando uma linha recusou, nas últimas 24 horas, uma ligação de um endereço fora da lista, com o nome da linha, o endereço e a hora; uma linha com problema continua aparecendo antes desse aviso, e ele some sozinho quando o endereço entra na lista ou 24 horas depois da última recusa. A Saúde sem sessão e o `install/healthcheck.sh` não mudam. A linha por IP não muda. Nada a configurar. Crédito: @melgarafael.
+
+### Corrigido
+
+- **A ligação atendida pelo WhatsApp em que o áudio nunca conectou fica registrada e não apaga mais o aviso da Saúde** Quando o agente atende uma ligação pelo WhatsApp e o áudio nunca chega a conectar, o processo de voz grava o evento `media_not_connected`, com o número de mensagens e de amostras recebidas, e o registro do processo ganha um aviso. A linha do tempo da ligação mostra uma frase dizendo que ela foi atendida, mas que o áudio nunca conectou. Antes, essa ligação ficava igual a uma ligação com som e, se durasse 20 segundos ou mais, apagava o aviso "sem som de quem ligou" da linha "Ligação pelo WhatsApp" da Saúde; agora ela não acende nem apaga esse aviso, de qualquer duração. A fala de indisponível e a ligação que não chegou a ser atendida não gravam o evento. Quem já instalou não precisa fazer nada. Crédito: @melgarafael.
+
 ## [0.64.0] - 2026-12-12
 
 ### Adicionado
