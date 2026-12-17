@@ -2,13 +2,18 @@ name: welcome
 
 # Recebe quem abre PR a partir de um fork. Só comenta: não mede, não julga mérito.
 #
-# Roda por agenda, e não em `pull_request_target`: desde 03/12/2026 o GitHub recusa esse gatilho
-# em repositório público sem uma política de Actions que o libere, e toda execução saía como
-# startup_failure. A agenda roda com o token deste repositório e nunca vê código de fork: lê a
-# lista de PRs pela API e comenta. Quem chega espera até uns 15 minutos, mais o atraso da fila
-# de agendamento do GitHub.
+# Não usa `pull_request_target`: desde 03/12/2026 o GitHub recusa esse gatilho em repositório
+# público sem uma política de Actions que o libere (toda execução saía como startup_failure).
+# Dispara quando o `ci` de qualquer PR é pedido ou termina (`workflow_run`), e a agenda fica de
+# rede: em 17/12/2026 ela não disparou nenhuma vez em mais de 3 h, nem depois de desligar e
+# religar o workflow. `workflow_run` roda com o token deste repositório mesmo quando o `ci` veio
+# de um fork, então este job NUNCA faz checkout nem lê nada do evento: só lista os PRs pela API
+# e comenta (cerca: fences/welcome-does-not-checkout.test.ts).
 
 on:
+  workflow_run:
+    workflows: [ci]
+    types: [requested, completed]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
