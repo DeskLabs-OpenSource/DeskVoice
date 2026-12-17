@@ -313,6 +313,61 @@ missing=""; for m in $(sed -nE 's#^[[:space:]]*- \./asterisk/generated/([^:]+):.
 equal "volta para versão sem logger.conf: todo arquivo que o Compose monta existe" "" "$missing"
 echo 0 > "$FAKE_DIR/migrate_exit"; cp "$REPO/deploy/asterisk/logger.conf" "$LOGGER_MODEL"; cp "$REPO/deploy/docker-compose.yml" "$DESKVOICE_DEPLOY_DIR/docker-compose.yml"
 env_set "$E" DESKVOICE_VERSION 0.8.0; echo main > "$FAKE_DIR/git_at"
+# ── O manager.conf (DESA-544, fatia 2a, a AMI interna): mudado, o Asterisk recarrega o módulo
+#    manager, sem reiniciar. Na versão instalada (main, no git de mentira) há o modelo; a de destino
+#    traz um diferente. ──
+MANAGER_MODEL="$DESKVOICE_DEPLOY_DIR/asterisk/manager.conf.tmpl"
+cp "$MANAGER_MODEL" "$FAKE_DIR/git_checkout/main/deploy/asterisk/manager.conf.tmpl"
+for v in v0.9.11 v0.9.12; do
+  mkdir -p "$FAKE_DIR/git_checkout/$v/deploy/asterisk"
+  cp "$FAKE_DIR/git_checkout/v0.8.0/deploy/asterisk/extensions.conf" "$FAKE_DIR/git_checkout/$v/deploy/asterisk/"
+  { cat "$MANAGER_MODEL"; echo "; modelo da $v"; } > "$FAKE_DIR/git_checkout/$v/deploy/asterisk/manager.conf.tmpl"
+done
+{ echo v0.9.12; echo v0.9.11; cat "$FAKE_DIR/git_tags"; } > "$FAKE_DIR/git_tags.next"; mv "$FAKE_DIR/git_tags.next" "$FAKE_DIR/git_tags"
+env_set "$E" DESKVOICE_VERSION 0.8.0; echo main > "$FAKE_DIR/git_at"
+inode_before="$(inode "$GEN/manager.conf")"; : > "$FAKE_DIR/calls.log"
+out="$(bash "$KIT/update.sh" --to 0.9.11 --yes 2>&1)"; equal "manager.conf mudou: a atualização termina bem" 0 "$?"
+contains "manager.conf mudou: o disco tem o modelo novo" "$(cat "$GEN/manager.conf")" "; modelo da v0.9.11"
+contains "manager.conf mudou: com a senha da ARI" "$(cat "$GEN/manager.conf")" "secret = $(env_get "$DESKVOICE_DEPLOY_DIR/app.env" ARI_PASSWORD)"
+equal "manager.conf mudou: regravado no lugar" "$inode_before" "$(inode "$GEN/manager.conf")"
+equal "manager.conf mudou: ao Asterisk vai exatamente 'module reload manager', e mais nada" "module reload manager" "$(asterisk_cmds)"
+equal "manager.conf mudou: não reinicia o Asterisk" 0 "$(restarts)"
+contains "manager.conf mudou: diz que recarregou sem derrubar ligações" "$out" "Asterisk com a configuração desta versão (manager.conf), recarregada sem derrubar ligações"
+refuse "manager.conf mudou: nada fica pendente" test -e "$GEN/.reload-pending"
+# Atualizar de novo para a mesma versão: o manager.conf não muda, e o Asterisk nem recarrega nem reinicia.
+env_set "$E" DESKVOICE_VERSION 0.8.0; echo main > "$FAKE_DIR/git_at"; : > "$FAKE_DIR/calls.log"
+out="$(bash "$KIT/update.sh" --to 0.9.11 --yes 2>&1)"; equal "mesmo manager.conf: a atualização termina bem" 0 "$?"
+equal "mesmo manager.conf: nada vai ao Asterisk" "" "$(asterisk_cmds)"
+equal "mesmo manager.conf: não reinicia o Asterisk" 0 "$(restarts)"
+# O contêiner preso a um manager.conf antigo: só reiniciar resolve.
+mkdir -p "$FAKE_DIR/asterisk_mounted"; cp "$GEN"/*.conf "$FAKE_DIR/asterisk_mounted/"; echo "; de antes" >> "$FAKE_DIR/asterisk_mounted/manager.conf"
+: > "$FAKE_DIR/calls.log"; out="$(converge_asterisk 2>&1)"
+equal "manager.conf preso ao arquivo antigo: reinicia o Asterisk uma vez" 1 "$(restarts)"
+contains "manager.conf preso ao arquivo antigo: diz por quê" "$out" "o contêiner ainda lê a versão antiga de manager.conf"
+rm -rf "$FAKE_DIR/asterisk_mounted"
+# A volta para uma versão de antes do manager.conf (toda versão publicada até esta): a instalada
+# (main) não o tem, nem o Compose dela o monta; a de destino o traz, mudado, e a migration falha. O
+# checkout da volta apaga o modelo; o gerado sai, sai da lista do que recarregar, e o Compose da
+# volta não monta arquivo que não existe.
+rm -f "$FAKE_DIR/git_checkout/main/deploy/asterisk/manager.conf.tmpl"
+grep -v '/etc/asterisk/manager.conf' "$REPO/deploy/docker-compose.yml" > "$FAKE_DIR/git_checkout/main/deploy/docker-compose.yml"
+cp "$REPO/deploy/docker-compose.yml" "$FAKE_DIR/git_checkout/v0.9.12/deploy/"
+cp "$FAKE_DIR/git_checkout/main/deploy/docker-compose.yml" "$DESKVOICE_DEPLOY_DIR/docker-compose.yml"
+env_set "$E" DESKVOICE_VERSION 0.8.0; echo main > "$FAKE_DIR/git_at"
+echo 1 > "$FAKE_DIR/migrate_exit"; : > "$FAKE_DIR/calls.log"
+out="$(bash "$KIT/update.sh" --to 0.9.12 --yes 2>&1)"; equal "volta para versão sem manager.conf: sai com erro (a migration falhou)" 1 "$?"
+contains "volta para versão sem manager.conf: foi desfeita" "$out" "foi desfeita: você está de volta na versão 0.8.0"
+lacks "volta para versão sem manager.conf: não diz que a volta não terminou bem" "$out" "não terminou bem"
+refuse "volta para versão sem manager.conf: o checkout apagou o modelo (como o git de verdade)" test -e "$MANAGER_MODEL"
+refuse "volta para versão sem manager.conf: o manager.conf gerado sai" test -e "$GEN/manager.conf"
+refuse "volta para versão sem manager.conf: nada fica pendente" test -e "$GEN/.reload-pending"
+equal "volta para versão sem manager.conf: nada vai ao Asterisk (o manager.conf saiu da lista do que recarregar)" "" "$(asterisk_cmds)"
+equal "volta para versão sem manager.conf: o Asterisk não é reiniciado" 0 "$(restarts)"
+lacks "volta para versão sem manager.conf: o Compose da volta não monta o manager.conf" "$(cat "$DESKVOICE_DEPLOY_DIR/docker-compose.yml")" "generated/manager.conf"
+missing=""; for m in $(sed -nE 's#^[[:space:]]*- \./asterisk/generated/([^:]+):.*#\1#p' "$DESKVOICE_DEPLOY_DIR/docker-compose.yml"); do [ -e "$GEN/$m" ] || missing="$missing $m"; done
+equal "volta para versão sem manager.conf: todo arquivo que o Compose monta existe" "" "$missing"
+echo 0 > "$FAKE_DIR/migrate_exit"; cp "$REPO/deploy/asterisk/manager.conf.tmpl" "$MANAGER_MODEL"; cp "$REPO/deploy/docker-compose.yml" "$DESKVOICE_DEPLOY_DIR/docker-compose.yml"
+env_set "$E" DESKVOICE_VERSION 0.8.0; echo main > "$FAKE_DIR/git_at"
 # ── Imagens de terceiros: sai a que o Compose da versão de onde se saiu fixava por resumo e o da nova
 #    não fixa mais (issue #163). Só a referência exata; a de outro sistema e a que segue fixada ficam. ──
 pins() { sed -nE 's/^[[:space:]]*image:[[:space:]]*(\$\{[A-Z_]+:-)?([^}[:space:]]+@sha256:[0-9a-f]{64})\}?[[:space:]]*$/\2/p' "$DESKVOICE_DEPLOY_DIR/docker-compose.yml"; }

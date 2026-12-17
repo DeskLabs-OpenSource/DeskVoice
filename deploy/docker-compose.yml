@@ -278,7 +278,8 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     ports:
-      # Só UDP. A ARI (8088) é o controle total das chamadas e nunca sai da rede interna.
+      # Só UDP. A ARI (8088) é o controle total das chamadas e nunca sai da rede interna, nem a AMI
+      # (5038), de onde a voz lê os eventos de segurança: nenhuma das duas aparece aqui.
       - "5060:5060/udp"
       # Faixa de RTP: precisa ser idêntica à de asterisk/generated/rtp.conf.
       - "${RTP_START:-10000}-${RTP_END:-10200}:${RTP_START:-10000}-${RTP_END:-10200}/udp"
@@ -293,6 +294,8 @@ services:
       - ./asterisk/generated/modules.conf:/etc/asterisk/modules.conf:ro
       # O log vai só para o console, que o `logging` abaixo limita: sem arquivo dentro do contêiner.
       - ./asterisk/generated/logger.conf:/etc/asterisk/logger.conf:ro
+      # A AMI interna, só leitura dos eventos de segurança, com a senha da ARI. A porta não é publicada.
+      - ./asterisk/generated/manager.conf:/etc/asterisk/manager.conf:ro
       - asterisk-generated:/etc/asterisk/generated
     healthcheck:
       test: ["CMD", "asterisk", "-rx", "core show uptime"]
