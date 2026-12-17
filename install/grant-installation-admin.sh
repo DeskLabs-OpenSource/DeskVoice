@@ -39,7 +39,9 @@ reason="$(valid_email "$email")" || die "O e-mail não vale: $reason." "Confira 
 # Roda no serviço `migrate`, o mesmo de `reset-password.sh`: é o que tem a conexão certa.
 run_grant() {
   status=0
-  dc run --rm -T migrate pnpm --filter @deskvoice/routines run grant-installation-admin -- --email "$email" "$@" </dev/null || status=$?
+  # --silent: os códigos 3, 4 e 5 são respostas esperadas, e sem ele o pnpm imprime um banner de
+  # erro (com o e-mail escapado) antes da mensagem do comando. A saída do comando e o código ficam.
+  dc run --rm -T migrate pnpm --silent --filter @deskvoice/routines run grant-installation-admin -- --email "$email" "$@" </dev/null || status=$?
 }
 
 if [ "$has_org" = 0 ]; then
@@ -64,5 +66,5 @@ case "$status" in
   4) die "A organização não confere com a de onde a conta veio (veja acima). Nada foi alterado." "Confira a conta antes de dar a marca. Se é ela mesma, rode de novo com o nome da organização de onde ela veio." ;;
   7) die "A organização em que a conta $email foi criada não existe mais, ou a conta saiu dela (veja acima). A marca não pode ser dada a esta conta. Nada foi alterado." "Confira a conta acima. A origem dela não pode ser confirmada por nenhum nome." ;;
   6) die "A conta $email não participa de nenhuma organização. Nada foi alterado." "Quem administra a instalação precisa entrar numa organização antes: convide a pessoa por ela." ;;
-  *) die "Não consegui dar a marca à conta." "Confira se o banco está no ar com bash install/healthcheck.sh e rode de novo." ;;
+  *) die "Não consegui dar a marca à conta (código $status)." "Confira se o banco está no ar com bash install/healthcheck.sh e rode de novo." ;;
 esac

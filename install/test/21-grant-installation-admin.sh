@@ -13,7 +13,7 @@ grant_calls() { grep -c "run grant-installation-admin" "$FAKE_DIR/calls.log"; }
 out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clínica Aurora" 2>&1)"
 equal "marca dada sai com zero" 0 "$?"
 contains "diz que a conta passou a administrar" "$out" "passou a administrar a instalação"
-contains "chama o comando no serviço migrate" "$(calls)" "run --rm -T migrate pnpm --filter @deskvoice/routines run grant-installation-admin"
+contains "chama o comando no serviço migrate" "$(calls)" "run --rm -T migrate pnpm --silent --filter @deskvoice/routines run grant-installation-admin"
 contains "passa o e-mail e a organização" "$(calls)" "--email dono@empresa.com.br --org Clínica Aurora"
 equal "com --org, uma chamada só" 1 "$(grant_calls)"
 
@@ -68,6 +68,13 @@ contains "conta que já administrava: nada foi alterado" "$out" "já administrav
 out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clínica Aurora" 2>&1)"
 equal "conta sem organização sai com erro" 1 "$?"
 contains "conta sem organização: diz o motivo" "$out" "não participa de nenhuma organização"
+
+# Código que o script não conhece (pnpm sem o comando numa imagem antiga, por exemplo): o --silent
+# cala o pnpm, então o código aparece na mensagem.
+: > "$FAKE_DIR/calls.log"; echo 9 > "$FAKE_DIR/grant_exits"
+out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clínica Aurora" 2>&1)"
+equal "código desconhecido sai com erro" 1 "$?"
+contains "código desconhecido: diz qual foi" "$out" "Não consegui dar a marca à conta (código 9)."
 
 # A origem da conta não pode ser confirmada: o comando sai com 7, e o script mostra o cartão e para,
 # sem perguntar o nome da organização. Sem terminal e com terminal (`script` dá um terminal ao script,
