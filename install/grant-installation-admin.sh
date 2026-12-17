@@ -66,5 +66,5 @@ case "$status" in
   4) die "A organização não confere com a de onde a conta veio (veja acima). Nada foi alterado." "Confira a conta antes de dar a marca. Se é ela mesma, rode de novo com o nome da organização de onde ela veio." ;;
   7) die "A organização em que a conta $email foi criada não existe mais, ou a conta saiu dela (veja acima). A marca não pode ser dada a esta conta. Nada foi alterado." "Confira a conta acima. A origem dela não pode ser confirmada por nenhum nome." ;;
   6) die "A conta $email não participa de nenhuma organização. Nada foi alterado." "Quem administra a instalação precisa entrar numa organização antes: convide a pessoa por ela." ;;
-  *) die "Não consegui dar a marca à conta." "Confira se o banco está no ar com bash install/healthcheck.sh e rode de novo." ;;
+  *) die "Não consegui dar a marca à conta (código $status)." "Confira se o banco está no ar com bash install/healthcheck.sh e rode de novo." ;;
 esac

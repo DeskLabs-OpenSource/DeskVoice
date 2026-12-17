@@ -69,6 +69,13 @@ out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clíni
 equal "conta sem organização sai com erro" 1 "$?"
 contains "conta sem organização: diz o motivo" "$out" "não participa de nenhuma organização"
 
+# Código que o script não conhece (pnpm sem o comando numa imagem antiga, por exemplo): o --silent
+# cala o pnpm, então o código aparece na mensagem.
+: > "$FAKE_DIR/calls.log"; echo 9 > "$FAKE_DIR/grant_exits"
+out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clínica Aurora" 2>&1)"
+equal "código desconhecido sai com erro" 1 "$?"
+contains "código desconhecido: diz qual foi" "$out" "Não consegui dar a marca à conta (código 9)."
+
 # A origem da conta não pode ser confirmada: o comando sai com 7, e o script mostra o cartão e para,
 # sem perguntar o nome da organização. Sem terminal e com terminal (`script` dá um terminal ao script,
 # e a entrada já traz um nome: se o `read` rodasse, haveria uma segunda chamada).
