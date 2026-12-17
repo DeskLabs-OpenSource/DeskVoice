@@ -60,8 +60,8 @@ custo de tronco.
 ### 5.1 Dados (`db/migrations/20261217T100512_playground_de_ligacao.sql`)
 
 - **`playground_scenarios`**: `slug` (único por organização), `name`, `description`, `persona`,
-  `script` e `criteria` (jsonb, validados por zod em `packages/core/src/playground.ts`),
-  `is_default`. RLS por organização e grants como as demais.
+  `script` e `criteria` (jsonb, validados por zod em `packages/core/src/playground.ts`). RLS por
+  organização e grants como as demais.
 - **`playground_sessions`**: `agent_id`, `scenario_id` (nulo na conversa livre; apagar o cenário
   anula a coluna e mantém a sessão), `call_id` (único por organização), `user_id`, `real_effects`
   (padrão `false`), `evaluation`, `rated_at`, `is_golden`, `created_at`. Apagar o agente leva as
@@ -70,10 +70,12 @@ custo de tronco.
 
 ### 5.2 Os oito cenários de SDR
 
-Semeados por `ensureDefaultPlaygroundScenarios` (em `packages/core/src/playground.ts`) na primeira
-leitura de `GET /api/v1/playground/scenarios`: lead ideal, pede preço cedo, corrige horário, não
-qualifica, pede humano/opt-out, ocupado, pergunta se é IA e loop de comparação. O `slug` é a chave:
-o que já existe fica como está, e o padrão apagado não volta.
+São exemplos, não semeados: a biblioteca de cada organização começa vazia, e quem testa cria os
+cenários pela tela. Decisão 2A da issue [#772](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/772),
+registrada em [`0024`](../decisions/0024-playground-de-ligacao.md): cenário de venda semeado é regra
+de um ramo de negócio no núcleo, e viria só em português. Os oito, como exemplo de biblioteca: lead
+ideal, pede preço cedo, corrige horário, não qualifica, pede humano/opt-out, ocupado, pergunta se é
+IA e loop de comparação.
 
 ### 5.3 O bloco de contexto
 
@@ -111,7 +113,7 @@ encerrar, em vez de inventar um número.
 
 ### 5.7 As rotas do painel
 
-- `GET/POST /api/v1/playground/scenarios` — lista (semeia os oito) e cria (dono/admin).
+- `GET/POST /api/v1/playground/scenarios` — lista e cria (dono/admin).
 - `PATCH/DELETE /api/v1/playground/scenarios/[id]` — edita e apaga (dono/admin).
 - `GET /api/v1/playground/sessions` — histórico com agente, cenário, status, custo, avaliação e
   marca de referência.
@@ -131,7 +133,7 @@ compara duas lado a lado (duração, custo, nota, checklist e observações).
 
 ## 6. Fatias e aceite
 
-- **F1 — sessão de playground (feita):** tabelas e seed, chamada web com cenário no contexto e
+- **F1 — sessão de playground (feita):** tabelas, chamada web com cenário no contexto e
   efeitos segurados por padrão, tela mínima (agente → cenário → aviso de custo → ligar →
   transcrição/cronômetro/custo ao vivo → encerrar salva). *Aceites 1, 2 e 4.*
 - **F2 — avaliação e histórico (feita):** formulário pós-encerrar, avaliação guardada na sessão,
@@ -145,7 +147,7 @@ compara duas lado a lado (duração, custo, nota, checklist e observações).
   evento próprio de lista de não ligar no caminho da chamada).
 - **Testes:** `packages/core/src/playground.test.ts` (unidade), `apps/voice/src/playground.db.test.ts`
   (sessão, contexto, efeito segurado e efeito real) e
-  `apps/panel/src/app/api/v1/playground/playground.db.test.ts` (rotas, seed, CRUD, limites de papel).
+  `apps/panel/src/app/api/v1/playground/playground.db.test.ts` (rotas, CRUD, limites de papel).
 
 ## 7. Fora de escopo (v1)
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_PLAYGROUND_SCENARIOS,
   PLAYGROUND_BLOCK_CLOSE,
   PLAYGROUND_BLOCK_OPEN,
   detectPlayground,
@@ -11,23 +10,25 @@ import {
   playgroundScenarioInput,
 } from "./playground";
 
-describe("playground: cenários padrão", () => {
-  it("são oito, com slugs únicos, e todos passam pelo schema de entrada", () => {
-    expect(DEFAULT_PLAYGROUND_SCENARIOS).toHaveLength(8);
-    const slugs = DEFAULT_PLAYGROUND_SCENARIOS.map((scenario) => scenario.slug);
-    expect(new Set(slugs).size).toBe(8);
-    for (const scenario of DEFAULT_PLAYGROUND_SCENARIOS) {
-      const parsed = playgroundScenarioInput.safeParse(scenario);
-      expect(parsed.success).toBe(true);
-      expect(scenario.persona.name).not.toBe("");
-      expect(scenario.script.length).toBeGreaterThan(0);
-      expect(scenario.criteria.length).toBeGreaterThan(0);
-    }
+describe("playground: cenário", () => {
+  const scenario = {
+    slug: "pede-preco-cedo",
+    name: "Pede preço cedo",
+    persona: { name: "Fernanda" },
+    script: [{ say: "Oi, quanto custa?" }],
+    criteria: ["Não passou preço"],
+  };
+
+  it("aceita o cenário que a tela grava e completa os padrões", () => {
+    const parsed = playgroundScenarioInput.parse(scenario);
+    expect(parsed.description).toBe("");
+    expect(parsed.persona).toEqual({ name: "Fernanda", business: "", challenge: "", revenue: "", urgency: "" });
+    expect(parsed.script).toEqual([{ say: "Oi, quanto custa?", goal: "" }]);
   });
 
   it("recusa slug fora do formato e critério vazio", () => {
-    const bad = { ...DEFAULT_PLAYGROUND_SCENARIOS[0], slug: "Com Espaço", criteria: [""] };
-    expect(playgroundScenarioInput.safeParse(bad).success).toBe(false);
+    expect(playgroundScenarioInput.safeParse({ ...scenario, slug: "Com Espaço" }).success).toBe(false);
+    expect(playgroundScenarioInput.safeParse({ ...scenario, criteria: [""] }).success).toBe(false);
   });
 });
 

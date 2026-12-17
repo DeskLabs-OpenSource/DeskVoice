@@ -1,7 +1,7 @@
 -- Playground de Ligação (desenho em docs/specs/2026-12-16-playground-de-ligacao.md).
 --
--- Um cenário é um roteiro de teste salvo pela organização (os oito de SDR são semeados na primeira
--- abertura da tela). Uma sessão é uma ligação de teste feita pelo navegador com um cenário, ou sem
+-- Um cenário é um roteiro de teste salvo pela organização. Nenhum vem semeado: a biblioteca começa
+-- vazia (decisão 0024). Uma sessão é uma ligação de teste feita pelo navegador com um cenário, ou sem
 -- cenário nenhum (conversa livre). A ligação nasce em `calls` como qualquer chamada pelo navegador
 -- (`channel = 'web'`), e a sessão aponta para ela: o custo, a transcrição e os eventos moram lá.
 -- Nada aqui entra no extrato (`usage_ledger`): o custo da sessão é a soma das linhas da ligação.
@@ -9,7 +9,7 @@
 create table playground_scenarios (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references organizations (id) on delete cascade,
-  -- Identificador estável do cenário na organização; o semeado usa `is_default = true`.
+  -- Identificador estável do cenário na organização.
   slug text not null check (slug ~ '^[a-z0-9-]{1,60}$'),
   name text not null check (length(name) between 1 and 120),
   description text not null default '' check (length(description) <= 600),
@@ -20,13 +20,12 @@ create table playground_scenarios (
   script jsonb not null default '[]'::jsonb,
   -- Os critérios de sucesso do cenário, um por linha.
   criteria jsonb not null default '[]'::jsonb,
-  is_default boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (organization_id, id),
   unique (organization_id, slug)
 );
-create index playground_scenarios_org_idx on playground_scenarios (organization_id, is_default, name);
+create index playground_scenarios_org_idx on playground_scenarios (organization_id, name);
 
 create table playground_sessions (
   id uuid primary key default gen_random_uuid(),
