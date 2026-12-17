@@ -75,11 +75,18 @@ jobs:
           since="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
           prs="$(gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100" \
             --jq ".[] | select(.created_at >= \"${since}\") | select(.head.repo.full_name != \"${REPO}\") | .number")"
+          failed=0
           for pr in ${prs}; do
             # Filtro no próprio --jq: um `grep -q` sairia cedo, o gh levaria SIGPIPE e o pipefail
             # leria "sem acolhida", comentando de novo.
             seen="$(gh api --paginate "repos/${REPO}/issues/${pr}/comments?per_page=100" \
               --jq '.[] | select(.body | contains("<!-- deskvoice-welcome:v1 -->")) | .id')"
             [ -n "${seen}" ] && continue
-            gh api --method POST "repos/${REPO}/issues/${pr}/comments" -F "body=@${body}" --jq '.html_url'
+            # Falha num PR (conversa trancada, 403) não pode deixar os seguintes sem acolhida:
+            # anota, segue, e o passo sai vermelho no fim.
+            if ! gh api --method POST "repos/${REPO}/issues/${pr}/comments" -F "body=@${body}" --jq '.html_url'; then
+              echo "::warning::acolhida falhou no PR #${pr}"
+              failed=1
+            fi
           done
+          exit "${failed}"
