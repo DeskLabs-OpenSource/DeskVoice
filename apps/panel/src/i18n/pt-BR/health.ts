@@ -113,7 +113,7 @@ const health = {
     whatsapp_calls_service_failed: "O servidor tenta de novo em alguns minutos. O motivo está em Linha telefônica.",
     whatsapp_calls_service_down: "Veja os registros do serviço no servidor:",
     whatsapp_calls_unavailable: "Rode o atualizador no servidor: ele gera a chave que falta.",
-    crm_agenda_unreadable: "Cole o token do CRM de novo em Configurações → Integrações e salve. Isso costuma acontecer quando a chave da instalação mudou depois que o token foi gravado.",
+    crm_agenda_unreadable: "Cole o token do CRM de novo em Configurações → WhatsApp → Avançado e salve. Isso costuma acontecer quando a chave da instalação mudou depois que o token foi gravado.",
     needs_database: "Resolva a linha do banco de dados, acima.",
     needs_voice: "Resolva a linha do processo de voz, acima.",
   },

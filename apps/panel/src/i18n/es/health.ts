@@ -110,7 +110,7 @@ const health: HealthDictionary = {
     whatsapp_calls_service_failed: "El servidor lo intenta de nuevo en unos minutos. El motivo está en Línea telefónica.",
     whatsapp_calls_service_down: "Revisa los registros del servicio en el servidor:",
     whatsapp_calls_unavailable: "Ejecuta el actualizador en el servidor: genera la clave que falta.",
-    crm_agenda_unreadable: "Pega de nuevo el token del CRM en Configuración → Integraciones y guarda. Suele pasar cuando la clave de la instalación cambió después de guardar el token.",
+    crm_agenda_unreadable: "Pega de nuevo el token del CRM en Configuración → WhatsApp → Avanzado y guarda. Suele pasar cuando la clave de la instalación cambió después de guardar el token.",
     needs_database: "Resuelve la línea de la base de datos, arriba.",
     needs_voice: "Resuelve la línea del proceso de voz, arriba.",
   },
