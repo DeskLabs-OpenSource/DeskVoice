@@ -93,7 +93,7 @@ export async function runGrantAdmin(db: Db, input: { email: string; organization
       out.stderr(originUnknownText(input.email));
       return EXIT.originUnknown;
     }
-    out.stdout("Para dar a marca, confirme com --org e o nome da organização de onde a conta veio. Nada foi alterado.\n");
+    out.stdout("Para dar a marca, confirme com --org e o nome da organização em que essa pessoa trabalha (a que você espera). Nada foi alterado.\n");
     return EXIT.confirmationMissing;
   }
   const result = await grantAdmin(db, { email: email.data, organization: input.organization }, clock);

@@ -130,8 +130,8 @@ const installation: InstallationDictionary = {
     memberships: "Organizaciones de las que participa",
     membership: "{role}, desde {when}",
     disabled: "desactivado",
-    confirmLabel: "Nombre de la organización de donde vino la cuenta",
-    confirmHint: "Escribe el nombre como aparece arriba. Si la cuenta no es de quien esperas, cancela.",
+    confirmLabel: "Escribe el nombre de la organización en la que trabaja esta persona (la que esperas)",
+    confirmHint: "Si el nombre de arriba no es esa organización, cancela.",
     confirm: "Confirmar y agregar a la lista",
   },
 

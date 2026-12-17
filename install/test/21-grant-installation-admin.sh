@@ -40,6 +40,21 @@ contains "sem --org: diz como passar a organização" "$out" "--org \"Nome da or
 lacks "sem --org: não diz que deu a marca" "$out" "passou a administrar"
 equal "sem --org: só a chamada do cartão" 1 "$(grant_calls)"
 lacks "sem --org: a chamada do cartão não leva --org" "$(calls)" "--org"
+contains "sem --org: pede a organização em que a pessoa trabalha" "$out" "o nome da organização em que essa pessoa trabalha (a que você espera)"
+lacks "sem --org: não pede a organização de onde a conta veio" "$out" "de onde a conta veio"
+
+# Sem --org e com terminal: a pergunta é pela organização que você espera, não pelo nome do cartão.
+if command -v script >/dev/null 2>&1; then
+  : > "$FAKE_DIR/calls.log"; printf '5\n0\n' > "$FAKE_DIR/grant_exits"
+  printf 'Clínica Aurora\n' | script -qec "bash $KIT/grant-installation-admin.sh dono@empresa.com.br" /dev/null > "$SANDBOX/tty_out" 2>&1
+  out="$(tr -d '\r' < "$SANDBOX/tty_out")"
+  contains "com terminal: pergunta a organização em que a pessoa trabalha" "$out" "Digite o nome da organização em que essa pessoa trabalha (a que você espera):"
+  lacks "com terminal: não pergunta de onde a conta veio" "$out" "de onde esta conta veio"
+  contains "com terminal: passa o nome digitado" "$(calls)" "--email dono@empresa.com.br --org Clínica Aurora"
+  equal "com terminal: o cartão e a marca" 2 "$(grant_calls)"
+else
+  flunk "com terminal: falta o comando script (util-linux) para dar um terminal ao teste"
+fi
 rm -f "$FAKE_DIR/grant_output"
 
 # Sem --org, a conta já administrava: o comando sai com 3 e o script não pergunta nada.

@@ -129,8 +129,8 @@ const installation = {
     memberships: "Organizações de que participa",
     membership: "{role}, desde {when}",
     disabled: "desativado",
-    confirmLabel: "Nome da organização de onde a conta veio",
-    confirmHint: "Digite o nome como aparece acima. Se a conta não é de quem você espera, cancele.",
+    confirmLabel: "Digite o nome da organização em que essa pessoa trabalha (a que você espera)",
+    confirmHint: "Se o nome acima não é essa organização, cancele.",
     confirm: "Confirmar e pôr na lista",
   },
 

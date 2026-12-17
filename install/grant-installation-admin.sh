@@ -47,8 +47,8 @@ if [ "$has_org" = 0 ]; then
   # (a origem não pode ser confirmada), não pergunta nada: nenhum nome conferiria.
   run_grant
   if [ "$status" = 5 ]; then
-    [ -t 0 ] || die "Falta confirmar a organização de onde a conta veio. Nada foi alterado." "Confira a conta acima e rode de novo com o --org: bash install/grant-installation-admin.sh $email --org \"Nome da organização\""
-    read -r -p "  Digite o nome da organização de onde esta conta veio: " org || die "Não consegui ler a resposta." "Use: $usage_org"
+    [ -t 0 ] || die "Falta confirmar a organização em que essa pessoa trabalha. Nada foi alterado." "Confira a conta acima e rode de novo com o --org e o nome da organização em que essa pessoa trabalha (a que você espera): bash install/grant-installation-admin.sh $email --org \"Nome da organização\""
+    read -r -p "  Digite o nome da organização em que essa pessoa trabalha (a que você espera): " org || die "Não consegui ler a resposta." "Use: $usage_org"
     has_org=1
   fi
 fi
