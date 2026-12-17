@@ -22,7 +22,7 @@ const playground: PlaygroundDictionary = {
     urgency: "Urgencia",
   },
   realEffects: "Efectos reales activados",
-  realEffectsHint: "Desactivados, agenda, WhatsApp, tareas y avisos solo se registran: nada sale de la instalación, ni durante ni después de la llamada. Solo un dueño o administrador puede activarlos.",
+  realEffectsHint: "Desactivados, agenda, WhatsApp, tareas y avisos solo se registran: ningún efecto sale de la instalación, ni durante ni después de la llamada. Solo un dueño o administrador puede activarlos.",
   realEffectsLocked: "Solo un dueño o administrador puede activar los efectos reales.",
   transferHeld: "Con los efectos reales desactivados, la transferencia a una persona solo se anota: la llamada sigue con el agente.",
   testNotice: "Sesión de prueba: la grabación y la transcripción pertenecen solo a esta sesión.",

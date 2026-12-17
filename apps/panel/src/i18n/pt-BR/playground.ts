@@ -20,7 +20,7 @@ const playground = {
     urgency: "Urgência",
   },
   realEffects: "Efeitos reais ligados",
-  realEffectsHint: "Desligados, agenda, WhatsApp, tarefas e avisos ficam só registrados: nada sai da instalação, nem durante nem depois da ligação. Só dono ou administrador pode ligar.",
+  realEffectsHint: "Desligados, agenda, WhatsApp, tarefas e avisos ficam só registrados: nenhum efeito sai da instalação, nem durante nem depois da ligação. Só dono ou administrador pode ligar.",
   realEffectsLocked: "Só dono ou administrador pode ligar os efeitos reais.",
   transferHeld: "Com os efeitos reais desligados, a transferência para uma pessoa é só anotada: a ligação continua com o agente.",
   testNotice: "Sessão de teste: a gravação e a transcrição são só desta sessão.",

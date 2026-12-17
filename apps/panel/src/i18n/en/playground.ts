@@ -22,7 +22,7 @@ const playground: PlaygroundDictionary = {
     urgency: "Urgency",
   },
   realEffects: "Real effects on",
-  realEffectsHint: "When off, agenda, WhatsApp, tasks and notices are only recorded: nothing leaves the installation, during or after the call. Only an owner or admin can turn it on.",
+  realEffectsHint: "When off, agenda, WhatsApp, tasks and notices are only recorded: no effect leaves the installation, during or after the call. Only an owner or admin can turn it on.",
   realEffectsLocked: "Only an owner or admin can turn on real effects.",
   transferHeld: "With real effects off, a transfer to a person is only noted: the call stays with the agent.",
   testNotice: "Test session: the recording and transcript belong to this session only.",
