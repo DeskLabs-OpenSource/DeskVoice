@@ -291,21 +291,109 @@ function sqlLiteral(value: string): string {
   return `'${value}'`;
 }
 
-export type GrantInstallationAdminResult = { granted: true; accountId: string } | { granted: false; reason: "email_not_found" | "already_granted" };
+/** Uma organização da conta, como o cartão de quem dá a marca a mostra. */
+export interface AccountOrganization {
+  name: string;
+  role: TeamRole;
+  /** Quando o vínculo foi criado. */
+  since: string;
+  /** O vínculo está desativado: conta para a origem, mas a conta não entra por ele. */
+  disabled: boolean;
+}
+
+/**
+ * O cartão da conta que vai receber a marca de quem administra a instalação: quando ela foi criada,
+ * de qual organização veio e de quais participa. Quem dá a marca confirma digitando o nome da origem.
+ */
+export interface AccountForGrant {
+  accountId: string;
+  email: string;
+  createdAt: string;
+  alreadyAdmin: boolean;
+  /** A organização do vínculo `member` mais antigo, desativado incluído; `null` sem nenhum vínculo. */
+  origin: { organizationId: string; name: string } | null;
+  /** Os vínculos `member` da conta, do mais antigo para o mais novo. */
+  organizations: AccountOrganization[];
+}
+
+/**
+ * Lê o cartão da conta do e-mail, ou `null` se o e-mail não tem conta. A origem é a organização do
+ * vínculo `member` mais antigo (`created_at`, e o `id` desempata), desativado incluído: um vínculo
+ * novo, em outra organização, nunca muda de onde a conta veio. `q` tem de ser de `withSystem`; com
+ * `lock`, a conta fica travada até o fim da transação de quem chama.
+ */
+export async function readAccountForGrant(q: OrgQuery, email: string, lock = false): Promise<AccountForGrant | null> {
+  const account = await q.one<{ id: string; email: string; createdAt: Date; alreadyAdmin: boolean }>(
+    `select id, email::text as email, created_at as "createdAt", installation_admin_at is not null as "alreadyAdmin" from accounts where email = $1${lock ? " for update" : ""}`,
+    [email],
+  );
+  if (!account) return null;
+  const links = await q.many<{ organizationId: string; name: string; role: TeamRole; since: Date; disabled: boolean }>(
+    `select u.organization_id as "organizationId", o.name, u.role, u.created_at as since, u.disabled_at is not null as disabled
+       from users u join organizations o on o.id = u.organization_id
+      where u.account_id = $1 and u.kind = 'member'
+      order by u.created_at, u.id`,
+    [account.id],
+  );
+  const first = links[0];
+  return {
+    accountId: account.id,
+    email: account.email,
+    createdAt: new Date(account.createdAt).toISOString(),
+    alreadyAdmin: account.alreadyAdmin,
+    origin: first ? { organizationId: first.organizationId, name: first.name } : null,
+    organizations: links.map((link) => ({ name: link.name, role: link.role, since: new Date(link.since).toISOString(), disabled: link.disabled })),
+  };
+}
+
+/** O cartão da conta do e-mail (`readAccountForGrant`), pelo papel de sistema. Não grava nada. */
+export function describeAccountForGrant(db: Db, email: string): Promise<AccountForGrant | null> {
+  return withSystem(db, (q) => readAccountForGrant(q, email));
+}
+
+/**
+ * Se o nome digitado é o da organização de origem: sem os espaços das pontas e sem diferença de
+ * maiúsculas. Só a origem vale; o nome de outra organização da conta, não.
+ */
+export function confirmsOrigin(origin: { name: string }, organization: string): boolean {
+  return origin.name.trim().toLowerCase() === organization.trim().toLowerCase();
+}
+
+/** Por que a marca não saiu, quando a conta existe e ainda não a tem. */
+export type GrantCheckRefusal = { reason: "no_organization" } | { reason: "organization_mismatch"; origin: { name: string } };
+
+/** A conferência antes de dar a marca: a conta tem origem, e o nome digitado é o dela. */
+function checkOrigin(account: AccountForGrant, organization: string): GrantCheckRefusal | { origin: { organizationId: string; name: string } } {
+  if (!account.origin) return { reason: "no_organization" };
+  if (!confirmsOrigin(account.origin, organization)) return { reason: "organization_mismatch", origin: { name: account.origin.name } };
+  return { origin: account.origin };
+}
+
+export type GrantInstallationAdminResult =
+  | { granted: true; accountId: string }
+  | { granted: false; reason: "email_not_found" | "already_granted" | "no_organization" }
+  | { granted: false; reason: "organization_mismatch"; origin: { name: string } };
 
 /**
  * Dá a marca de quem administra a instalação à conta do e-mail. É a saída de emergência
  * (`install/grant-installation-admin.sh`), que roda de dentro da VPS: quem tem acesso ao servidor já
- * é dono da instalação. Grava `installation_admin_granted` na auditoria da instalação.
+ * é dono da instalação. Só dá a marca quando `organization` é o nome da organização de origem da
+ * conta (`readAccountForGrant`). Grava `installation_admin_granted` na auditoria da instalação, com
+ * a organização de origem.
  */
-export function grantInstallationAdmin(db: Db, email: string, now: Date): Promise<GrantInstallationAdminResult> {
+export function grantInstallationAdmin(db: Db, email: string, organization: string, now: Date): Promise<GrantInstallationAdminResult> {
   return withSystem(db, async (q) => {
-    const account = await q.one<{ id: string; already: boolean }>("select id, installation_admin_at is not null as already from accounts where email = $1 for update", [email]);
+    const account = await readAccountForGrant(q, email, true);
     if (!account) return { granted: false, reason: "email_not_found" };
-    if (account.already) return { granted: false, reason: "already_granted" };
-    await q.exec("update accounts set installation_admin_at = $2 where id = $1", [account.id, now]);
-    await recordInstallationEvent(q, now, "installation_admin_granted", { payload: { account_id: account.id, source: "command" } });
-    return { granted: true, accountId: account.id };
+    if (account.alreadyAdmin) return { granted: false, reason: "already_granted" };
+    const checked = checkOrigin(account, organization);
+    if ("reason" in checked) return { granted: false, ...checked };
+    await q.exec("update accounts set installation_admin_at = $2 where id = $1", [account.accountId, now]);
+    await recordInstallationEvent(q, now, "installation_admin_granted", {
+      organizationId: checked.origin.organizationId,
+      payload: { account_id: account.accountId, source: "command", origin_organization_id: checked.origin.organizationId },
+    });
+    return { granted: true, accountId: account.accountId };
   });
 }
 
@@ -351,12 +439,22 @@ export async function explicitAdminsTransition(q: OrgQuery): Promise<{ explicit:
 
 /**
  * Dá a marca a uma conta e grava `installation_admin_granted`. Devolve se deu (a conta que já tinha
- * a marca fica como estava). `q` tem de ser de `withSystem`, com a trava da lista.
+ * a marca fica como estava). Com `originOrganizationId` (a marca dada pela tela, depois de conferida
+ * a origem), o evento leva a organização de origem. `q` tem de ser de `withSystem`, com a trava da lista.
  */
-export async function markInstallationAdmin(q: OrgQuery, accountId: string, now: Date, detail: { actorAccountId: string | null; source: string }): Promise<boolean> {
+export async function markInstallationAdmin(
+  q: OrgQuery,
+  accountId: string,
+  now: Date,
+  detail: { actorAccountId: string | null; source: string; originOrganizationId?: string },
+): Promise<boolean> {
   const marked = await q.exec("update accounts set installation_admin_at = $2 where id = $1 and installation_admin_at is null", [accountId, now]);
   if (marked === 0) return false;
-  await recordInstallationEvent(q, now, "installation_admin_granted", { actorAccountId: detail.actorAccountId, payload: { account_id: accountId, source: detail.source } });
+  const origin = detail.originOrganizationId;
+  await recordInstallationEvent(q, now, "installation_admin_granted", {
+    actorAccountId: detail.actorAccountId,
+    ...(origin ? { organizationId: origin, payload: { account_id: accountId, source: detail.source, origin_organization_id: origin } } : { payload: { account_id: accountId, source: detail.source } }),
+  });
   return true;
 }
 
@@ -388,16 +486,27 @@ export function listInstallationAdmins(db: Db): Promise<{ explicit: boolean; adm
   });
 }
 
-export type GrantByAdminResult = { ok: true; accountId: string } | { ok: false; reason: "email_not_found" | "already_granted" };
+export type GrantByAdminResult =
+  | { ok: true; accountId: string }
+  | { ok: false; reason: "email_not_found" | "already_granted" | "no_organization" }
+  | { ok: false; reason: "organization_mismatch"; origin: { name: string } };
 
-/** Quem administra põe outra conta na lista, pelo e-mail dela (seção 3.2, regras da lista). */
-export function grantInstallationAdminBy(db: Db, actorAccountId: string, email: string, now: Date): Promise<GrantByAdminResult> {
+/**
+ * Quem administra põe outra conta na lista, pelo e-mail dela (seção 3.2, regras da lista). Só põe
+ * quando `organization` é o nome da organização de origem da conta (`readAccountForGrant`).
+ */
+export function grantInstallationAdminBy(db: Db, actorAccountId: string, email: string, organization: string, now: Date): Promise<GrantByAdminResult> {
   return withSystem(db, async (q) => {
     await lockInstallationAdmins(q);
-    const account = await q.one<{ id: string }>("select id from accounts where email = $1", [email]);
+    const account = await readAccountForGrant(q, email);
     if (!account) return { ok: false, reason: "email_not_found" };
-    if (!(await markInstallationAdmin(q, account.id, now, { actorAccountId, source: "panel" }))) return { ok: false, reason: "already_granted" };
-    return { ok: true, accountId: account.id };
+    if (account.alreadyAdmin) return { ok: false, reason: "already_granted" };
+    const checked = checkOrigin(account, organization);
+    if ("reason" in checked) return { ok: false, ...checked };
+    if (!(await markInstallationAdmin(q, account.accountId, now, { actorAccountId, source: "panel", originOrganizationId: checked.origin.organizationId }))) {
+      return { ok: false, reason: "already_granted" };
+    }
+    return { ok: true, accountId: account.accountId };
   });
 }
 

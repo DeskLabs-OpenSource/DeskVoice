@@ -1,4 +1,5 @@
-import { FOUNDING_ORGANIZATION_KEY, addMembership, enqueueTask, withOrg, withSystem } from "@deskvoice/core";
+import { randomUUID } from "node:crypto";
+import { FOUNDING_ORGANIZATION_KEY, addMembership, createAccount, enqueueTask, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearInstallationState as clear, openTestDbs } from "../../../../../../packages/core/test/helpers";
 import { NOW, call, createOrganization, createUser, openSession, startPanel } from "../../../../test/kit";
@@ -7,6 +8,7 @@ import { GET as myOrganizations } from "./auth/organizations/route";
 import { POST as switchOrganization } from "./auth/switch/route";
 import { GET as team } from "./team/route";
 import { DELETE as revokeAdmin } from "./installation/admins/[id]/route";
+import { GET as candidate } from "./installation/admins/candidate/route";
 import { GET as listAdmins, POST as grantAdmin } from "./installation/admins/route";
 import { GET as listEvents } from "./installation/events/route";
 import { POST as inviteOwner } from "./installation/organizations/[id]/invite/route";
@@ -63,7 +65,8 @@ describe("who does not administer the installation", () => {
         await call(renameOrganization, { method: "PATCH", cookie, params: { id }, body: { name: "X" } }),
         await call(inviteOwner, { method: "POST", cookie, params: { id }, body: { email: "x@example.test", name: "X" } }),
         await call(listAdmins, { cookie }),
-        await call(grantAdmin, { method: "POST", cookie, body: { email: operator.email } }),
+        await call(grantAdmin, { method: "POST", cookie, body: { email: operator.email, organization: "Fundadora" } }),
+        await call(candidate, { cookie, query: `?email=${encodeURIComponent(operator.email)}` }),
         await call(revokeAdmin, { method: "DELETE", cookie, params: { id: await accountOf(ownerOne.email) } }),
         await call(listEvents, { cookie }),
         await call(suspensionPreview, { cookie, params: { id } }),
@@ -127,13 +130,62 @@ describe("the installation area", () => {
     await call(createOrganizationRoute, { method: "POST", cookie: ownerOne.cookie, body: { name: "Cliente", shown: shown(before.creation), keep: [] } });
     const ownerAccount = await accountOf(ownerOne.email);
     expect(refusal(await call(revokeAdmin, { method: "DELETE", cookie: ownerOne.cookie, params: { id: ownerAccount } }))).toEqual([409, "last_installation_admin"]);
-    expect((await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: adminOne.email } })).status).toBe(200);
-    expect(refusal(await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: "ninguem@example.test" } }))).toEqual([404, "email_not_found"]);
+    expect((await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: adminOne.email, organization: "Fundadora" } })).status).toBe(200);
+    expect(refusal(await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: "ninguem@example.test", organization: "Fundadora" } }))).toEqual([404, "email_not_found"]);
     const listed = (await call(listAdmins, { cookie: adminOne.cookie })).data as { explicit: boolean; admins: Array<{ email: string }> };
     expect(listed.explicit).toBe(true);
     expect(listed.admins.map((admin) => admin.email).sort()).toEqual([ownerOne.email, adminOne.email].sort());
     expect((await call(revokeAdmin, { method: "DELETE", cookie: adminOne.cookie, params: { id: ownerAccount } })).status).toBe(200);
     expect(refusal(await call(listAdmins, { cookie: ownerOne.cookie }))).toEqual([403, "forbidden"]);
+  });
+});
+
+describe("putting someone on the list confirms the organization the account came from", () => {
+  const detail = (result: { text: string }): unknown => (JSON.parse(result.text) as { error?: { detail?: unknown } }).error?.detail;
+
+  it("shows the account card, refuses a POST without the organization or with another one, and grants with the origin's name", async () => {
+    const { ownerOne, operator } = await singleClient();
+    const origin = await createOrganization(panel.app, "Cliente A");
+    const person = await createUser(panel.app, origin, "owner");
+    const query = `?email=${encodeURIComponent(person.email.toUpperCase())}`;
+
+    // O cartão: quando a conta foi criada, de onde veio e de quais organizações participa. Sem o id da conta.
+    const card = await call(candidate, { cookie: ownerOne.cookie, query });
+    expect(card.status).toBe(200);
+    expect(card.data).toEqual({
+      email: person.email,
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      alreadyAdmin: false,
+      origin: { name: "Cliente A" },
+      organizations: [{ name: "Cliente A", role: "owner", since: expect.any(String), disabled: false }],
+    });
+    expect(refusal(await call(candidate, { cookie: ownerOne.cookie, query: "?email=ninguem%40example.test" }))).toEqual([404, "email_not_found"]);
+    expect(refusal(await call(candidate, { cookie: ownerOne.cookie, query: "?email=isto-nao-e-email" }))).toEqual([400, "validation_error"]);
+    // Quem não administra a instalação não vê o cartão de ninguém.
+    for (const cookie of [operator.cookie, person.cookie]) expect(refusal(await call(candidate, { cookie, query }))).toEqual([403, "forbidden"]);
+
+    // O POST exige o nome da organização.
+    expect(refusal(await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: person.email } }))).toEqual([400, "validation_error"]);
+    expect(refusal(await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: person.email, organization: "   " } }))).toEqual([400, "validation_error"]);
+
+    // Outra organização: 409 com a origem, e a conta segue fora da área da instalação.
+    const wrong = await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: person.email, organization: "Fundadora" } });
+    expect(refusal(wrong)).toEqual([409, "organization_mismatch"]);
+    expect(detail(wrong)).toEqual({ origin: "Cliente A" });
+    expect(refusal(await call(listAdmins, { cookie: person.cookie }))).toEqual([403, "forbidden"]);
+
+    // A origem, com outra caixa e espaços nas pontas: entra na lista.
+    expect((await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: person.email, organization: "  cliente a " } })).status).toBe(200);
+    expect((await call(listAdmins, { cookie: person.cookie })).status).toBe(200);
+    expect(((await call(candidate, { cookie: ownerOne.cookie, query })).data as { alreadyAdmin: boolean }).alreadyAdmin).toBe(true);
+  });
+
+  it("refuses an account with no organization with no_organization", async () => {
+    const { ownerOne } = await singleClient();
+    const email = `sem-vinculo-${randomUUID()}@example.test`;
+    await withSystem(panel.app, (q) => createAccount(q, { email, passwordHash: "x" }));
+    expect(((await call(candidate, { cookie: ownerOne.cookie, query: `?email=${encodeURIComponent(email)}` })).data as { origin: unknown }).origin).toBeNull();
+    expect(refusal(await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email, organization: "Fundadora" } }))).toEqual([409, "no_organization"]);
   });
 });
 
