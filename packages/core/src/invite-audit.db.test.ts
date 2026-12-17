@@ -184,3 +184,67 @@ describe("invite_existing_account_refused", () => {
     }
   });
 });
+
+describe("invite_existing_account_refused under contention and failure", () => {
+  it("T10: two refusals of the same invite that reach the insert at the same time record one event", async () => {
+    const person = await personIn(orgB, "certa");
+    const { token, id } = await invite(person.email);
+    // Segura as inserções na auditoria até as duas recusas estarem esperando no banco.
+    const holder = await owner.pool.connect();
+    let held = true;
+    try {
+      await holder.query("begin");
+      await holder.query("lock table installation_events in share mode");
+      const runs = [1, 2].map((i) => acceptInvite(app, token, existing(`errada-${i}`), now));
+      let waiting = 0;
+      for (let t = 0; t < 400 && waiting < 2; t++) {
+        waiting = (await owner.pool.query<{ n: number }>("select count(*)::int as n from pg_locks where not granted")).rows[0]?.n ?? 0;
+        if (waiting < 2) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(waiting).toBeGreaterThanOrEqual(2);
+      await holder.query("commit");
+      held = false;
+      expect(await Promise.all(runs)).toEqual([
+        { ok: false, reason: "invalid_credentials" },
+        { ok: false, reason: "invalid_credentials" },
+      ]);
+    } finally {
+      if (held) await holder.query("rollback");
+      holder.release();
+    }
+    expect((await eventsOf(id)).map(({ kind, payload }) => ({ kind, payload }))).toEqual([{ kind: "invite_existing_account_refused", payload: { invite_id: id } }]);
+  });
+
+  it("T11: a failure recording the refusal rises from acceptInvite, and the invite stays pending, in both refusal paths", async () => {
+    await owner.pool.query(
+      `create or replace function invite_audit_test_fail() returns trigger language plpgsql as $$
+       begin if new.kind = 'invite_existing_account_refused' then raise exception 'invite audit test failure'; end if; return new; end $$`,
+    );
+    await owner.pool.query("create trigger invite_audit_test_fail before insert on installation_events for each row execute function invite_audit_test_fail()");
+    try {
+      // A senha não confere.
+      const wrong = await personIn(orgB, "certa");
+      const first = await invite(wrong.email);
+      await expect(acceptInvite(app, first.token, existing("errada"), now)).rejects.toThrow(/invite audit test failure/);
+      expect(await pending(first.id)).toEqual({ accepted_at: null, accepted_user_id: null, revoked_at: null });
+
+      // A senha muda entre a conferência e a transação.
+      const changed = await personIn(orgB, "antes");
+      const second = await invite(changed.email);
+      const changePassword = async (password: string, stored: string) => {
+        await owner.pool.query("update accounts set password_hash = 'depois' where id = $1", [changed.accountId]);
+        return password === stored;
+      };
+      await expect(acceptInvite(app, second.token, existing("antes", changePassword), now)).rejects.toThrow(/invite audit test failure/);
+      expect(await pending(second.id)).toEqual({ accepted_at: null, accepted_user_id: null, revoked_at: null });
+      const linked = await owner.pool.query("select 1 from users where account_id = $1 and organization_id = $2", [changed.accountId, orgA]);
+      expect(linked.rows).toEqual([]);
+
+      await owner.pool.query("drop trigger invite_audit_test_fail on installation_events");
+      expect(await acceptInvite(app, first.token, existing("certa"), now)).toMatchObject({ ok: true });
+    } finally {
+      await owner.pool.query("drop trigger if exists invite_audit_test_fail on installation_events");
+      await owner.pool.query("drop function if exists invite_audit_test_fail()");
+    }
+  });
+});
