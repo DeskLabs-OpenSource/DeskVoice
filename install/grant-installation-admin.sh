@@ -39,7 +39,9 @@ reason="$(valid_email "$email")" || die "O e-mail não vale: $reason." "Confira 
 # Roda no serviço `migrate`, o mesmo de `reset-password.sh`: é o que tem a conexão certa.
 run_grant() {
   status=0
-  dc run --rm -T migrate pnpm --filter @deskvoice/routines run grant-installation-admin -- --email "$email" "$@" </dev/null || status=$?
+  # --silent: os códigos 3, 4 e 5 são respostas esperadas, e sem ele o pnpm imprime um banner de
+  # erro (com o e-mail escapado) antes da mensagem do comando. A saída do comando e o código ficam.
+  dc run --rm -T migrate pnpm --silent --filter @deskvoice/routines run grant-installation-admin -- --email "$email" "$@" </dev/null || status=$?
 }
 
 if [ "$has_org" = 0 ]; then

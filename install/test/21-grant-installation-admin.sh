@@ -13,7 +13,7 @@ grant_calls() { grep -c "run grant-installation-admin" "$FAKE_DIR/calls.log"; }
 out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clínica Aurora" 2>&1)"
 equal "marca dada sai com zero" 0 "$?"
 contains "diz que a conta passou a administrar" "$out" "passou a administrar a instalação"
-contains "chama o comando no serviço migrate" "$(calls)" "run --rm -T migrate pnpm --filter @deskvoice/routines run grant-installation-admin"
+contains "chama o comando no serviço migrate" "$(calls)" "run --rm -T migrate pnpm --silent --filter @deskvoice/routines run grant-installation-admin"
 contains "passa o e-mail e a organização" "$(calls)" "--email dono@empresa.com.br --org Clínica Aurora"
 equal "com --org, uma chamada só" 1 "$(grant_calls)"
 
