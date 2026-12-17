@@ -1,5 +1,6 @@
 import type { ApprovalOutcome, Clock, OrgQuery } from "@deskvoice/core";
 import type { ZodType } from "zod";
+import type { AgendaClient } from "./connectors/agenda";
 
 export interface ToolContext {
   organizationId: string;
@@ -54,6 +55,12 @@ export interface ToolContext {
    * só a cita se ela estiver aqui. Ausente: quem roda a ferramenta não ofereceu nenhuma (um teste, uma rotina).
    */
   offeredTools?: ReadonlySet<string>;
+  /**
+   * A agenda da organização desta ligação (`loadOrgAgenda`), resolvida pela sessão. As ferramentas de
+   * agenda usam esta antes da de `ToolDeps.agenda`, que fica para o teste. Ausente: a organização não
+   * ligou a agenda, ou quem roda a ferramenta não a resolveu (um teste, uma rotina).
+   */
+  agenda?: AgendaClient;
 }
 
 /** Um agente para quem a ligação pode passar, como a sessão o leu do banco. */
@@ -129,6 +136,12 @@ export interface Tool<Input = unknown> {
    * ao motor, mesmo marcada no agente, e o agente de exemplo não nasce com ela. Omitido vale `true`.
    */
   available?: boolean;
+  /**
+   * `true`: a ferramenta fala com a agenda. Fora do teste, quem a liga é a organização da ligação, e não
+   * o processo: a sessão a oferece quando a organização ligou a agenda (`loadOrgAgenda`), mesmo com
+   * `available: false`, e a tela a deixa marcar nas mesmas condições (fatia 1b da #330).
+   */
+  needsAgenda?: boolean;
   /**
    * `true`: nenhum agente nasce com ela, nem o de exemplo; só a tem quem a marcar na tela do agente.
    * Para a ferramenta que guarda dado novo sobre quem liga (a nota), que pede uma escolha (registro 0020, 1A).
