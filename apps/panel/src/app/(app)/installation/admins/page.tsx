@@ -30,6 +30,8 @@ interface Candidate {
   createdAt: string;
   alreadyAdmin: boolean;
   origin: { name: string } | null;
+  /** A conta tem organizações, mas a de nascimento não existe mais: nenhum nome confirma a origem. */
+  originLost: boolean;
   organizations: { name: string; role: "owner" | "admin" | "operator"; since: string; disabled: boolean }[];
 }
 
@@ -137,7 +139,11 @@ export default function InstallationAdmins() {
             <h3 className="font-bold">{t.cardTitle}</h3>
             <p className="data">{candidate.email}</p>
             <p className="text-muted">{fill(t.created, { when: formatDateTime(candidate.createdAt, locale) })}</p>
-            {candidate.origin ? <p className="font-bold">{fill(t.origin, { name: candidate.origin.name })}</p> : <Notice>{t.noOrigin}</Notice>}
+            {candidate.origin ? (
+              <p className="font-bold">{fill(t.origin, { name: candidate.origin.name })}</p>
+            ) : (
+              <Notice>{candidate.originLost ? t.originLost : t.noOrigin}</Notice>
+            )}
             {candidate.organizations.length > 0 ? (
               <div>
                 <p className="text-[0.87rem] text-muted">{t.memberships}</p>

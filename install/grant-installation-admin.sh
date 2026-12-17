@@ -43,7 +43,8 @@ run_grant() {
 }
 
 if [ "$has_org" = 0 ]; then
-  # Primeiro só o cartão da conta: o comando sai com 5 quando falta confirmar a organização.
+  # Primeiro só o cartão da conta: o comando sai com 5 quando falta confirmar a organização. Com 7
+  # (a origem não pode ser confirmada), não pergunta nada: nenhum nome conferiria.
   run_grant
   if [ "$status" = 5 ]; then
     [ -t 0 ] || die "Falta confirmar a organização de onde a conta veio. Nada foi alterado." "Confira a conta acima e rode de novo com o --org: bash install/grant-installation-admin.sh $email --org \"Nome da organização\""
@@ -61,6 +62,7 @@ case "$status" in
   3) ok "A conta $email já administrava a instalação. Nada foi alterado." ;;
   2) die "Não existe conta com o e-mail $email nesta instalação." "Confira o e-mail. Nada foi alterado." ;;
   4) die "A organização não confere com a de onde a conta veio (veja acima). Nada foi alterado." "Confira a conta antes de dar a marca. Se é ela mesma, rode de novo com o nome da organização de onde ela veio." ;;
+  7) die "A organização em que a conta $email foi criada não existe mais, ou a conta saiu dela (veja acima). A marca não pode ser dada a esta conta. Nada foi alterado." "Confira a conta acima. A origem dela não pode ser confirmada por nenhum nome." ;;
   6) die "A conta $email não participa de nenhuma organização. Nada foi alterado." "Quem administra a instalação precisa entrar numa organização antes: convide a pessoa por ela." ;;
   *) die "Não consegui dar a marca à conta." "Confira se o banco está no ar com bash install/healthcheck.sh e rode de novo." ;;
 esac

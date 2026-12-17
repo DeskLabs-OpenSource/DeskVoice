@@ -54,6 +54,37 @@ out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clíni
 equal "conta sem organização sai com erro" 1 "$?"
 contains "conta sem organização: diz o motivo" "$out" "não participa de nenhuma organização"
 
+# A origem da conta não pode ser confirmada: o comando sai com 7, e o script mostra o cartão e para,
+# sem perguntar o nome da organização. Sem terminal e com terminal (`script` dá um terminal ao script,
+# e a entrada já traz um nome: se o `read` rodasse, haveria uma segunda chamada).
+lost_card() { printf 'Conta dono@empresa.com.br\n  A organização em que esta conta foi criada não existe mais, ou a conta saiu dela\n' > "$FAKE_DIR/grant_output"; }
+: > "$FAKE_DIR/calls.log"; echo 7 > "$FAKE_DIR/grant_exits"; lost_card
+out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br 2>&1)"
+equal "origem desconhecida, sem terminal, sai com erro" 1 "$?"
+contains "origem desconhecida: mostra o cartão" "$out" "não existe mais, ou a conta saiu dela"
+contains "origem desconhecida: diz que a marca não pode ser dada" "$out" "A marca não pode ser dada a esta conta"
+lacks "origem desconhecida, sem terminal: não pede o --org" "$out" "--org \"Nome da organização\""
+equal "origem desconhecida, sem terminal: só a chamada do cartão" 1 "$(grant_calls)"
+
+if command -v script >/dev/null 2>&1; then
+  : > "$FAKE_DIR/calls.log"; printf '7\n0\n' > "$FAKE_DIR/grant_exits"; lost_card
+  printf 'Clínica Aurora\n' | script -qec "bash $KIT/grant-installation-admin.sh dono@empresa.com.br" /dev/null > "$SANDBOX/tty_out" 2>&1
+  out="$(tr -d '\r' < "$SANDBOX/tty_out")"
+  contains "origem desconhecida, com terminal: mostra o cartão" "$out" "não existe mais, ou a conta saiu dela"
+  lacks "origem desconhecida, com terminal: não pergunta o nome" "$out" "Digite o nome da organização"
+  lacks "origem desconhecida, com terminal: não diz que deu a marca" "$out" "passou a administrar"
+  equal "origem desconhecida, com terminal: só a chamada do cartão" 1 "$(grant_calls)"
+else
+  flunk "origem desconhecida, com terminal: falta o comando script (util-linux) para dar um terminal ao teste"
+fi
+
+# Com --org e a origem desconhecida, o comando também sai com 7.
+: > "$FAKE_DIR/calls.log"; echo 7 > "$FAKE_DIR/grant_exits"; lost_card
+out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "Clínica Aurora" 2>&1)"
+equal "origem desconhecida com --org sai com erro" 1 "$?"
+contains "origem desconhecida com --org: diz que a marca não pode ser dada" "$out" "A marca não pode ser dada a esta conta"
+rm -f "$FAKE_DIR/grant_output" "$FAKE_DIR/grant_exits"
+
 # --org vazio não chama o comando.
 : > "$FAKE_DIR/calls.log"; rm -f "$FAKE_DIR/grant_exits"
 out="$(bash "$KIT/grant-installation-admin.sh" dono@empresa.com.br --org "  " 2>&1)"

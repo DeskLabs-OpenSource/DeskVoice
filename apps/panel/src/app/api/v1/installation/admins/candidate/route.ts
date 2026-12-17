@@ -15,5 +15,5 @@ export const GET = handleInstallation({ support: false }, async ({ url, deps }) 
   if (!email.success) throw new ApiError(400, "validation_error", "email: invalid e-mail");
   const account = await describeAccountForGrant(deps.db, email.data);
   if (!account) throw new ApiError(404, "email_not_found", "No account on this installation uses this e-mail.");
-  return { email: account.email, createdAt: account.createdAt, alreadyAdmin: account.alreadyAdmin, origin: account.origin ? { name: account.origin.name } : null, organizations: account.organizations };
+  return { email: account.email, createdAt: account.createdAt, alreadyAdmin: account.alreadyAdmin, origin: account.origin ? { name: account.origin.name } : null, originLost: account.originLost, organizations: account.organizations };
 });

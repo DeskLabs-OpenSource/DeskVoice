@@ -20,9 +20,10 @@ const inputSchema = z.object({ email: emailSchema, organization: z.string().trim
 
 /**
  * Os códigos de saída, que `install/grant-installation-admin.sh` lê. 2 e 3 são os de antes da
- * confirmação da organização.
+ * confirmação da organização. 7: a organização em que a conta foi criada não existe mais, ou a conta
+ * saiu dela, e nenhum nome confirma a origem.
  */
-export const EXIT = { granted: 0, failed: 1, emailNotFound: 2, alreadyGranted: 3, organizationMismatch: 4, confirmationMissing: 5, noOrganization: 6 } as const;
+export const EXIT = { granted: 0, failed: 1, emailNotFound: 2, alreadyGranted: 3, organizationMismatch: 4, confirmationMissing: 5, noOrganization: 6, originUnknown: 7 } as const;
 
 /**
  * Dá a uma conta a marca de quem administra a instalação (seção 3.2 do desenho do R8). É a saída
@@ -46,13 +47,18 @@ const when = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} 
 /** O cartão da conta, em texto: quando foi criada, de onde veio e de quais organizações participa. */
 export function accountCard(account: AccountForGrant): string {
   const lines = [`Conta ${account.email}`, `  Criada em ${when(account.createdAt)}`];
-  lines.push(account.origin ? `  Veio da organização ${account.origin.name}` : "  Não participa de nenhuma organização");
+  if (account.origin) lines.push(`  Veio da organização ${account.origin.name}`);
+  else if (account.originLost) lines.push("  A organização em que esta conta foi criada não existe mais, ou a conta saiu dela");
+  else lines.push("  Não participa de nenhuma organização");
   if (account.organizations.length > 0) {
     lines.push("  Organizações de que participa:");
     for (const org of account.organizations) lines.push(`    - ${org.name}: ${ROLE[org.role]}, desde ${when(org.since)}${org.disabled ? " (desativado)" : ""}`);
   }
   return `${lines.join("\n")}\n`;
 }
+
+const originUnknownText = (email: string): string =>
+  `grant-installation-admin: a origem da conta ${email} não pode ser confirmada, e a marca não pode ser dada a ela. Nada foi alterado.\n`;
 
 export interface CommandOutput {
   stdout(text: string): void;
@@ -61,7 +67,8 @@ export interface CommandOutput {
 
 /**
  * O comando inteiro, sem o processo: devolve o código de saída. Só com `email`, mostra o cartão e
- * sai com 5 (falta confirmar a organização), sem gravar nada. Com `organization`, dá a marca se ela
+ * sai com 5 (falta confirmar a organização), sem gravar nada; com 7 se a origem é desconhecida,
+ * porque nenhum nome a confirmaria. Com `organization`, dá a marca se ela
  * confere (0), ou mostra o cartão e sai com 4 se não confere.
  */
 export async function runGrantAdmin(db: Db, input: { email: string; organization?: string }, out: CommandOutput, clock: Clock = systemClock): Promise<number> {
@@ -78,9 +85,13 @@ export async function runGrantAdmin(db: Db, input: { email: string; organization
       out.stdout(`A conta ${input.email} já administrava a instalação. Nada foi alterado.\n`);
       return EXIT.alreadyGranted;
     }
-    if (!account.origin) {
+    if (account.organizations.length === 0) {
       out.stderr(`grant-installation-admin: a conta ${input.email} não participa de nenhuma organização. Nada foi alterado.\n`);
       return EXIT.noOrganization;
+    }
+    if (!account.origin) {
+      out.stderr(originUnknownText(input.email));
+      return EXIT.originUnknown;
     }
     out.stdout("Para dar a marca, confirme com --org e o nome da organização de onde a conta veio. Nada foi alterado.\n");
     return EXIT.confirmationMissing;
@@ -100,6 +111,10 @@ export async function runGrantAdmin(db: Db, input: { email: string; organization
     case "no_organization":
       out.stderr(`grant-installation-admin: a conta ${input.email} não participa de nenhuma organização. Nada foi alterado.\n`);
       return EXIT.noOrganization;
+    case "origin_unknown":
+      out.stdout(accountCard(account));
+      out.stderr(originUnknownText(input.email));
+      return EXIT.originUnknown;
     case "organization_mismatch":
       out.stdout(accountCard(account));
       out.stderr(`grant-installation-admin: a conta veio de ${result.origin.name}; nada foi alterado.\n`);

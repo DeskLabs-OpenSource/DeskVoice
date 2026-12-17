@@ -310,16 +310,24 @@ export interface AccountForGrant {
   email: string;
   createdAt: string;
   alreadyAdmin: boolean;
-  /** A organização do vínculo `member` mais antigo, desativado incluído; `null` sem nenhum vínculo. */
+  /**
+   * A organização do vínculo de nascimento: o `member` criado junto com a conta, desativado incluído.
+   * `null` quando a conta não tem vínculo, ou quando o de nascimento não existe mais (`originLost`).
+   */
   origin: { organizationId: string; name: string } | null;
+  /** A conta tem vínculos, mas o de nascimento não existe mais: a origem não pode ser confirmada. */
+  originLost: boolean;
   /** Os vínculos `member` da conta, do mais antigo para o mais novo. */
   organizations: AccountOrganization[];
 }
 
 /**
  * Lê o cartão da conta do e-mail, ou `null` se o e-mail não tem conta. A origem é a organização do
- * vínculo `member` mais antigo (`created_at`, e o `id` desempata), desativado incluído: um vínculo
- * novo, em outra organização, nunca muda de onde a conta veio. `q` tem de ser de `withSystem`; com
+ * vínculo de nascimento: o `member` com `created_at` igual ao da conta, desativado incluído (o `id`
+ * desempata). `createMember` grava a conta e esse vínculo na mesma transação, e as contas de antes
+ * delas copiaram o `created_at` do vínculo; um vínculo criado depois nunca empata com a conta. Sem o
+ * vínculo de nascimento, a origem é desconhecida (`originLost`), e não "o mais antigo que sobrou".
+ * A comparação é no banco, para não perder os microssegundos. `q` tem de ser de `withSystem`; com
  * `lock`, a conta fica travada até o fim da transação de quem chama.
  */
 export async function readAccountForGrant(q: OrgQuery, email: string, lock = false): Promise<AccountForGrant | null> {
@@ -328,20 +336,22 @@ export async function readAccountForGrant(q: OrgQuery, email: string, lock = fal
     [email],
   );
   if (!account) return null;
-  const links = await q.many<{ organizationId: string; name: string; role: TeamRole; since: Date; disabled: boolean }>(
-    `select u.organization_id as "organizationId", o.name, u.role, u.created_at as since, u.disabled_at is not null as disabled
-       from users u join organizations o on o.id = u.organization_id
+  const links = await q.many<{ organizationId: string; name: string; role: TeamRole; since: Date; disabled: boolean; birth: boolean }>(
+    `select u.organization_id as "organizationId", o.name, u.role, u.created_at as since, u.disabled_at is not null as disabled,
+            u.created_at = a.created_at as birth
+       from users u join organizations o on o.id = u.organization_id join accounts a on a.id = u.account_id
       where u.account_id = $1 and u.kind = 'member'
       order by u.created_at, u.id`,
     [account.id],
   );
-  const first = links[0];
+  const birth = links.find((link) => link.birth);
   return {
     accountId: account.id,
     email: account.email,
     createdAt: new Date(account.createdAt).toISOString(),
     alreadyAdmin: account.alreadyAdmin,
-    origin: first ? { organizationId: first.organizationId, name: first.name } : null,
+    origin: birth ? { organizationId: birth.organizationId, name: birth.name } : null,
+    originLost: !birth && links.length > 0,
     organizations: links.map((link) => ({ name: link.name, role: link.role, since: new Date(link.since).toISOString(), disabled: link.disabled })),
   };
 }
@@ -360,18 +370,22 @@ export function confirmsOrigin(origin: { name: string }, organization: string): 
 }
 
 /** Por que a marca não saiu, quando a conta existe e ainda não a tem. */
-export type GrantCheckRefusal = { reason: "no_organization" } | { reason: "organization_mismatch"; origin: { name: string } };
+export type GrantCheckRefusal = { reason: "no_organization" | "origin_unknown" } | { reason: "organization_mismatch"; origin: { name: string } };
 
-/** A conferência antes de dar a marca: a conta tem origem, e o nome digitado é o dela. */
+/**
+ * A conferência antes de dar a marca: a conta tem origem, e o nome digitado é o dela. Sem o vínculo
+ * de nascimento, nenhum nome vale (`origin_unknown`).
+ */
 function checkOrigin(account: AccountForGrant, organization: string): GrantCheckRefusal | { origin: { organizationId: string; name: string } } {
-  if (!account.origin) return { reason: "no_organization" };
+  if (account.organizations.length === 0) return { reason: "no_organization" };
+  if (!account.origin) return { reason: "origin_unknown" };
   if (!confirmsOrigin(account.origin, organization)) return { reason: "organization_mismatch", origin: { name: account.origin.name } };
   return { origin: account.origin };
 }
 
 export type GrantInstallationAdminResult =
   | { granted: true; accountId: string }
-  | { granted: false; reason: "email_not_found" | "already_granted" | "no_organization" }
+  | { granted: false; reason: "email_not_found" | "already_granted" | "no_organization" | "origin_unknown" }
   | { granted: false; reason: "organization_mismatch"; origin: { name: string } };
 
 /**
@@ -488,7 +502,7 @@ export function listInstallationAdmins(db: Db): Promise<{ explicit: boolean; adm
 
 export type GrantByAdminResult =
   | { ok: true; accountId: string }
-  | { ok: false; reason: "email_not_found" | "already_granted" | "no_organization" }
+  | { ok: false; reason: "email_not_found" | "already_granted" | "no_organization" | "origin_unknown" }
   | { ok: false; reason: "organization_mismatch"; origin: { name: string } };
 
 /**

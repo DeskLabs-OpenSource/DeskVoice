@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { createAccount, withSystem } from "@deskvoice/core";
+import { addMembership, createAccount, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { openTestDbs } from "../../test/helpers";
+import { createOrganization, openTestDbs } from "../../test/helpers";
 import { createOwner } from "./create-owner";
 import { EXIT, runGrantAdmin } from "./grant-installation-admin";
 
@@ -72,5 +72,40 @@ describe("grant-installation-admin", () => {
     expect((await run({ email, organization: "X" })).code).toBe(6);
     expect((await run({ email })).code).toBe(6);
     expect(await marked(email)).toBe(false);
+  });
+
+  it("11. once the account left the organization it was created in, shows the card and exits 7 with or without --org, granting nothing", async () => {
+    const origin = `Clínica ${randomUUID().slice(0, 6)}`;
+    const person = await newOwner(origin);
+    const otherName = `Outra ${randomUUID().slice(0, 6)}`;
+    const other = await createOrganization(app, otherName);
+    const accountId = (await withSystem(app, (q) => q.one<{ id: string }>("select id from accounts where email = $1", [person.email])))?.id ?? "";
+    await withSystem(app, (q) => addMembership(q, { organizationId: other, accountId, name: "Rafa", role: "operator" }));
+    await withSystem(app, (q) => q.exec("delete from users u using organizations o where o.id = u.organization_id and u.account_id = $1 and o.name = $2", [accountId, origin]));
+
+    const shown = await run({ email: person.email });
+    expect(shown.code).toBe(EXIT.originUnknown);
+    expect(shown.code).toBe(7);
+    expect(shown.stdout).toContain(`Conta ${person.email}`);
+    expect(shown.stdout).toContain("A organização em que esta conta foi criada não existe mais, ou a conta saiu dela");
+    expect(shown.stdout).toContain(`- ${otherName}: operador, desde `);
+    expect(shown.stdout).not.toContain("--org");
+    expect(shown.stderr).toContain("não pode ser confirmada");
+    for (const organization of [otherName, origin]) {
+      const refused = await run({ email: person.email, organization });
+      expect(refused.code).toBe(7);
+      expect(refused.stdout).toContain("A organização em que esta conta foi criada não existe mais");
+    }
+    expect(await marked(person.email)).toBe(false);
+  });
+
+  it("14. create-owner records the birth link with exactly the account's created_at, and its name grants", async () => {
+    const organization = `Clínica ${randomUUID().slice(0, 6)}`;
+    const person = await newOwner(organization);
+    const links = await withSystem(app, (q) =>
+      q.many("select o.name, u.created_at = a.created_at as equal from users u join accounts a on a.id = u.account_id join organizations o on o.id = u.organization_id where a.email = $1", [person.email]),
+    );
+    expect(links).toEqual([{ name: organization, equal: true }]);
+    expect((await run({ email: person.email, organization })).code).toBe(0);
   });
 });

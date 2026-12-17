@@ -22,6 +22,8 @@ export const POST = handleInstallation({ support: false, body }, async ({ body, 
       throw new ApiError(409, "already_granted", "This account already administers the installation.");
     case "no_organization":
       throw new ApiError(409, "no_organization", "This account belongs to no organization.");
+    case "origin_unknown":
+      throw new ApiError(409, "origin_unknown", "The organization this account was created in no longer exists, or the account left it. Nothing was changed.");
     case "organization_mismatch":
       throw new ApiError(409, "organization_mismatch", "The organization does not match the one this account came from. Nothing was changed.", { origin: result.origin.name });
   }

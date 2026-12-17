@@ -7,6 +7,7 @@ import { GET as me } from "./auth/me/route";
 import { GET as myOrganizations } from "./auth/organizations/route";
 import { POST as switchOrganization } from "./auth/switch/route";
 import { GET as team } from "./team/route";
+import { DELETE as removeMember } from "./team/users/[id]/route";
 import { DELETE as revokeAdmin } from "./installation/admins/[id]/route";
 import { GET as candidate } from "./installation/admins/candidate/route";
 import { GET as listAdmins, POST as grantAdmin } from "./installation/admins/route";
@@ -157,6 +158,7 @@ describe("putting someone on the list confirms the organization the account came
       createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       alreadyAdmin: false,
       origin: { name: "Cliente A" },
+      originLost: false,
       organizations: [{ name: "Cliente A", role: "owner", since: expect.any(String), disabled: false }],
     });
     expect(refusal(await call(candidate, { cookie: ownerOne.cookie, query: "?email=ninguem%40example.test" }))).toEqual([404, "email_not_found"]);
@@ -184,8 +186,39 @@ describe("putting someone on the list confirms the organization the account came
     const { ownerOne } = await singleClient();
     const email = `sem-vinculo-${randomUUID()}@example.test`;
     await withSystem(panel.app, (q) => createAccount(q, { email, passwordHash: "x" }));
-    expect(((await call(candidate, { cookie: ownerOne.cookie, query: `?email=${encodeURIComponent(email)}` })).data as { origin: unknown }).origin).toBeNull();
+    expect((await call(candidate, { cookie: ownerOne.cookie, query: `?email=${encodeURIComponent(email)}` })).data).toMatchObject({ origin: null, originLost: false });
     expect(refusal(await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email, organization: "Fundadora" } }))).toEqual([409, "no_organization"]);
+  });
+
+  it("11. after A's owner removes the account from A through the team route, neither B nor A puts it on the list (409 origin_unknown)", async () => {
+    const { ownerOne } = await singleClient();
+    const a = await createOrganization(panel.app, "Cliente A");
+    const b = await createOrganization(panel.app, "Cliente B");
+    const ownerA = await createUser(panel.app, a, "owner");
+    const person = await createUser(panel.app, a, "operator");
+    const accountId = await accountOf(person.email);
+    await withSystem(panel.app, (q) => addMembership(q, { organizationId: b, accountId, name: "Pessoa", role: "operator" }));
+    expect((await call(removeMember, { method: "DELETE", cookie: ownerA.cookie, params: { id: person.id } })).status).toBe(200);
+
+    const query = `?email=${encodeURIComponent(person.email)}`;
+    const card = await call(candidate, { cookie: ownerOne.cookie, query });
+    expect(card.data).toEqual({
+      email: person.email,
+      createdAt: expect.any(String),
+      alreadyAdmin: false,
+      origin: null,
+      originLost: true,
+      organizations: [{ name: "Cliente B", role: "operator", since: expect.any(String), disabled: false }],
+    });
+    for (const organization of ["Cliente B", "Cliente A"]) {
+      const refused = await call(grantAdmin, { method: "POST", cookie: ownerOne.cookie, body: { email: person.email, organization } });
+      expect(refusal(refused)).toEqual([409, "origin_unknown"]);
+      expect(detail(refused)).toBeUndefined();
+    }
+    const left = await withSystem(panel.app, (q) => q.one<{ marked: boolean }>("select installation_admin_at is not null as marked from accounts where id = $1", [accountId]));
+    expect(left).toEqual({ marked: false });
+    const events = await withSystem(panel.app, (q) => q.many("select id from installation_events where kind = 'installation_admin_granted' and payload->>'account_id' = $1", [accountId]));
+    expect(events).toEqual([]);
   });
 });
 
