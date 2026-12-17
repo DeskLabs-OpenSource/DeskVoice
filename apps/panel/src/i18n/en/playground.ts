@@ -12,6 +12,8 @@ const playground: PlaygroundDictionary = {
   goal: "Goal",
   noPersona: "Empty lead profile: nothing enters the instructions.",
   freeChatNote: "Free conversation: no scenario and no script. The lead profile does not enter the instructions.",
+  noScenarios: "No scenarios yet. Create the first one in New scenario, or test in free conversation.",
+  noScenariosLocked: "No scenarios yet. Test in free conversation, or ask an owner or admin to create one.",
   persona: {
     name: "Name",
     business: "Business",
@@ -20,8 +22,9 @@ const playground: PlaygroundDictionary = {
     urgency: "Urgency",
   },
   realEffects: "Real effects on",
-  realEffectsHint: "Off, agenda, WhatsApp, tasks and notices are only recorded, without leaving the system. Only an owner or admin can turn it on.",
+  realEffectsHint: "When off, agenda, WhatsApp, tasks and notices are only recorded: nothing leaves the installation, during or after the call. Only an owner or admin can turn it on.",
   realEffectsLocked: "Only an owner or admin can turn on real effects.",
+  transferHeld: "With real effects off, a transfer to a person is only noted: the call stays with the agent.",
   testNotice: "Test session: the recording and transcript belong to this session only.",
   cost: {
     title: "Estimated cost",
@@ -55,7 +58,7 @@ const playground: PlaygroundDictionary = {
   },
   history: {
     title: "Session history",
-    empty: "No test session yet. Call with a scenario and the session shows up here.",
+    empty: "No test session yet. Make a test call and the session shows up here.",
     scenario: "Scenario",
     agent: "Agent",
     when: "When",
@@ -81,6 +84,9 @@ const playground: PlaygroundDictionary = {
     new: "New scenario",
     edit: "Edit scenario",
     delete: "Delete scenario",
+    deleteConfirm: "Delete the scenario {name}? Sessions that used it stay in the history, without the scenario. This cannot be undone.",
+    deleteYes: "Delete {name}",
+    deleteFailed: "The scenario could not be deleted.",
     name: "Name",
     slug: "Identifier (slug)",
     description: "Description",

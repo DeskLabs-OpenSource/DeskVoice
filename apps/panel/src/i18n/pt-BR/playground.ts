@@ -10,6 +10,8 @@ const playground = {
   goal: "Objetivo",
   noPersona: "Perfil do lead vazio: nada entra nas instruções.",
   freeChatNote: "Conversa livre: sem cenário e sem roteiro. O perfil do lead não entra nas instruções.",
+  noScenarios: "Nenhum cenário ainda. Crie o primeiro em Novo cenário, ou teste em conversa livre.",
+  noScenariosLocked: "Nenhum cenário ainda. Teste em conversa livre, ou peça a um dono ou administrador que crie um.",
   persona: {
     name: "Nome",
     business: "Negócio",
@@ -18,8 +20,9 @@ const playground = {
     urgency: "Urgência",
   },
   realEffects: "Efeitos reais ligados",
-  realEffectsHint: "Desligado, agenda, WhatsApp, tarefas e avisos ficam só registrados, sem sair do sistema. Só dono ou administrador pode ligar.",
+  realEffectsHint: "Desligados, agenda, WhatsApp, tarefas e avisos ficam só registrados: nada sai da instalação, nem durante nem depois da ligação. Só dono ou administrador pode ligar.",
   realEffectsLocked: "Só dono ou administrador pode ligar os efeitos reais.",
+  transferHeld: "Com os efeitos reais desligados, a transferência para uma pessoa é só anotada: a ligação continua com o agente.",
   testNotice: "Sessão de teste: a gravação e a transcrição são só desta sessão.",
   cost: {
     title: "Custo estimado",
@@ -53,7 +56,7 @@ const playground = {
   },
   history: {
     title: "Histórico de sessões",
-    empty: "Nenhuma sessão de teste ainda. Ligue com um cenário e a sessão aparece aqui.",
+    empty: "Nenhuma sessão de teste ainda. Faça uma ligação de teste e a sessão aparece aqui.",
     scenario: "Cenário",
     agent: "Agente",
     when: "Quando",
@@ -79,6 +82,9 @@ const playground = {
     new: "Novo cenário",
     edit: "Editar cenário",
     delete: "Apagar cenário",
+    deleteConfirm: "Apagar o cenário {name}? As sessões que o usaram continuam no histórico, sem o cenário. Esta ação não pode ser desfeita.",
+    deleteYes: "Apagar {name}",
+    deleteFailed: "Não foi possível apagar o cenário.",
     name: "Nome",
     slug: "Identificador (slug)",
     description: "Descrição",

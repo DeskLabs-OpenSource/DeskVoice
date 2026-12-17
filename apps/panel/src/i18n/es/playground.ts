@@ -12,6 +12,8 @@ const playground: PlaygroundDictionary = {
   goal: "Objetivo",
   noPersona: "Perfil del prospecto vacío: nada entra en las instrucciones.",
   freeChatNote: "Conversación libre: sin escenario y sin guion. El perfil del prospecto no entra en las instrucciones.",
+  noScenarios: "Aún no hay escenarios. Crea el primero en Nuevo escenario, o prueba en conversación libre.",
+  noScenariosLocked: "Aún no hay escenarios. Prueba en conversación libre, o pide a un dueño o administrador que cree uno.",
   persona: {
     name: "Nombre",
     business: "Negocio",
@@ -20,8 +22,9 @@ const playground: PlaygroundDictionary = {
     urgency: "Urgencia",
   },
   realEffects: "Efectos reales activados",
-  realEffectsHint: "Desactivado, agenda, WhatsApp, tareas y avisos solo se registran, sin salir del sistema. Solo un dueño o administrador puede activarlo.",
+  realEffectsHint: "Desactivados, agenda, WhatsApp, tareas y avisos solo se registran: nada sale de la instalación, ni durante ni después de la llamada. Solo un dueño o administrador puede activarlos.",
   realEffectsLocked: "Solo un dueño o administrador puede activar los efectos reales.",
+  transferHeld: "Con los efectos reales desactivados, la transferencia a una persona solo se anota: la llamada sigue con el agente.",
   testNotice: "Sesión de prueba: la grabación y la transcripción pertenecen solo a esta sesión.",
   cost: {
     title: "Costo estimado",
@@ -55,7 +58,7 @@ const playground: PlaygroundDictionary = {
   },
   history: {
     title: "Historial de sesiones",
-    empty: "Aún no hay sesión de prueba. Llama con un escenario y la sesión aparece aquí.",
+    empty: "Aún no hay sesión de prueba. Haz una llamada de prueba y la sesión aparece aquí.",
     scenario: "Escenario",
     agent: "Agente",
     when: "Cuándo",
@@ -81,6 +84,9 @@ const playground: PlaygroundDictionary = {
     new: "Nuevo escenario",
     edit: "Editar escenario",
     delete: "Borrar escenario",
+    deleteConfirm: "¿Borrar el escenario {name}? Las sesiones que lo usaron siguen en el historial, sin el escenario. Esta acción no se puede deshacer.",
+    deleteYes: "Borrar {name}",
+    deleteFailed: "No fue posible borrar el escenario.",
     name: "Nombre",
     slug: "Identificador (slug)",
     description: "Descripción",

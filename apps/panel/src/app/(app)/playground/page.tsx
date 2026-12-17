@@ -7,6 +7,7 @@ import { voiceSocketUrl, type VoiceSocketTarget } from "../../../audio/ws-url";
 import enCommon from "../../../i18n/en/common";
 import enPlayground from "../../../i18n/en/playground";
 import enTalk from "../../../i18n/en/talk";
+import { fill } from "../../../i18n/locales";
 import esCommon from "../../../i18n/es/common";
 import esPlayground from "../../../i18n/es/playground";
 import esTalk from "../../../i18n/es/talk";
@@ -41,7 +42,6 @@ interface Scenario {
   persona: Persona;
   script: Array<{ say: string; goal: string }>;
   criteria: string[];
-  isDefault: boolean;
 }
 
 interface Evaluation {
@@ -246,13 +246,16 @@ function FragmentRow({ label, left, right }: { label: string; left: boolean; rig
  * uma linha por item: no roteiro, `fala | objetivo`. */
 function ScenarioEditor({ scenario, onDone, onCancel }: { scenario: Scenario | null; onDone: () => void; onCancel: () => void }) {
   const t = useDict(ptBRPlayground, enPlayground, esPlayground);
+  const common = useDict(ptBRCommon, enCommon, esCommon);
   const [name, setName] = useState(scenario?.name ?? "");
   const [slug, setSlug] = useState(scenario?.slug ?? "");
   const [description, setDescription] = useState(scenario?.description ?? "");
   const [persona, setPersona] = useState<Persona>(scenario?.persona ?? { name: "", business: "", challenge: "", revenue: "", urgency: "" });
   const [script, setScript] = useState((scenario?.script ?? []).map((step) => (step.goal ? `${step.say} | ${step.goal}` : step.say)).join("\n"));
   const [criteria, setCriteria] = useState((scenario?.criteria ?? []).join("\n"));
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
+  const [state, setState] = useState<"idle" | "saving" | "failed" | "deleteFailed">("idle");
+  // O botão de apagar só abre o pedido de confirmação, que nomeia o cenário; nunca apaga direto.
+  const [confirming, setConfirming] = useState(false);
 
   const save = async (): Promise<void> => {
     setState("saving");
@@ -291,7 +294,7 @@ function ScenarioEditor({ scenario, onDone, onCancel }: { scenario: Scenario | n
       await api(`/playground/scenarios/${scenario.id}`, { method: "DELETE" });
       onDone();
     } catch {
-      setState("failed");
+      setState("deleteFailed");
     }
   };
 
@@ -327,13 +330,27 @@ function ScenarioEditor({ scenario, onDone, onCancel }: { scenario: Scenario | n
             {state === "saving" ? t.editor.saving : t.editor.save}
           </Button>
           <Button onClick={onCancel}>{t.history.close}</Button>
-          {scenario ? (
-            <Button variant="danger" disabled={state === "saving"} onClick={() => void remove()}>
+          {scenario && !confirming ? (
+            <Button variant="danger" disabled={state === "saving"} onClick={() => setConfirming(true)}>
               {t.editor.delete}
             </Button>
           ) : null}
           {state === "failed" ? <span className="text-[0.9rem] text-fail">{t.editor.failed}</span> : null}
         </div>
+        {scenario && confirming ? (
+          <Notice tone="fail">
+            <p>{fill(t.editor.deleteConfirm, { name: scenario.name })}</p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Button variant="danger" busy={state === "saving"} onClick={() => void remove()}>
+                {fill(t.editor.deleteYes, { name: scenario.name })}
+              </Button>
+              <Button variant="ghost" onClick={() => setConfirming(false)}>
+                {common.actions.cancel}
+              </Button>
+            </div>
+            {state === "deleteFailed" ? <p className="text-fail">{t.editor.deleteFailed}</p> : null}
+          </Notice>
+        ) : null}
       </div>
     </Panel>
   );
@@ -503,6 +520,7 @@ export default function PlaygroundPage() {
                   ))}
                 </Select>
               </Field>
+              {scenarios.data.length === 0 ? <p className="text-[0.93rem] text-muted">{canConfigure ? t.noScenarios : t.noScenariosLocked}</p> : null}
               <Field label={t.scenario}>
                 <Select value={scenario?.id ?? ""} onChange={(event) => setScenarioId(event.target.value)}>
                   <option value="">{t.freeChat}</option>
@@ -588,6 +606,7 @@ export default function PlaygroundPage() {
               <div className="grid gap-2 border-t border-line pt-5">
                 <Switch checked={canConfigure && realEffects} onChange={setRealEffects} label={t.realEffects} disabled={!canConfigure} />
                 <p className="text-[0.87rem] text-muted">{canConfigure ? t.realEffectsHint : t.realEffectsLocked}</p>
+                {canConfigure && realEffects ? null : <p className="text-[0.87rem] text-muted">{t.transferHeld}</p>}
               </div>
 
               <div className="grid gap-3 border-t border-line pt-5">
