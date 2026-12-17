@@ -108,8 +108,8 @@ async function createScenario(organizationId: string, persona: Record<string, st
   const id = randomUUID();
   await withSystem(app, (q) =>
     q.exec(
-      `insert into playground_scenarios (id, organization_id, slug, name, persona, script, criteria, is_default)
-       values ($1, $2, 'lead-ideal', 'Lead ideal', $3::jsonb, '[]'::jsonb, '[]'::jsonb, true)`,
+      `insert into playground_scenarios (id, organization_id, slug, name, persona, script, criteria)
+       values ($1, $2, 'lead-ideal', 'Lead ideal', $3::jsonb, '[]'::jsonb, '[]'::jsonb)`,
       [id, organizationId, JSON.stringify(persona)],
     ),
   );
