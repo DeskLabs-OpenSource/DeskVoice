@@ -167,8 +167,9 @@ export interface Tool<Input = unknown> {
   server?: string;
   /**
    * `"outside"`: a ferramenta escreve fora do sistema (agenda, WhatsApp, webhook, tarefa, aviso à
-   * equipe, pedido de aprovação), e é essa a lista que a sessão de playground sem efeitos reais
-   * segura no `runTool`. Omitido: a ferramenta só mexe no estado da ligação ou lê.
+   * equipe, pedido de aprovação, transferência a um humano), e é essa a lista que a sessão de
+   * playground sem efeitos reais segura no `runTool`. Omitido: a ferramenta só mexe no estado da
+   * ligação ou lê.
    */
   effect?: "outside";
   run(input: Input, ctx: ToolContext): Promise<ToolResult>;

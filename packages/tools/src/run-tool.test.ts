@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { defineTool } from "./define-tool";
 import { runTool, WITHHELD_MESSAGE } from "./run-tool";
+import transferToHuman from "./tools/transfer_to_human";
 import type { ToolContext } from "./types";
 
 const AGORA = new Date("2026-12-17T12:00:00-03:00");
@@ -83,5 +84,16 @@ describe("runTool na sessão sem efeitos reais", () => {
       expect(result).toEqual({ ok: true, message: "enviado" });
       expect(ctx.events[1]?.payload).not.toHaveProperty("withheld");
     }
+  });
+
+  it("segura a transferência a um humano: a ligação não é passada adiante e o tool_result marca withheld", async () => {
+    const ctx = contexto(true);
+
+    const result = await runTool(transferToHuman, { reason: "Pediu um atendente.", summary: "Ricardo quer falar com alguém sobre o plano." }, ctx);
+
+    expect(transferToHuman.effect).toBe("outside");
+    expect(result).toEqual({ ok: true, withheld: true, message: WITHHELD_MESSAGE });
+    expect(ctx.events.map((event) => event.kind)).toEqual(["tool_called", "tool_result"]);
+    expect(ctx.events[1]?.payload).toMatchObject({ name: "transfer_to_human", ok: true, withheld: true });
   });
 });
