@@ -231,6 +231,11 @@ export interface Trunk {
    * (`status`/`lastError`): as conferências da linha não o apagam.
    */
   inboundWarning: string | null;
+  /**
+   * De onde vieram as ligações que o filtro de entrada da linha recusou, na mesma forma. Só a linha
+   * por registro grava.
+   */
+  inboundRefused?: InboundSeen;
   status: string;
   lastCheckAt: string | null;
   lastError: string | null;
