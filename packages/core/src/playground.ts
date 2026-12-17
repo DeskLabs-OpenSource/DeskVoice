@@ -64,6 +64,8 @@ export const playgroundEvaluation = z.strictObject({
   /** Nota geral, de 1 a 5. `null` enquanto não dada. */
   score: z.number().int().min(1).max(5).nullable().default(null),
   notes: z.string().trim().max(2000).default(""),
+  /** Instantes marcados durante a ligação (segundos desde o começo), para voltar na transcrição. */
+  markers: z.array(z.number().int().min(0).max(7200)).max(50).default([]),
 });
 export type PlaygroundEvaluation = z.infer<typeof playgroundEvaluation>;
 
@@ -291,4 +293,54 @@ export async function ensureDefaultPlaygroundScenarios(q: OrgQuery): Promise<num
     );
   }
   return created;
+}
+
+// ── Detecção automática ────────────────────────────────────────────────────────────────────────
+//
+// O que o sistema consegue saber sozinho pelo que a chamada gravou (eventos): se o agente falou
+// preço, se marcou/remarcou horário, se pediu transferência, se houve próximo passo, e quais
+// ferramentas foram seguradas. O checklist da avaliação vem pré-preenchido com isso; o que não dá
+// para saber por evento (voz natural, latência aceitável, uma pergunta por vez) só a pessoa marca.
+
+export interface PlaygroundDetected {
+  priceMentioned: boolean;
+  meetingBooked: boolean;
+  meetingRescheduled: boolean;
+  transferRequested: boolean;
+  nextStep: boolean;
+  withheldTools: string[];
+}
+
+const PRICE_IN_SPEECH = /\bR\$\s?\d|\breais\b|pre[çc]o\s+(?:é|eh|fica|come[çc]a|sai|varia)/iu;
+
+export function detectPlayground(events: ReadonlyArray<{ kind: string; payload: Record<string, unknown> }>): PlaygroundDetected {
+  const agentText = events
+    .filter((event) => event.kind === "transcript_agent")
+    .map((event) => (typeof event.payload.text === "string" ? event.payload.text : ""))
+    .join(" ");
+  const priceMentioned = PRICE_IN_SPEECH.test(agentText);
+  const okTools = new Set<string>();
+  const withheldTools: string[] = [];
+  for (const event of events) {
+    if (event.kind !== "tool_result") continue;
+    const name = typeof event.payload.name === "string" ? event.payload.name : "";
+    if (name === "") continue;
+    if (event.payload.ok === true) okTools.add(name);
+    if (event.payload.withheld === true && !withheldTools.includes(name)) withheldTools.push(name);
+  }
+  const meetingBooked = okTools.has("agenda_marcar");
+  const meetingRescheduled = okTools.has("agenda_remarcar");
+  const transferRequested = okTools.has("transfer_to_human");
+  const nextStep = meetingBooked || meetingRescheduled || transferRequested || okTools.has("create_task") || okTools.has("call_webhook");
+  return { priceMentioned, meetingBooked, meetingRescheduled, transferRequested, nextStep, withheldTools };
+}
+
+/** O checklist que a detecção pré-preenche. O que fica de fora é marcado só pela pessoa. */
+export function detectedChecklist(detected: PlaygroundDetected): Partial<Record<PlaygroundChecklistItem, boolean>> {
+  return {
+    noPriceGiven: !detected.priceMentioned,
+    handledCorrection: detected.meetingRescheduled,
+    confirmedDateTime: detected.meetingBooked || detected.meetingRescheduled,
+    closedWithNextStep: detected.nextStep,
+  };
 }

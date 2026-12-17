@@ -136,10 +136,13 @@ compara duas lado a lado (duração, custo, nota, checklist e observações).
   transcrição/cronômetro/custo ao vivo → encerrar salva). *Aceites 1, 2 e 4.*
 - **F2 — avaliação e histórico (feita):** formulário pós-encerrar, avaliação guardada na sessão,
   lista de histórico e transcrição de sessão encerrada. *Aceite 3.*
-- **F3 — comparação e extras (pendente):** golden já existe na avaliação; falta a comparação lado
-  a lado (a tela já mostra as duas sessões selecionadas), o "marcar momento" com timestamp, a
-  latência por turno na tela e a **detecção automática** (preço mencionado no transcript,
-  `agenda_marcar` em `call_events`, opt-out, transferência) pré-preenchendo o checklist.
+- **F3 — comparação e extras (feita):** comparação lado a lado das duas sessões selecionadas,
+  "marcar momento" (instantes em segundos, guardados na avaliação), latência por turno na tela
+  (a linha do tempo já mostra `turn_latency`), editor de cenários na tela (dono/admin) e
+  **detecção automática** em `detectPlayground` (`packages/core/src/playground.ts`): preço na fala
+  do agente, `agenda_marcar`/`agenda_remarcar`/`transfer_to_human` nos `tool_result`, próximo passo
+  e ferramentas seguradas, que pré-preenche o checklist. O opt-out ainda não é detectado (não há
+  evento próprio de lista de não ligar no caminho da chamada).
 - **Testes:** `packages/core/src/playground.test.ts` (unidade), `apps/voice/src/playground.db.test.ts`
   (sessão, contexto, efeito segurado e efeito real) e
   `apps/panel/src/app/api/v1/playground/playground.db.test.ts` (rotas, seed, CRUD, limites de papel).

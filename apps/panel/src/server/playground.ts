@@ -1,7 +1,7 @@
 // O Playground de Ligação no painel (spec de 16/12/2026): a biblioteca de cenários e o histórico
 // das sessões. Quem cria a chamada é o processo de voz (`POST /calls/web` com `playground`); aqui
 // se lê e se grava só o que é do painel: os cenários, a avaliação e a marca de referência.
-import { playgroundEvaluation, type OrgQuery } from "@deskvoice/core";
+import { detectPlayground, detectedChecklist, playgroundEvaluation, type OrgQuery } from "@deskvoice/core";
 import { z } from "zod";
 import { notFound } from "./context";
 
@@ -43,6 +43,19 @@ export async function playgroundSession(q: OrgQuery, sessionId: string) {
   const row = await q.one<Record<string, unknown>>(`select ${SESSION_COLUMNS} ${FROM_SESSIONS} where s.id = $1`, [sessionId]);
   if (!row) throw notFound();
   return row;
+}
+
+/**
+ * O detalhe de uma sessão: os campos da lista mais o que a detecção automática leu dos eventos da
+ * ligação (preço falado, horário marcado/remarcado, transferência, próximo passo, ferramentas
+ * seguradas), para a avaliação vir pré-preenchida.
+ */
+export async function playgroundSessionDetail(q: OrgQuery, sessionId: string) {
+  const session = await playgroundSession(q, sessionId);
+  const callId = typeof session.callId === "string" ? session.callId : "";
+  const events = await q.many<{ kind: string; payload: Record<string, unknown> }>("select kind, payload from call_events where call_id = $1 order by id", [callId]);
+  const detected = detectPlayground(events);
+  return { ...session, detected, suggested: detectedChecklist(detected) };
 }
 
 /** A sessão existe e é desta organização; devolve o `call_id` dela. */

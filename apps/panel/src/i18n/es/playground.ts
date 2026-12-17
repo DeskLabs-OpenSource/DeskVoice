@@ -31,6 +31,7 @@ const playground: PlaygroundDictionary = {
   evaluation: {
     title: "Evaluación de la sesión",
     hint: "Marca lo que ocurrió, pon una nota y registra lo que quieras.",
+    detectedHint: "Lo que el sistema detectó ya viene marcado; revisa y completa.",
     checklist: {
       oneQuestionAtATime: "Hizo una pregunta por vez",
       validatedBeforeAsking: "Validó antes de preguntar",
@@ -71,6 +72,24 @@ const playground: PlaygroundDictionary = {
     compareTitle: "Comparación lado a lado",
     noEvaluation: "Sin evaluación",
     noTranscript: "Sin transcripción en esta sesión.",
+  },
+  markers: {
+    button: "Marcar momento",
+    list: "Momentos marcados",
+  },
+  editor: {
+    new: "Nuevo escenario",
+    edit: "Editar escenario",
+    delete: "Borrar escenario",
+    name: "Nombre",
+    slug: "Identificador (slug)",
+    description: "Descripción",
+    script: "Guion del probador (una frase por línea; use | para el objetivo)",
+    criteria: "Criterios de éxito (uno por línea)",
+    save: "Guardar escenario",
+    saving: "Guardando.",
+    failed: "No fue posible guardar el escenario.",
+    saved: "Escenario guardado.",
   },
   errors: {
     scenario_not_found: "Este escenario ya no existe. Elige otro.",

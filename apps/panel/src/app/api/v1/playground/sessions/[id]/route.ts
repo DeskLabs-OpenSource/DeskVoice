@@ -1,7 +1,7 @@
 import { handle } from "../../../../../../server/context";
-import { playgroundSession, playgroundSessionPatch } from "../../../../../../server/playground";
+import { playgroundSession, playgroundSessionDetail, playgroundSessionPatch } from "../../../../../../server/playground";
 
-export const GET = handle({}, ({ q, params }) => playgroundSession(q, params.id ?? ""));
+export const GET = handle({}, ({ q, params }) => playgroundSessionDetail(q, params.id ?? ""));
 
 // A avaliação de quem testou (checklist, nota, observações) e a marca de sessão de referência.
 // Quem pode testar pode avaliar: operador incluído.

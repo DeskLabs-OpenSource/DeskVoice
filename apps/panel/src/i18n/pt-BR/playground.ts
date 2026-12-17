@@ -29,6 +29,7 @@ const playground = {
   evaluation: {
     title: "Avaliação da sessão",
     hint: "Marque o que aconteceu, dê uma nota e registre o que quiser.",
+    detectedHint: "O que o sistema detectou já vem marcado; confira e complete.",
     checklist: {
       oneQuestionAtATime: "Fez uma pergunta por vez",
       validatedBeforeAsking: "Validou antes de perguntar",
@@ -69,6 +70,24 @@ const playground = {
     compareTitle: "Comparação lado a lado",
     noEvaluation: "Sem avaliação",
     noTranscript: "Sem transcrição nesta sessão.",
+  },
+  markers: {
+    button: "Marcar momento",
+    list: "Momentos marcados",
+  },
+  editor: {
+    new: "Novo cenário",
+    edit: "Editar cenário",
+    delete: "Apagar cenário",
+    name: "Nome",
+    slug: "Identificador (slug)",
+    description: "Descrição",
+    script: "Roteiro do testador (uma fala por linha; use | para o objetivo)",
+    criteria: "Critérios de sucesso (um por linha)",
+    save: "Salvar cenário",
+    saving: "Salvando.",
+    failed: "Não foi possível salvar o cenário.",
+    saved: "Cenário salvo.",
   },
   errors: {
     scenario_not_found: "Este cenário não existe mais. Escolha outro.",

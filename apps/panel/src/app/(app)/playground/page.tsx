@@ -1,6 +1,6 @@
 "use client";
 
-import { Headphones, Microphone, MicrophoneSlash, Phone, PhoneDisconnect, Flask } from "@phosphor-icons/react";
+import { BookmarkSimple, Flask, Headphones, Microphone, MicrophoneSlash, Phone, PhoneDisconnect } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { MicError, openMicrophone, startVoiceCall, type VoiceCall } from "../../../audio/call";
 import { voiceSocketUrl, type VoiceSocketTarget } from "../../../audio/ws-url";
@@ -16,7 +16,7 @@ import ptBRTalk from "../../../i18n/pt-BR/talk";
 import { useDict, useLocale } from "../../../i18n/provider";
 import { ApiFailure, api, useApi } from "../../../ui/api";
 import { formatDateTime, formatDuration, formatMoney, secondsBetween } from "../../../ui/format";
-import { Badge, Button, EmptyState, Field, Notice, Panel, Select, Skeleton, Switch, TextArea } from "../../../ui/kit";
+import { Badge, Button, EmptyState, Field, Notice, Panel, Select, Skeleton, Switch, TextArea, TextInput } from "../../../ui/kit";
 import { useLive, useNow } from "../../../ui/live";
 import { useCanConfigure } from "../../../ui/me";
 import { Timeline } from "../../../ui/timeline";
@@ -48,6 +48,21 @@ interface Evaluation {
   checklist: Record<string, boolean | null>;
   score: number | null;
   notes: string;
+  markers?: number[];
+}
+
+interface Detected {
+  priceMentioned: boolean;
+  meetingBooked: boolean;
+  meetingRescheduled: boolean;
+  transferRequested: boolean;
+  nextStep: boolean;
+  withheldTools: string[];
+}
+
+interface SessionDetail extends PlaygroundSession {
+  detected: Detected;
+  suggested: Partial<Record<string, boolean>>;
 }
 
 interface PlaygroundSession {
@@ -91,10 +106,13 @@ function SessionTranscript({ callId, agentName }: { callId: string; agentName: s
 }
 
 /** O formulário de avaliação ao encerrar: checklist, nota, observações e a marca de golden. */
-function EvaluationForm({ session, onSaved }: { session: PlaygroundSession; onSaved: () => void }) {
+function EvaluationForm({ session, onSaved, suggested, markers = [] }: { session: PlaygroundSession; onSaved: () => void; suggested?: Partial<Record<string, boolean>>; markers?: number[] }) {
   const t = useDict(ptBRPlayground, enPlayground, esPlayground);
   const initial = session.evaluation;
-  const [checklist, setChecklist] = useState<Record<ChecklistKey, boolean>>(() => Object.fromEntries(CHECKLIST.map((item) => [item, initial?.checklist?.[item] === true])) as Record<ChecklistKey, boolean>);
+  const [checklist, setChecklist] = useState<Record<ChecklistKey, boolean>>(
+    () =>
+      Object.fromEntries(CHECKLIST.map((item) => [item, initial ? initial.checklist?.[item] === true : suggested?.[item] === true])) as Record<ChecklistKey, boolean>,
+  );
   const [score, setScore] = useState(initial?.score ? String(initial.score) : "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [golden, setGolden] = useState(session.isGolden);
@@ -110,6 +128,7 @@ function EvaluationForm({ session, onSaved }: { session: PlaygroundSession; onSa
             checklist: Object.fromEntries(CHECKLIST.map((item) => [item, checklist[item] ? true : null])),
             score: score === "" ? null : Number(score),
             notes,
+            markers,
           },
           isGolden: golden,
         },
@@ -124,6 +143,7 @@ function EvaluationForm({ session, onSaved }: { session: PlaygroundSession; onSa
   return (
     <Panel title={t.evaluation.title} description={t.evaluation.hint}>
       <div className="grid gap-5">
+        {suggested ? <p className="text-[0.87rem] text-muted">{t.evaluation.detectedHint}</p> : null}
         <fieldset className="grid gap-2 sm:grid-cols-2">
           {CHECKLIST.map((item) => (
             <label key={item} className="flex items-start gap-2.5 text-[0.95rem]">
@@ -221,6 +241,104 @@ function FragmentRow({ label, left, right }: { label: string; left: boolean; rig
   );
 }
 
+
+/** O formulário de um cenário: cria, edita ou apaga (dono/admin). Roteiro e critérios em texto,
+ * uma linha por item: no roteiro, `fala | objetivo`. */
+function ScenarioEditor({ scenario, onDone, onCancel }: { scenario: Scenario | null; onDone: () => void; onCancel: () => void }) {
+  const t = useDict(ptBRPlayground, enPlayground, esPlayground);
+  const [name, setName] = useState(scenario?.name ?? "");
+  const [slug, setSlug] = useState(scenario?.slug ?? "");
+  const [description, setDescription] = useState(scenario?.description ?? "");
+  const [persona, setPersona] = useState<Persona>(scenario?.persona ?? { name: "", business: "", challenge: "", revenue: "", urgency: "" });
+  const [script, setScript] = useState((scenario?.script ?? []).map((step) => (step.goal ? `${step.say} | ${step.goal}` : step.say)).join("\n"));
+  const [criteria, setCriteria] = useState((scenario?.criteria ?? []).join("\n"));
+  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
+
+  const save = async (): Promise<void> => {
+    setState("saving");
+    const body = {
+      slug: slug.trim(),
+      name: name.trim(),
+      description: description.trim(),
+      persona,
+      script: script
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== "")
+        .map((line) => {
+          const [say = "", goal = ""] = line.split("|").map((part) => part.trim());
+          return { say, goal };
+        })
+        .filter((step) => step.say !== ""),
+      criteria: criteria
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== ""),
+    };
+    try {
+      if (scenario) await api(`/playground/scenarios/${scenario.id}`, { method: "PATCH", body });
+      else await api("/playground/scenarios", { method: "POST", body });
+      onDone();
+    } catch {
+      setState("failed");
+    }
+  };
+
+  const remove = async (): Promise<void> => {
+    if (!scenario) return;
+    setState("saving");
+    try {
+      await api(`/playground/scenarios/${scenario.id}`, { method: "DELETE" });
+      onDone();
+    } catch {
+      setState("failed");
+    }
+  };
+
+  return (
+    <Panel title={scenario ? t.editor.edit : t.editor.new}>
+      <div className="grid gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t.editor.name}>
+            <TextInput value={name} onChange={(event) => setName(event.target.value)} />
+          </Field>
+          <Field label={t.editor.slug}>
+            <TextInput mono value={slug} onChange={(event) => setSlug(event.target.value)} />
+          </Field>
+        </div>
+        <Field label={t.editor.description}>
+          <TextInput value={description} onChange={(event) => setDescription(event.target.value)} />
+        </Field>
+        <fieldset className="grid gap-3 sm:grid-cols-2">
+          {(Object.keys(persona) as Array<keyof Persona>).map((key) => (
+            <Field key={key} label={t.persona[key]}>
+              <TextInput value={persona[key]} onChange={(event) => setPersona((current) => ({ ...current, [key]: event.target.value }))} />
+            </Field>
+          ))}
+        </fieldset>
+        <Field label={t.editor.script}>
+          <TextArea rows={5} value={script} onChange={(event) => setScript(event.target.value)} />
+        </Field>
+        <Field label={t.editor.criteria}>
+          <TextArea rows={3} value={criteria} onChange={(event) => setCriteria(event.target.value)} />
+        </Field>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" disabled={state === "saving" || name.trim() === "" || slug.trim() === ""} onClick={() => void save()}>
+            {state === "saving" ? t.editor.saving : t.editor.save}
+          </Button>
+          <Button onClick={onCancel}>{t.history.close}</Button>
+          {scenario ? (
+            <Button variant="danger" disabled={state === "saving"} onClick={() => void remove()}>
+              {t.editor.delete}
+            </Button>
+          ) : null}
+          {state === "failed" ? <span className="text-[0.9rem] text-fail">{t.editor.failed}</span> : null}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 export default function PlaygroundPage() {
   const t = useDict(ptBRPlayground, enPlayground, esPlayground);
   const tk = useDict(ptBRTalk, enTalk, esTalk);
@@ -246,10 +364,13 @@ export default function PlaygroundPage() {
   const [span, setSpan] = useState<{ from: number; to: number | null } | null>(null);
   const [secure, setSecure] = useState(true);
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [editing, setEditing] = useState<Scenario | "new" | null>(null);
+  const [markers, setMarkers] = useState<number[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const voice = useRef<VoiceCall | null>(null);
   const answered = useRef(false);
 
+  const endedDetail = useApi<SessionDetail>(sessionId ? `/playground/sessions/${sessionId}` : null);
   const call = useApi<CallDetail>(callId ? `/calls/${callId}` : null);
   const events = useApi<CallEvent[]>(callId ? `/calls/${callId}/events` : null);
   const analysts = useApi<Analyst[]>("/analysts");
@@ -279,6 +400,7 @@ export default function PlaygroundPage() {
     setSpan(null);
     setCallId(null);
     setSessionId(null);
+    setMarkers([]);
     answered.current = false;
     let stream: MediaStream | undefined;
     try {
@@ -304,6 +426,7 @@ export default function PlaygroundPage() {
           call.reload();
           events.reload();
           sessions.reload();
+          endedDetail.reload();
         },
       });
     } catch (failure) {
@@ -391,6 +514,24 @@ export default function PlaygroundPage() {
                 </Select>
               </Field>
 
+              {canConfigure ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => setEditing("new")}>{t.editor.new}</Button>
+                  {scenario ? <Button onClick={() => setEditing(scenario)}>{t.editor.edit}</Button> : null}
+                </div>
+              ) : null}
+              {editing !== null ? (
+                <ScenarioEditor
+                  key={editing === "new" ? "new" : editing.id}
+                  scenario={editing === "new" ? null : editing}
+                  onCancel={() => setEditing(null)}
+                  onDone={() => {
+                    setEditing(null);
+                    scenarios.reload();
+                    setScenarioId("");
+                  }}
+                />
+              ) : null}
               {scenario ? (
                 <div className="grid gap-4 rounded-md border border-line p-4">
                   <p className="text-[0.95rem] text-muted">{scenario.description}</p>
@@ -485,9 +626,16 @@ export default function PlaygroundPage() {
                   <span className={`font-bold ${phase === "live" && meter.agentSpeaking ? "" : "text-muted"}`}>{stateLabel}</span>
                 </span>
               </div>
-              <span className="data text-[3.5rem] leading-none font-medium tracking-[-0.04em]" aria-live="off">
-                {formatDuration(seconds)}
-              </span>
+              <div className="grid justify-items-end gap-1">
+                <span className="data text-[3.5rem] leading-none font-medium tracking-[-0.04em]" aria-live="off">
+                  {formatDuration(seconds)}
+                </span>
+                {markers.length > 0 ? (
+                  <span className="text-[0.87rem] text-muted">
+                    {t.markers.list}: {markers.join(", ")}
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-line pt-5">
@@ -508,6 +656,13 @@ export default function PlaygroundPage() {
                   }}
                 >
                   {muted ? tk.unmute : tk.mute}
+                </Button>
+                <Button
+                  disabled={phase !== "live"}
+                  icon={<BookmarkSimple size={18} weight="duotone" aria-hidden />}
+                  onClick={() => setMarkers((current) => (current.includes(Math.floor(seconds)) ? current : [...current, Math.floor(seconds)]))}
+                >
+                  {t.markers.button}
                 </Button>
                 <Button variant="danger" icon={<PhoneDisconnect size={18} weight="duotone" aria-hidden />} onClick={() => voice.current?.hangup()}>
                   {tk.hangUp}
@@ -545,7 +700,7 @@ export default function PlaygroundPage() {
             </div>
           </section>
           {conversation}
-          {sessionForForm ? <EvaluationForm session={sessionForForm} onSaved={() => sessions.reload()} /> : null}
+          {sessionForForm ? <EvaluationForm session={sessionForForm} onSaved={() => (sessions.reload(), endedDetail.reload())} suggested={endedDetail.data?.suggested} markers={markers} /> : null}
         </>
       ) : null}
 

@@ -3,6 +3,8 @@ import {
   DEFAULT_PLAYGROUND_SCENARIOS,
   PLAYGROUND_BLOCK_CLOSE,
   PLAYGROUND_BLOCK_OPEN,
+  detectPlayground,
+  detectedChecklist,
   playgroundContextBlock,
   playgroundEvaluation,
   playgroundPersona,
@@ -62,5 +64,27 @@ describe("playground: avaliação", () => {
     expect(empty.notes).toBe("");
     expect(playgroundEvaluation.safeParse({ score: 6 }).success).toBe(false);
     expect(playgroundEvaluation.safeParse({ checklist: { noPriceGiven: true }, score: 4, notes: "ok" }).success).toBe(true);
+  });
+});
+
+describe("playground: detecção automática", () => {
+  it("lê preço na fala do agente, horário marcado, transferência e ferramentas seguradas", () => {
+    const events = [
+      { kind: "transcript_agent", payload: { text: "O investimento fica em R$ 1.200 por mês." } },
+      { kind: "transcript_agent", payload: { text: "Só a equipe especializada passa o valor." } },
+      { kind: "tool_result", payload: { name: "agenda_marcar", ok: true } },
+      { kind: "tool_result", payload: { name: "agenda_remarcar", ok: true } },
+      { kind: "tool_result", payload: { name: "send_whatsapp", ok: true, withheld: true } },
+    ];
+    const detected = detectPlayground(events);
+    expect(detected).toEqual({ priceMentioned: true, meetingBooked: true, meetingRescheduled: true, transferRequested: false, nextStep: true, withheldTools: ["send_whatsapp"] });
+    expect(detectedChecklist(detected)).toEqual({ noPriceGiven: false, handledCorrection: true, confirmedDateTime: true, closedWithNextStep: true });
+  });
+
+  it("sem preço falado e sem ferramentas: sugere que não passou preço e que não houve próximo passo", () => {
+    const detected = detectPlayground([{ kind: "transcript_agent", payload: { text: "Posso te explicar como funciona?" } }]);
+    expect(detected.priceMentioned).toBe(false);
+    expect(detected.nextStep).toBe(false);
+    expect(detectedChecklist(detected)).toMatchObject({ noPriceGiven: true, closedWithNextStep: false, confirmedDateTime: false });
   });
 });

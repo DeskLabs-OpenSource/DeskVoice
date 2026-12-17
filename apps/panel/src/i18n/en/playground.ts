@@ -31,6 +31,7 @@ const playground: PlaygroundDictionary = {
   evaluation: {
     title: "Session evaluation",
     hint: "Tick what happened, give a score and write down whatever you want.",
+    detectedHint: "What the system detected is already ticked; review and complete.",
     checklist: {
       oneQuestionAtATime: "One question at a time",
       validatedBeforeAsking: "Validated before asking",
@@ -71,6 +72,24 @@ const playground: PlaygroundDictionary = {
     compareTitle: "Side-by-side comparison",
     noEvaluation: "No evaluation",
     noTranscript: "No transcript in this session.",
+  },
+  markers: {
+    button: "Mark moment",
+    list: "Marked moments",
+  },
+  editor: {
+    new: "New scenario",
+    edit: "Edit scenario",
+    delete: "Delete scenario",
+    name: "Name",
+    slug: "Identifier (slug)",
+    description: "Description",
+    script: "Tester's script (one line per step; use | for the goal)",
+    criteria: "Success criteria (one per line)",
+    save: "Save scenario",
+    saving: "Saving.",
+    failed: "The scenario could not be saved.",
+    saved: "Scenario saved.",
   },
   errors: {
     scenario_not_found: "This scenario no longer exists. Pick another one.",
