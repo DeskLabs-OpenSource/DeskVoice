@@ -37,7 +37,7 @@ function check(root: string): string[] {
       for (const step of steps) {
         if (typeof step.run !== "string") continue;
         for (const [found, inside] of step.run.matchAll(EXPRESSION)) {
-          if (EVENT_DATA.test(inside)) violations.push(`${file}: job \`${name}\` escreve \`${found}\` no shell`);
+          if (EVENT_DATA.test(inside ?? "")) violations.push(`${file}: job \`${name}\` escreve \`${found}\` no shell`);
         }
       }
     }
