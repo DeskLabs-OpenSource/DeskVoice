@@ -1,7 +1,8 @@
 import { queueHealth, withOrg, withSystem, type OrgQuery } from "@deskvoice/core";
+import { hasOrgAgenda, loadOrgAgenda } from "@deskvoice/tools/org-agenda";
 import { ApiError, SESSION_COOKIE, findSession, handlePublic, readCookie, type Session } from "../../../../../server/context";
 import { readEngineKeys } from "../../../../../server/engine-key";
-import { agentLine, anonymousEngineLine, databaseLine, engineLine, healthReport, panelLine, routinesLine, telephonyLine, trunkLine, voiceLine, whatsappCallsLine, whatsappLine, type EngineKeys, type HealthCheck, type HealthId, type RefusedTrunk } from "../../../../../server/health";
+import { agentLine, anonymousEngineLine, crmAgendaLine, databaseLine, engineLine, healthReport, panelLine, routinesLine, telephonyLine, trunkLine, voiceLine, whatsappCallsLine, whatsappLine, type EngineKeys, type HealthCheck, type HealthId, type RefusedTrunk } from "../../../../../server/health";
 import { organizationTrunks, voiceHealthSchema, voiceRequest, type VoiceHealth } from "../../../../../server/voice";
 import { observe, type WhatsAppView } from "../../../../../server/whatsapp";
 import { observeCalls, type WhatsAppCallsView } from "../../../../../server/whatsapp-calls";
@@ -98,6 +99,8 @@ export const GET = handlePublic({}, async ({ request, deps }) => {
     // apagam o aviso. A ligação com o evento sempre conta. Sem ele, a régua é `ended_at - answered_at`,
     // com folga: `answered_at` é gravado antes de a mídia conectar, e `ended_at` depois de ela soltar,
     // então essa diferença é maior que o tempo conectado que a medição usa.
+    // A ligação em que a mídia nunca conectou (`media_not_connected`, DESA-666, #761) não teve
+    // medição nenhuma: não acende nem apaga o aviso, de qualquer duração.
     const lastAnswered = since
       ? await org((q) =>
           q.one<{ at: Date; callerAudioMissing: boolean }>(
@@ -107,7 +110,8 @@ export const GET = handlePublic({}, async ({ request, deps }) => {
                  select exists (select 1 from call_events e where e.call_id = c.id and e.kind = 'caller_audio_missing') as missing
                ) m
               where c.channel = 'whatsapp' and c.started_at >= $1 and c.answered_at is not null
-                and (m.missing or (c.ended_at is not null and c.ended_at - c.answered_at >= make_interval(secs => $2)))
+                and (m.missing or (c.ended_at is not null and c.ended_at - c.answered_at >= make_interval(secs => $2)
+                  and not exists (select 1 from call_events e where e.call_id = c.id and e.kind = 'media_not_connected')))
               order by c.started_at desc
               limit 1`,
             [since, MEASURED_CALL_SECONDS],
@@ -115,6 +119,16 @@ export const GET = handlePublic({}, async ({ request, deps }) => {
         )
       : null;
     lines.whatsapp_calls = whatsappCallsLine(calls, lastCall?.at ?? null, lastAnswered ?? null);
+    // A agenda do CRM só tem linha para quem gravou o endereço dele. Abrir o token é a mesma leitura
+    // que a ligação faz: nada vai à rede, e o token não sai daqui.
+    if (await org(hasOrgAgenda)) {
+      try {
+        await org((q) => loadOrgAgenda(q, deps.secretKey, { clock: deps.clock }));
+        lines.crm_agenda = crmAgendaLine("ready");
+      } catch {
+        lines.crm_agenda = crmAgendaLine("unreadable");
+      }
+    }
   } else if (!database && token) {
     // Sem banco não se confere a sessão: para a tela, as linhas da organização dizem por que faltam.
     lines.agent = agentLine(null, now);
