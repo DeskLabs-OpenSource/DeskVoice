@@ -75,7 +75,7 @@ const health: HealthDictionary = {
     whatsapp_calls_unavailable: "the WhatsApp calls service was requested, but the voice process does not have its key",
     crm_agenda_ready: "CRM address and token saved and readable: the schedule tools go to the calls",
     crm_agenda_unreadable: "the saved CRM token does not open with this installation's key: calls go on without the schedule tools",
-    crm_agenda_unchecked: "the CRM schedule could not be checked right now (the reason is in the panel log): if the token is right, calls keep the schedule tools",
+    crm_agenda_unchecked: "the CRM schedule could not be checked right now (the reason is in the panel log): meanwhile, calls may go on without the schedule tools",
     needs_database: "could not check because the database did not answer; fix the database first",
     needs_voice: "could not check because the voice process did not answer; fix the voice process first",
   },

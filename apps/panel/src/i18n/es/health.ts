@@ -75,7 +75,7 @@ const health: HealthDictionary = {
     whatsapp_calls_unavailable: "el servicio de llamadas por WhatsApp fue pedido, pero el proceso de voz no tiene su clave",
     crm_agenda_ready: "dirección y token del CRM guardados y legibles: las herramientas de agenda van a las llamadas",
     crm_agenda_unreadable: "el token del CRM guardado no se abre con la clave de esta instalación: las llamadas siguen sin las herramientas de agenda",
-    crm_agenda_unchecked: "no se pudo revisar la agenda del CRM ahora (el motivo queda en el registro del panel): si el token está bien, las llamadas siguen con las herramientas de agenda",
+    crm_agenda_unchecked: "no se pudo revisar la agenda del CRM ahora (el motivo queda en el registro del panel): mientras tanto, las llamadas pueden seguir sin las herramientas de agenda",
     needs_database: "no fue posible revisar porque la base de datos no respondió; resuelve primero la base de datos",
     needs_voice: "no fue posible revisar porque el proceso de voz no respondió; resuelve primero el proceso de voz",
   },

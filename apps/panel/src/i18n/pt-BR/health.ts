@@ -74,7 +74,7 @@ const health = {
     whatsapp_calls_unavailable: "o serviço de ligação pelo WhatsApp foi pedido, mas o processo de voz não tem a chave dele",
     crm_agenda_ready: "endereço e token do CRM gravados e legíveis: as ferramentas de agenda vão para as ligações",
     crm_agenda_unreadable: "o token do CRM gravado não abre com a chave desta instalação: as ligações seguem sem as ferramentas de agenda",
-    crm_agenda_unchecked: "não deu para conferir a agenda do CRM agora (o motivo fica no registro do painel): se o token estiver certo, as ligações seguem com as ferramentas de agenda",
+    crm_agenda_unchecked: "não deu para conferir a agenda do CRM agora (o motivo fica no registro do painel): enquanto isso, as ligações podem seguir sem as ferramentas de agenda",
     needs_database: "não deu para conferir porque o banco não respondeu; resolva o banco primeiro",
     needs_voice: "não deu para conferir porque o processo de voz não respondeu; resolva o processo de voz primeiro",
   },
