@@ -497,6 +497,7 @@ const timeline: TimelineDictionary = {
     process_restarted: "El proceso de voz se reinició en medio de la llamada.",
     no_agent: "Ningún agente atiende este número.",
     agent_disabled: "El agente de este número está apagado.",
+    outside_hours: "La llamada llegó fuera del horario de atención de la organización, definido en Configuración → Llamadas.",
     voicemail: "La llamada fue atendida por el buzón de voz.",
     voicemail_failed: "El buzón de voz atendió la llamada, pero el mensaje no se pudo grabar.",
     inbound_limit_reached: "Se alcanzó el límite de llamadas recibidas al mismo tiempo. Quien llamó recibió señal de ocupado. El límite se ajusta en Configuración → Llamadas.",

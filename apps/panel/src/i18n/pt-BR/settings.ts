@@ -223,6 +223,17 @@ const settings = {
   voicemailMaxSecondsHint: "De 5 a 300, contados depois do aviso. O valor de fábrica é 60. O recado termina 4 segundos depois da última fala.",
   saveVoicemail: "Salvar caixa postal",
   saveInboundLimit: "Salvar limite",
+  businessHoursTitle: "Horário de atendimento",
+  businessHoursLead: "Com o horário ligado, a ligação recebida fora das faixas não vai para o agente nem para o menu: vai para a caixa postal, se ela estiver ligada, ou é recusada com o motivo \"fora do horário\". Vale para a organização inteira, pela operadora e pelo WhatsApp. O fuso é o da organização, o mesmo de Ligações de saída.",
+  businessHoursSwitch: "Atender só dentro das faixas abaixo",
+  businessHoursTimezone: "Fuso da organização: {zone}. Para mudar, altere em Ligações de saída.",
+  businessHoursEmpty: "Nenhuma faixa salva: com o horário ligado, toda ligação cai fora do horário. Acrescente pelo menos uma.",
+  businessHoursWeekdays: ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"],
+  businessHoursOpen: "Abre",
+  businessHoursClose: "Fecha",
+  businessHoursAdd: "Acrescentar faixa",
+  businessHoursRemove: "Remover",
+  businessHoursSave: "Salvar horário de atendimento",
   advanced: "Avançado",
 };
 

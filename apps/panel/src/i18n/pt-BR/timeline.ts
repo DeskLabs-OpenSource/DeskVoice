@@ -505,6 +505,7 @@ const timeline = {
     process_restarted: "O processo de voz reiniciou no meio da chamada.",
     no_agent: "Nenhum agente atende este número.",
     agent_disabled: "O agente deste número está desligado.",
+    outside_hours: "A ligação chegou fora do horário de atendimento da organização, definido em Configurações → Ligações.",
     voicemail: "A ligação foi atendida pela caixa postal.",
     voicemail_failed: "A ligação foi atendida pela caixa postal, mas o recado não pôde ser gravado.",
     inbound_limit_reached: "O limite de ligações recebidas ao mesmo tempo foi atingido. Quem ligou recebeu sinal de ocupado. O limite se ajusta em Configurações → Ligações.",
