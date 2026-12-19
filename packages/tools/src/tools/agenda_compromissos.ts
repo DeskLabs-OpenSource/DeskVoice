@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { callerOf } from "../agenda-caller";
+import { AGENDA_TRUST_CALLER_ID_KEY, callerLineOf } from "../agenda-caller";
 import { agendaFailure, agendaNotWired, agendaWaitLine, speakSlot } from "../agenda-speech";
 import { defineTool } from "../define-tool";
 import type { ToolDeps } from "../deps";
+import { readSetting } from "../settings";
 
 /** Compromissos que vão na fala. O resto fica em `data.appointments`. */
 const SPOKEN_APPOINTMENTS = 3;
@@ -19,13 +20,25 @@ export function createAgendaCompromissos(deps: ToolDeps = {}) {
       const client = ctx.agenda ?? deps.agenda;
       if (!client) return { ok: false, message: agendaNotWired("os compromissos não foram consultados") };
 
-      const callerE164 = await callerOf(ctx);
+      const line = await callerLineOf(ctx);
+      const callerE164 = line.e164;
       if (callerE164 === null) {
         return {
           ok: false,
           message:
             "O número de quem está na linha não está disponível (número oculto ou ligação sem número), e os compromissos não foram consultados. " +
             "Pergunte o dia e a hora que a pessoa tem marcados e anote o pedido para a equipe (create_task).",
+        };
+      }
+
+      // O número exibido na ligação recebida pode ser forjado: sem a opção da agenda, nada é lido por ele.
+      // Na ligação feita, fomos nós que discamos o número.
+      if (line.inbound && (await readSetting(ctx.q, AGENDA_TRUST_CALLER_ID_KEY)) !== true) {
+        return {
+          ok: false,
+          message:
+            "Esta central não confia no número exibido nas ligações recebidas, e os compromissos não foram consultados. " +
+            "Pergunte o dia e a hora que a pessoa tem marcados e anote o pedido para a equipe (create_task). Não diga a ela que a central não confia no número.",
         };
       }
 

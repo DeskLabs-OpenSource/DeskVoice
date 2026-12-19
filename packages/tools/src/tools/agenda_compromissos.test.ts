@@ -30,6 +30,31 @@ describe("agenda_compromissos", () => {
     expect(result.data).toMatchObject({ appointments: [{ startsAt: "2026-11-18T09:00:00-03:00" }] });
   });
 
+  it("ligação recebida sem a opção de confiar no número exibido: não consulta a agenda e anota para a equipe", async () => {
+    const crm = crmSimulado();
+    await crm.book({ serviceType: "Consulta", startsAt: "2026-11-18T09:00:00-03:00", callerE164: QUEM_LIGOU, callId: "call-0" });
+
+    const ctx = contextoDaAgenda("pt-BR", undefined, false);
+    const result = await createAgendaCompromissos({ agenda: crm }).run({}, ctx);
+
+    expect(result.ok).toBe(false);
+    expect(crm.pedidos.consultas).toEqual([]);
+    expect(result.data).toBeUndefined();
+    expect(result.message).toContain("create_task");
+    expect(ctx.said).toEqual([]);
+  });
+
+  it("ligação feita sem a opção de confiar no número exibido: consulta, porque o número foi discado pela central", async () => {
+    const crm = crmSimulado();
+    await crm.book({ serviceType: "Consulta", startsAt: "2026-11-18T09:00:00-03:00", callerE164: QUEM_LIGOU, callId: "call-0" });
+
+    const ctx = contextoDaAgenda("pt-BR", { direction: "outbound", from_e164: "+5531300000000", to_e164: QUEM_LIGOU }, false);
+    const result = await createAgendaCompromissos({ agenda: crm }).run({}, ctx);
+
+    expect(crm.pedidos.consultas).toEqual([{ callerE164: QUEM_LIGOU, callId: "call-1" }]);
+    expect(result.data).toMatchObject({ appointments: [{ startsAt: "2026-11-18T09:00:00-03:00" }] });
+  });
+
   it("sem compromisso no número: não afirma que a pessoa não tem horário", async () => {
     const crm = crmSimulado();
 

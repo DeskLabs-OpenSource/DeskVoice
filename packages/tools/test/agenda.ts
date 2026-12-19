@@ -81,11 +81,13 @@ export const QUEM_LIGOU = "+5531999998888";
 
 /**
  * Contexto de uma ligação: relógio fixo, `say` gravado e banco que só responde o registro da ligação
- * (de onde a marcação lê quem ligou). Qualquer outra consulta reprova o teste.
+ * (de onde a marcação lê quem ligou) e a opção de confiar no número exibido. Qualquer outra consulta
+ * reprova o teste.
  */
 export function contextoDaAgenda(
   language = "pt-BR",
   ligacao: { direction: "inbound" | "outbound"; from_e164: string | null; to_e164: string | null } | null = { direction: "inbound", from_e164: QUEM_LIGOU, to_e164: "+5531300000000" },
+  confiaNoNumero = true,
 ): ToolContext & { said: string[] } {
   const said: string[] = [];
   const naoUsaBanco = async (): Promise<never> => {
@@ -93,6 +95,9 @@ export function contextoDaAgenda(
   };
   const umaLinha = async <T>(sql: string, params?: unknown[]): Promise<T | null> => {
     if (sql === "select direction, from_e164, to_e164 from calls where id = $1" && params?.[0] === "call-1") return ligacao as T | null;
+    if (sql === "select value from settings where organization_id = $1 and key = $2" && params?.[1] === "agenda.trust_caller_id") {
+      return { value: confiaNoNumero } as T;
+    }
     return naoUsaBanco();
   };
   return {
