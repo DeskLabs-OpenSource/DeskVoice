@@ -17,7 +17,7 @@ import { useErrorText } from "../../../ui/errors";
 import { firstSteps } from "../../../ui/first-steps";
 import { formatCaller, formatDateTime, formatDuration, secondsBetween } from "../../../ui/format";
 import { Badge, Button, EmptyState, Notice, PageHeader, Select, Skeleton, buttonClass, type Tone } from "../../../ui/kit";
-import { ALL_SOURCES, NO_SOURCE, matchesSource, sourcesOf } from "../../../ui/call-source";
+import { ALL_SOURCES, NO_SOURCE, matchesSource, sourceInEffect, sourcesOf } from "../../../ui/call-source";
 import { useLive, useNow } from "../../../ui/live";
 import type { Agent, Call, CallListItem, CallStatus, Engine, Trunk } from "../../../ui/types";
 import { Amount } from "../costs/amount-view";
@@ -67,7 +67,8 @@ export default function CallsPage() {
   const all = calls.data ?? [];
   const live = all.filter(isLive);
   const sources = sourcesOf(all);
-  const history = all.filter((call) => !isLive(call) && (filter === "all" || call.status === filter) && matchesSource(call, source));
+  const shownSource = sourceInEffect(source, sources);
+  const history = all.filter((call) => !isLive(call) && (filter === "all" || call.status === filter) && matchesSource(call, shownSource));
   const empty = calls.data !== undefined && all.length === 0;
   const steps = firstSteps({ agents: agents.data, trunks: trunks.data, engines: engines.data }).map((step) => ({ ...step, label: t.empty.steps[step.key] }));
 
@@ -145,7 +146,7 @@ export default function CallsPage() {
               <div className="flex flex-wrap items-center gap-3">
                 {/* Só com algum número nomeado: sem nome nenhum, o filtro não teria o que separar. */}
                 {sources.length > 0 ? (
-                  <Select aria-label={t.sourceFilterLabel} value={source} onChange={(event) => setSource(event.target.value)} className="h-8 w-auto text-[0.87rem]">
+                  <Select aria-label={t.sourceFilterLabel} value={shownSource} onChange={(event) => setSource(event.target.value)} className="h-8 w-auto text-[0.87rem]">
                     <option value={ALL_SOURCES}>{t.sourceAll}</option>
                     {sources.map((label) => (
                       <option key={label} value={label}>

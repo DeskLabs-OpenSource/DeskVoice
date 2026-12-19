@@ -15,3 +15,14 @@ export function matchesSource(call: Pick<Call, "sourceLabel">, source: string): 
   if (source === NO_SOURCE) return call.sourceLabel === null;
   return call.sourceLabel === source;
 }
+
+/**
+ * A origem que vale agora: a escolhida, se ela ainda está entre as opções. A lista recarrega sozinha e
+ * mostra só as ligações mais recentes. Uma origem que saiu dela, ou um seletor que sumiu porque não
+ * sobrou nome nenhum, volta para todas. Assim, o filtro aplicado é sempre o que a tela mostra.
+ */
+export function sourceInEffect(source: string, sources: readonly string[]): string {
+  if (sources.length === 0) return ALL_SOURCES;
+  if (source === ALL_SOURCES || source === NO_SOURCE || sources.includes(source)) return source;
+  return ALL_SOURCES;
+}

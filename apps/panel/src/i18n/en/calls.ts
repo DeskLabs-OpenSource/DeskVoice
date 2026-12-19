@@ -14,7 +14,7 @@ const calls: CallsDictionary = {
   sourceAll: "All sources",
   sourceNone: "No source",
   filterAll: "All",
-  emptyFilter: "No call with this status.",
+  emptyFilter: "No call with these filters.",
   columns: { caller: "Number", agent: "Agent", status: "Status", started: "Started", duration: "Duration", cost: "Cost", score: "Score" },
   score: "{score}/10",
   noScore: "No analysis",

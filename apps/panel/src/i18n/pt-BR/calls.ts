@@ -12,7 +12,7 @@ const calls = {
   sourceAll: "Todas as origens",
   sourceNone: "Sem origem",
   filterAll: "Todas",
-  emptyFilter: "Nenhuma chamada com este estado.",
+  emptyFilter: "Nenhuma chamada com estes filtros.",
   columns: { caller: "Número", agent: "Agente", status: "Estado", started: "Início", duration: "Duração", cost: "Custo", score: "Nota" },
   score: "{score}/10",
   noScore: "Sem análise",
