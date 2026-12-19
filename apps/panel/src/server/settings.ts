@@ -1,5 +1,8 @@
 import {
   type OrgQuery,
+  BUSINESS_HOURS_ENABLED_SETTING,
+  BUSINESS_HOURS_SCHEDULE_SETTING,
+  businessHoursScheduleSchema,
   CRM_CALL_NOTE_SETTING,
   DEFAULT_INBOUND_LIMIT,
   DEFAULT_VOICEMAIL_MAX_SECONDS,
@@ -320,6 +323,10 @@ export async function settingDefinition(key: string): Promise<Setting | undefine
     [VOICEMAIL_ENABLED_SETTING]: { ...plain(z.boolean()), fallback: false },
     [VOICEMAIL_MAX_SECONDS_SETTING]: { ...plain(voicemailMaxSecondsSchema), fallback: DEFAULT_VOICEMAIL_MAX_SECONDS },
     [VOICEMAIL_LANGUAGE_SETTING]: { ...plain(voicemailLanguageSchema), fallback: DEFAULT_VOICEMAIL_LANGUAGE },
+    // Horário de atendimento (#824): desligado de fábrica. As faixas em JSON, com o schema do core
+    // (dias em ISO, HH:MM e fechamento depois da abertura no mesmo dia); o fuso é o da organização.
+    [BUSINESS_HOURS_ENABLED_SETTING]: { ...plain(z.boolean()), fallback: false },
+    [BUSINESS_HOURS_SCHEDULE_SETTING]: plain(businessHoursScheduleSchema),
   };
   // Uma chave por motor que pede chave: motor novo na pasta ganha a configuração sem editar aqui.
   for (const engine of engines) if (!engine.keyless) definitions[engineKeySetting(engine.id)] = { ...secretText, engine };

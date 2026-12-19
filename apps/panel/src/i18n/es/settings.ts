@@ -221,6 +221,17 @@ const settings: SettingsDictionary = {
   voicemailMaxSecondsHint: "De 5 a 300, contados después del aviso. El valor de fábrica es 60. El mensaje termina 4 segundos después de la última voz.",
   saveVoicemail: "Guardar buzón de voz",
   saveInboundLimit: "Guardar límite",
+  businessHoursTitle: "Horario de atención",
+  businessHoursLead: "Con el horario activado, la llamada recibida fuera de las franjas no va al agente ni al menú: va al buzón de voz, si está activado, o se rechaza con el motivo \"fuera de horario\". Vale para toda la organización, por la operadora y por WhatsApp. La zona horaria es la de la organización, la misma de Llamadas salientes.",
+  businessHoursSwitch: "Atender solo dentro de las franjas de abajo",
+  businessHoursTimezone: "Zona horaria de la organización: {zone}. Para cambiarla, edítala en Llamadas salientes.",
+  businessHoursEmpty: "Ninguna franja guardada: con el horario activado, toda llamada queda fuera de horario. Agrega al menos una.",
+  businessHoursWeekdays: ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"],
+  businessHoursOpen: "Abre",
+  businessHoursClose: "Cierra",
+  businessHoursAdd: "Agregar franja",
+  businessHoursRemove: "Quitar",
+  businessHoursSave: "Guardar horario de atención",
   advanced: "Avanzado",
 };
 

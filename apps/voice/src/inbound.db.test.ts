@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  BUSINESS_HOURS_ENABLED_SETTING,
+  BUSINESS_HOURS_SCHEDULE_SETTING,
   CALL_RECORDING_SETTING,
   DEFAULT_INBOUND_LIMIT,
   INBOUND_LIMIT_SETTING,
@@ -520,5 +522,88 @@ describe("de onde vem a ligação: o nome do número fica na chamada (#801)", { 
     await expect(nameNumber(organizationId, "")).rejects.toThrow();
     await expect(nameNumber(organizationId, "x".repeat(61))).rejects.toThrow();
     await nameNumber(organizationId, "x".repeat(60));
+  });
+});
+
+describe("horário de atendimento", { timeout: 120_000 }, () => {
+  const ACCEPTED = "continue canal-1 deskvoice-audio,s";
+  /** O relógio de fábrica dos testes é sexta, 09:00 em São Paulo (t0 = 12:00 UTC). */
+  const businessHoursOn = async (organizationId: string, schedule: unknown): Promise<void> => {
+    await putSetting(app, organizationId, BUSINESS_HOURS_ENABLED_SETTING, true, false);
+    await putSetting(app, organizationId, BUSINESS_HOURS_SCHEDULE_SETTING, schedule, false);
+  };
+  // Das 10h às 18h de segunda a sexta: às 9h de sexta a organização está fechada.
+  const OPENS_AT_TEN = { periods: [{ weekdays: [1, 2, 3, 4, 5], open: "10:00", close: "18:00" }] };
+
+  it("fora do horário e sem caixa postal: recusa com o motivo próprio, o evento e um aviso por janela de 10 minutos", async () => {
+    const { organizationId, trunkId } = await line("hours-closed");
+    await businessHoursOn(organizationId, OPENS_AT_TEN);
+
+    const { ari, expected } = await receive(channel(trunkId, "553133334444"));
+
+    expect(ari.log).toEqual(["hangup canal-1"]);
+    expect(expected).toEqual([]);
+    const calls = await callsOf(app, organizationId);
+    expect(calls).toMatchObject([{ status: "refused", end_reason: "outside_hours" }]);
+    expect(await eventsOf(app, calls[0]?.id ?? "")).toEqual([expect.objectContaining({ kind: "call_refused", payload: expect.objectContaining({ reason: "outside_hours" }) })]);
+    const notices = await notificationsOf(app, organizationId);
+    expect(notices).toMatchObject([{ channel: "panel", call_id: calls[0]?.id }]);
+    expect(notices[0]?.body).toMatch(/fora do horário de atendimento/);
+
+    // A rajada de chamadas no mesmo trecho não enche o painel de avisos: um por janela.
+    await receive(channel(trunkId, "553133334444"));
+    expect(await notificationsOf(app, organizationId)).toHaveLength(1);
+  });
+
+  it("fora do horário com a caixa postal ligada: atende, manda o áudio e a chamada nasce marcada como recado, com o motivo `outside_hours`", async () => {
+    const { organizationId, trunkId } = await line("hours-voicemail");
+    await businessHoursOn(organizationId, OPENS_AT_TEN);
+    await putSetting(app, organizationId, VOICEMAIL_ENABLED_SETTING, true, false);
+    await putSetting(app, organizationId, CALL_RECORDING_SETTING, true, false);
+
+    const { ari, expected } = await receive(channel(trunkId, "553133334444"));
+
+    expect(ari.log.at(-1)).toBe(ACCEPTED);
+    const calls = await callsOf(app, organizationId);
+    expect(calls).toMatchObject([{ status: "ringing", end_reason: null, to_e164: NUMBER, ended_at: null }]);
+    expect(await withSystem(app, (q) => q.one("select voicemail from calls where id = $1", [calls[0]?.id]))).toEqual({ voicemail: true });
+    expect(expected[0]?.voicemail).toEqual({ reason: "outside_hours", maxSeconds: 60, language: "pt-BR" });
+  });
+
+  it("dentro do horário: atende pelo agente como sempre", async () => {
+    const { organizationId, agentId, trunkId } = await line("hours-open");
+    await businessHoursOn(organizationId, { periods: [{ weekdays: [5], open: "09:00", close: "10:00" }] });
+
+    const { ari, expected } = await receive(channel(trunkId, "553133334444"));
+
+    expect(ari.log.at(-1)).toBe(ACCEPTED);
+    expect(await callsOf(app, organizationId)).toMatchObject([{ status: "ringing", end_reason: null, agent_id: agentId }]);
+    expect(expected[0]?.voicemail).toBeUndefined();
+  });
+
+  it("desligado, que é o padrão: atende como sempre; e faixa inválida gravada à mão também não cala a IA", async () => {
+    const { organizationId, trunkId } = await line("hours-off");
+    await putSetting(app, organizationId, BUSINESS_HOURS_SCHEDULE_SETTING, OPENS_AT_TEN, false);
+    const off = await receive(channel(trunkId, "553133334444"));
+    expect(off.ari.log.at(-1)).toBe(ACCEPTED);
+
+    // Horário ligado com uma faixa que não passa no schema (vazia) vale como aberto: a ligação atende.
+    const broken = await line("hours-broken");
+    await businessHoursOn(broken.organizationId, { periods: [] });
+    const received = await receive(channel(broken.trunkId, "553133334444"));
+    expect(received.ari.log.at(-1)).toBe(ACCEPTED);
+    expect(await callsOf(app, broken.organizationId)).toMatchObject([{ status: "ringing", end_reason: null }]);
+  });
+
+  it("vale o fuso da organização: às 12:00 UTC em Lisboa é meio-dia (aberto); em São Paulo é 09:00 (fechado)", async () => {
+    const lisbon = await line("hours-lisbon");
+    // O `createOrganization` dos testes não cria a linha de saída: o fuso entra aqui, como os testes de custo fazem.
+    await withSystem(app, (q) => q.exec("insert into outbound_policy (organization_id, timezone) values ($1, 'Europe/Lisbon')", [lisbon.organizationId]));
+    await businessHoursOn(lisbon.organizationId, { periods: [{ weekdays: [5], open: "10:00", close: "18:00" }] });
+    expect((await receive(channel(lisbon.trunkId, "553133334444"))).ari.log.at(-1)).toBe(ACCEPTED);
+
+    const saoPaulo = await line("hours-sao-paulo");
+    await businessHoursOn(saoPaulo.organizationId, OPENS_AT_TEN);
+    expect((await receive(channel(saoPaulo.trunkId, "553133334444"))).ari.log).toEqual(["hangup canal-1"]);
   });
 });

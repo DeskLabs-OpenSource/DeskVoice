@@ -9,6 +9,7 @@ import {
   inboundLimitOf,
   loadIvrMenu,
   organizationSuspended,
+  outsideBusinessHours,
   recordEvent,
   SPEND_CAP_REACHED,
   spendCapReached,
@@ -48,13 +49,15 @@ export interface InboundDeps {
 // O canal chega como `PJSIP/trunk-<uuid do tronco>-<sufixo>`: `trunks.ts` cria o endpoint com esse nome.
 const TRUNK_CHANNEL = /^PJSIP\/trunk-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i;
 
-type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached";
+type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached" | "outside_hours";
 
 /**
  * Os motivos em que a chamada não tem quem atenda e o recado pode entrar. O teto de conversas
- * simultâneas fica de fora: lá há agente, e o problema é quantidade de chamadas.
+ * simultâneas fica de fora: lá há agente, e o problema é quantidade de chamadas. Fora do horário de
+ * atendimento (#824) também entra: a empresa está fechada, e o recado é onde quem liga deixa o que
+ * precisa.
  */
-const VOICEMAIL_REASONS: ReadonlyArray<VoicemailReason> = ["no_agent", "agent_disabled"];
+const VOICEMAIL_REASONS: ReadonlyArray<VoicemailReason> = ["no_agent", "agent_disabled", "outside_hours"];
 const acceptsVoicemail = (refusal: Refusal | null): refusal is VoicemailReason => refusal !== null && (VOICEMAIL_REASONS as readonly string[]).includes(refusal);
 
 // Estourar o teto costuma vir em rajada: um aviso por janela basta. Cada recusa continua no histórico.
@@ -91,6 +94,8 @@ const NOTICE: Record<Refusal, (dialed: string, limit: number) => string> = {
   agent_disabled: (dialed) => `Uma ligação para ${dialed} foi recusada porque o agente desse número está desligado. Ligue o agente ou escolha outro em Linha telefônica.`,
   inbound_limit_reached: (dialed, limit) =>
     `Uma ligação para ${dialed} recebeu sinal de ocupado porque já havia ${limit} ligações recebidas em andamento, o limite definido em Configurações → Ligações. Outras recusas pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
+  outside_hours: (dialed) =>
+    `Uma ligação para ${dialed} foi recusada porque chegou fora do horário de atendimento definido em Configurações → Ligações. Para atender fora do horário, desligue o horário de atendimento ou ligue a caixa postal. Outras recusas pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
 };
 
 /**
@@ -129,10 +134,15 @@ export async function inboundLimitReached(q: OrgQuery, clock: Clock, kind: "conv
 }
 
 /**
- * Já houve aviso de teto atingido nos últimos 10 minutos: estourar o teto costuma vir em rajada. Cada
- * teto conta pelo `end_reason` dele: o aviso de um não cala o do outro.
+ * Já houve aviso de teto atingido (ou de fora do horário, #824) nos últimos 10 minutos: estourar o
+ * teto e a rajada de horas fechadas costumam vir em série. Cada motivo conta pelo `end_reason`
+ * dele: o aviso de um não cala o do outro.
  */
-export async function limitNoticedLately(q: OrgQuery, clock: Clock, reason: "inbound_limit_reached" | typeof SPEND_CAP_REACHED = "inbound_limit_reached"): Promise<boolean> {
+export async function limitNoticedLately(
+  q: OrgQuery,
+  clock: Clock,
+  reason: "inbound_limit_reached" | typeof SPEND_CAP_REACHED | "outside_hours" = "inbound_limit_reached",
+): Promise<boolean> {
   const hit = await q.one(
     `select 1 as hit from notifications n join calls c on c.organization_id = n.organization_id and c.id = n.call_id
       where n.organization_id = $1 and c.end_reason = $3 and n.created_at > $2 limit 1`,
@@ -150,6 +160,10 @@ export async function limitNoticedLately(q: OrgQuery, clock: Clock, reason: "inb
  *
  * Também recusa, com sinal de ocupado e antes de qualquer gasto com o motor de voz, quando a
  * organização já tem no teto as ligações recebidas pela operadora em andamento.
+ *
+ * Horário de atendimento da organização (#824), logo depois do teto de gasto: fora das faixas, a
+ * chamada não vai para o agente nem para o menu — vai para a caixa postal, se ela estiver ligada, ou
+ * é recusada com `outside_hours`, como a ligação sem quem atenda.
  *
  * Número em `mode = 'ivr'` (o menu por teclas, #223): depois da organização suspensa e antes do
  * agente e da caixa postal. A chamada nasce `ringing`, sem agente, e conta no teto de ligações
@@ -202,12 +216,16 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     if (await organizationSuspended(q)) return refuseUnavailable(q, clock, route, { from, to: number?.e164 ?? dialed, source }, exten, "organization_suspended");
     const cap = await spendCapReached(q, clock.now());
     if (cap.reached) return refuseUnavailable(q, clock, route, { from, to: number?.e164 ?? dialed, source }, exten, SPEND_CAP_REACHED, cap.capCents);
+    // Fora do horário de atendimento da organização (#824), a ligação não conversa com a IA nem com o
+    // menu por teclas: vai para a caixa postal, se ela estiver ligada, ou é recusada com
+    // `outside_hours`, abaixo, como a ligação sem quem atenda.
+    const outsideHours = await outsideBusinessHours(q, clock.now());
     // O menu por teclas atende no lugar do agente: lido aqui, dentro da organização, de uma vez.
-    const menu = number?.mode === "ivr" && number.ivr_menu_id ? await loadIvrMenu(q, number.ivr_menu_id) : null;
+    const menu = !outsideHours && number?.mode === "ivr" && number.ivr_menu_id ? await loadIvrMenu(q, number.ivr_menu_id) : null;
     const ivr: IvrJob | null = menu ? { menu } : null;
-    const agent = !ivr && route.agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [route.agentId]) : null;
+    const agent = !outsideHours && !ivr && route.agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [route.agentId]) : null;
     const to = number?.e164 ?? dialed;
-    let refusal: Refusal | null = ivr ? null : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
+    let refusal: Refusal | null = outsideHours ? "outside_hours" : ivr ? null : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
     let limit = 0;
     // A caixa postal só entra onde não há quem atenda, e só com ela e a gravação da organização
     // ligadas (escolha 5A). Os recados têm o teto próprio: no teto, ocupado, como a conversa.
@@ -245,7 +263,8 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     if (refusal && !voicemail) {
       const overLimit = refusal === "inbound_limit_reached";
       await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, dialed: exten, ...(overLimit && { limit }), ...(voicemailOverLimit && { voicemail: true }) }, clock.now());
-      const noticedLately = overLimit && (await limitNoticedLately(q, clock));
+      const echoed: "inbound_limit_reached" | "outside_hours" | null = refusal === "inbound_limit_reached" || refusal === "outside_hours" ? refusal : null;
+      const noticedLately = echoed !== null && (await limitNoticedLately(q, clock, echoed));
       const dialedLabel = to ?? dialedTextOf(exten);
       if (!noticedLately) await panelNotice(q, clock, call.id, voicemailOverLimit ? VOICEMAIL_LIMIT_NOTICE(dialedLabel, limit) : NOTICE[refusal](dialedLabel, limit));
     }
