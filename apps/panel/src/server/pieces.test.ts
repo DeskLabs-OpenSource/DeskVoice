@@ -14,6 +14,7 @@ describe("listTools", { timeout: 30_000 }, () => {
       "agenda_compromissos",
       "agenda_horarios_livres",
       "agenda_marcar",
+      "agenda_marcar_pedido",
       "agenda_remarcar",
       "call_webhook",
       "create_task",
