@@ -9,9 +9,10 @@ import { SAMPLE_RATE, realSchedule, type CallTransport, type Schedule } from "./
 /**
  * Recado gravado quando ninguém pode atender (issue #166, decisão 0018).
  *
- * Só entra onde a chamada seria recusada por falta de quem atenda (`no_agent`) ou por o agente
- * estar desligado (`agent_disabled`), com a caixa postal e a gravação da organização ligadas. Os
- * recados têm teto próprio de simultâneas, separado do das conversas (`inboundLimitReached`).
+ * Só entra onde a chamada seria recusada por falta de quem atenda (`no_agent`), por o agente estar
+ * desligado (`agent_disabled`) ou por estar fora do horário de atendimento (`outside_hours`, #824),
+ * com a caixa postal e a gravação da organização ligadas. Os recados têm teto próprio de
+ * simultâneas, separado do das conversas (`inboundLimitReached`).
  *
  * Quem liga ouve primeiro o aviso gravado, no idioma da caixa postal, e um bipe. Nada do que a
  * pessoa disser antes de o aviso terminar de tocar é gravado: o transporte põe o aviso na fila e ele
@@ -22,7 +23,7 @@ import { SAMPLE_RATE, realSchedule, type CallTransport, type Schedule } from "./
  * rota nova, e o prazo de guarda e o apagamento a pedido o alcançam. O aviso fica no canal do agente,
  * como a fala do agente numa conversa: a gravação é a prova do que quem ligou ouviu.
  */
-export type VoicemailReason = "no_agent" | "agent_disabled";
+export type VoicemailReason = "no_agent" | "agent_disabled" | "outside_hours";
 
 /** O que a chamada precisa carregar até o AudioSocket conectar. */
 export interface VoicemailJob {
