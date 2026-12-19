@@ -500,6 +500,16 @@ describe("cliente da agenda do DeskcommCRM", () => {
       });
     });
 
+    it("horário ocupado numa agenda externa nunca lida: a alternativa marcada em seguida é dita como a equipe confirma", async () => {
+      const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ({ ...OCUPADO, agenda_externa_nunca_lida: true }) } });
+      const agenda = cliente(crm);
+
+      await agenda.bookAt(PEDIDO);
+      const marcado = await agenda.book({ serviceType: PEDIDO.serviceType, startsAt: "2026-11-19T19:00:00.000Z", callerE164: QUEM_LIGOU, callId: PEDIDO.callId });
+
+      expect(marcado.awaitingConfirmation).toBe(true);
+    });
+
     it("agenda externa nunca lida: a marcação é dita como a equipe confirma", async () => {
       const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ({ ...MARCADO, agenda_externa_nunca_lida: true }) } });
 

@@ -139,6 +139,8 @@ const notFreeShape = z.looseObject({
   motivo: z.literal("horario_indisponivel"),
   horarios: z.array(z.looseObject({ inicio: z.iso.datetime({ offset: true }), fim: z.iso.datetime({ offset: true }) })),
   fuso_da_regra: z.string().min(1),
+  fuso_suposto: z.boolean(),
+  agenda_externa_nunca_lida: z.boolean(),
 });
 
 /** A marcação de `crm_find_and_book_appointment` traz o aviso de agenda externa nunca lida. */
@@ -379,6 +381,8 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         }
         const notFree = notFreeShape.safeParse(payload);
         if (notFree.success) {
+          // A resposta de ocupado é uma consulta: a marcação ou a remarcação da alternativa, na mesma ligação, herda o aviso.
+          rememberProvisional(request.callId, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
           return {
             booked: false,
             timezone: notFree.data.fuso_da_regra,
