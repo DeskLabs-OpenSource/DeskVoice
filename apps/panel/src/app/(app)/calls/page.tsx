@@ -175,6 +175,7 @@ export default function CallsPage() {
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="data truncate">{formatCaller(call, common)}</span>
                       {call.channel === "phone" ? null : <Badge tone="neutral">{common.channel[call.channel]}</Badge>}
+                      {call.sourceLabel ? <Badge tone="neutral">{call.sourceLabel}</Badge> : null}
                     </span>
                     <span className="truncate text-right text-muted md:text-left">{call.agentName ?? common.noAgent}</span>
                     <span>
