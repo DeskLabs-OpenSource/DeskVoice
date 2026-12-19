@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contextoDaAgenda, crmSimulado, QUEM_LIGOU } from "../../test/agenda";
+import { createAgendaCompromissos } from "./agenda_compromissos";
 import { createAgendaMarcarPedido } from "./agenda_marcar_pedido";
 
 const PEDIDO = { service_type: "Consulta", day: "2026-11-18", time: "14:00", confirmed: true };
@@ -33,6 +34,24 @@ describe("agenda_marcar_pedido", () => {
 
     expect(result).toMatchObject({ ok: false, data: { alternatives: [] } });
     expect(result.message).toContain("agenda_horarios_livres");
+  });
+
+  it("ligação recebida sem a opção de confiar no número exibido: marca mesmo assim, como a agenda_marcar, porque só cria e não lê nada da agenda da pessoa", async () => {
+    const crm = crmSimulado();
+
+    const result = await createAgendaMarcarPedido({ agenda: crm }).run(PEDIDO, contextoDaAgenda("pt-BR", undefined, false));
+
+    expect(result.ok).toBe(true);
+    expect(crm.pedidos.pedidosDiretos).toEqual([{ serviceType: "Consulta", day: "2026-11-18", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" }]);
+  });
+
+  it("o compromisso marcado fica no número da ligação: a agenda_compromissos o acha para remarcar", async () => {
+    const crm = crmSimulado();
+
+    const marcado = await createAgendaMarcarPedido({ agenda: crm }).run(PEDIDO, contextoDaAgenda());
+    const lista = await createAgendaCompromissos({ agenda: crm }).run({}, contextoDaAgenda());
+
+    expect(lista.data).toMatchObject({ appointments: [{ id: (marcado.data as { appointmentId: string }).appointmentId, startsAt: "2026-11-18T14:00:00-03:00" }] });
   });
 
   it("sem a confirmação em voz alta, não chama a agenda", async () => {
