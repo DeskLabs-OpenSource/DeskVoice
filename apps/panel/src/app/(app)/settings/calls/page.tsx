@@ -7,6 +7,7 @@ import ptBR from "../../../../i18n/pt-BR/settings";
 import { useDict } from "../../../../i18n/provider";
 import { fill } from "../../../../i18n/locales";
 import { useApi } from "../../../../ui/api";
+import { businessHoursNotice } from "../../../../ui/business-hours-notice";
 import { ActionStatus, useAction } from "../../../../ui/errors";
 import { Button, Field, Notice, Panel, Select, Switch, TextInput } from "../../../../ui/kit";
 import { useCanConfigure } from "../../../../ui/me";
@@ -51,6 +52,8 @@ export default function CallsSettings() {
     const stored = businessHoursSchedule.data?.value;
     if (stored && Array.isArray(stored.periods)) setPeriods(stored.periods.map((period) => ({ ...period, weekdays: [...period.weekdays] })));
   }, [businessHoursSchedule.data]);
+
+  const scheduleNotice = businessHoursNotice(businessHoursSchedule.data?.value?.periods, periods);
 
   const changePeriod = (index: number, change: Partial<Period>): void =>
     setPeriods((current) => current.map((period, position) => (position === index ? { ...period, ...change } : period)));
@@ -153,7 +156,9 @@ export default function CallsSettings() {
           />
           <ActionStatus action={saveBusinessHours} />
           <p className="text-sm text-muted">{fill(t.businessHoursTimezone, { zone: outboundPolicy.data?.timezone ?? "America/Sao_Paulo" })}</p>
-          {periods.length === 0 ? <Notice tone="warn">{t.businessHoursEmpty}</Notice> : null}
+          {/* O aviso olha o que está salvo, que é o que vale na ligação, e não só o que a tela mostra. */}
+          {scheduleNotice === "empty" ? <Notice tone="warn">{t.businessHoursEmpty}</Notice> : null}
+          {scheduleNotice === "unsaved" ? <Notice tone="warn">{t.businessHoursUnsaved}</Notice> : null}
           {periods.map((period, index) => (
             <div key={index} className="grid gap-3 rounded-xs border border-line p-3">
               <div className="flex flex-wrap gap-3">
