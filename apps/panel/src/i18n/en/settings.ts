@@ -221,6 +221,18 @@ const settings: SettingsDictionary = {
   voicemailMaxSecondsHint: "From 5 to 300, counted after the notice. The factory value is 60. The message ends 4 seconds after the last speech.",
   saveVoicemail: "Save voicemail",
   saveInboundLimit: "Save limit",
+  businessHoursTitle: "Business hours",
+  businessHoursLead: "With business hours on, an incoming call outside the ranges does not reach the agent or the menu: it goes to voicemail, when voicemail is on, or is refused with the reason \"outside hours\". It applies to the whole organization, over the carrier and WhatsApp. The time zone is the organization's, the same as Outbound calls.",
+  businessHoursSwitch: "Answer only inside the ranges below",
+  businessHoursTimezone: "Organization time zone: {zone}. To change it, edit Outbound calls.",
+  businessHoursEmpty: "No range saved: business hours do not apply, and calls are still answered at any time. Add and save at least one range.",
+  businessHoursUnsaved: "The ranges above are not saved yet: until you save them, the hours that were saved still apply.",
+  businessHoursWeekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  businessHoursOpen: "Opens",
+  businessHoursClose: "Closes",
+  businessHoursAdd: "Add range",
+  businessHoursRemove: "Remove",
+  businessHoursSave: "Save business hours",
   advanced: "Advanced",
 };
 
