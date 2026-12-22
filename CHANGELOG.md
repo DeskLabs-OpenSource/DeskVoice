@@ -3,6 +3,27 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.73.0] - 2026-12-22
+
+### Alterado
+
+- **Quem liga fora do horário de atendimento ouve que a empresa está fechada** Com o horário de atendimento ligado e a caixa postal desligada, a ligação que chega pela operadora fora
+  das faixas não cai mais em silêncio: quem liga ouve "Estamos fora do horário de atendimento. Por favor,
+  ligue mais tarde.", no idioma do menu ou do agente do número, e a ligação é encerrada. O mesmo vale
+  quando a caixa postal está ligada, mas a gravação das chamadas não. Atenção: essa ligação passa a ser
+  atendida por alguns segundos, e a operadora pode cobrar de quem liga. Não há chave para desligar só a
+  fala. Ela não abre motor de voz e não gera custo de IA, e a chamada continua aparecendo como recusada,
+  com o motivo "fora do horário". A ligação pelo WhatsApp, a caixa postal e quem não usa o horário de
+  atendimento ficam como estão. Crédito: @melgarafael e @webtecnica (#825).
+
+### Corrigido
+
+- **Ligação que cai porque a conta da ElevenLabs ficou sem crédito agora diz isso** Quando os créditos da ElevenLabs acabam, ela não recusa a voz de imediato: aceita a fala e corta a
+  conexão quando chega o texto. Antes, a linha do tempo da chamada mostrava "Voz (elevenlabs): o
+  fornecedor não respondeu a tempo, ou está fora do ar", e não dava para saber que o problema era de
+  saldo. Agora mostra que falta crédito ou que o teto de gasto da conta foi atingido. A ligação continua
+  falhando do mesmo jeito; o que muda é o motivo. Nada a fazer na instalação. Crédito: @melgarafael.
+
 ## [0.72.0] - 2026-12-21
 
 ### Adicionado
