@@ -222,7 +222,7 @@ const settings: SettingsDictionary = {
   saveVoicemail: "Save voicemail",
   saveInboundLimit: "Save limit",
   businessHoursTitle: "Business hours",
-  businessHoursLead: "With business hours on, an incoming call outside the ranges does not reach the agent or the menu: it goes to voicemail, when voicemail is on, or is refused with the reason \"outside hours\". It applies to the whole organization, over the carrier and WhatsApp. The time zone is the organization's, the same as Outbound calls.",
+  businessHoursLead: "With business hours on, an incoming call outside the ranges does not reach the agent or the menu: it goes to voicemail, when voicemail is on, or is refused with the reason \"outside hours\". Over the carrier and without voicemail, the caller hears \"We are currently outside our business hours. Please call back later.\" and the call ends; on WhatsApp, it keeps ringing on the phone. It applies to the whole organization. The time zone is the organization's, the same as Outbound calls.",
   businessHoursSwitch: "Answer only inside the ranges below",
   businessHoursTimezone: "Organization time zone: {zone}. To change it, edit Outbound calls.",
   businessHoursEmpty: "No range saved: business hours do not apply, and calls are still answered at any time. Add and save at least one range.",

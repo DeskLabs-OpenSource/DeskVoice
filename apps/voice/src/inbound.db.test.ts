@@ -17,6 +17,7 @@ import type { AriChannel } from "./ari";
 import { AsteriskCalls, type ExpectedCall } from "./asterisk-transport";
 import { handleInbound, SPEND_CAP_NOTICE } from "./inbound";
 import { callsOf, createAgent, createCall, createOrganization, createPhoneNumber, createTrunk, eventsOf, fakeAri, fakeClock, t0, type FakeAri } from "./testing/db";
+import { answerByMenu, createIvrMenu } from "./testing/ivr";
 
 const { app, owner } = openTestDbs();
 afterAll(async () => {
@@ -534,16 +535,17 @@ describe("horário de atendimento", { timeout: 120_000 }, () => {
   };
   // Das 10h às 18h de segunda a sexta: às 9h de sexta a organização está fechada.
   const OPENS_AT_TEN = { periods: [{ weekdays: [1, 2, 3, 4, 5], open: "10:00", close: "18:00" }] };
+  const OUTSIDE_HOURS = { language: "pt-BR", notice: "outside_hours" };
 
-  it("fora do horário e sem caixa postal: recusa com o motivo próprio, o evento e um aviso por janela de 10 minutos", async () => {
+  it("fora do horário e sem caixa postal: recusa com o motivo próprio, o evento e um aviso por janela de 10 minutos, e o canal vai ouvir a fala", async () => {
     const { organizationId, trunkId } = await line("hours-closed");
     await businessHoursOn(organizationId, OPENS_AT_TEN);
 
     const { ari, expected } = await receive(channel(trunkId, "553133334444"));
 
-    expect(ari.log).toEqual(["hangup canal-1"]);
-    expect(expected).toEqual([]);
     const calls = await callsOf(app, organizationId);
+    expect(ari.log).toEqual([`set canal-1 AUDIOSOCKET_UUID=${calls[0]?.id}`, ACCEPTED]);
+    expect(expected).toEqual([{ callId: calls[0]?.id, channelId: "canal-1", organizationId, agentId: null, trunkId, unavailable: OUTSIDE_HOURS }]);
     expect(calls).toMatchObject([{ status: "refused", end_reason: "outside_hours" }]);
     expect(await eventsOf(app, calls[0]?.id ?? "")).toEqual([expect.objectContaining({ kind: "call_refused", payload: expect.objectContaining({ reason: "outside_hours" }) })]);
     const notices = await notificationsOf(app, organizationId);
@@ -604,6 +606,69 @@ describe("horário de atendimento", { timeout: 120_000 }, () => {
 
     const saoPaulo = await line("hours-sao-paulo");
     await businessHoursOn(saoPaulo.organizationId, OPENS_AT_TEN);
-    expect((await receive(channel(saoPaulo.trunkId, "553133334444"))).ari.log).toEqual(["hangup canal-1"]);
+    const closed = await receive(channel(saoPaulo.trunkId, "553133334444"));
+    expect(closed.ari.log.at(-1)).toBe(ACCEPTED);
+    expect(closed.expected[0]?.unavailable).toEqual(OUTSIDE_HOURS);
+  });
+
+  it("T2: a caixa postal ligada com a gravação fica com a ligação, sem a fala; ligada sem a gravação, toca a fala", async () => {
+    const recorded = await line("hours-voicemail-first");
+    await businessHoursOn(recorded.organizationId, OPENS_AT_TEN);
+    await putSetting(app, recorded.organizationId, VOICEMAIL_ENABLED_SETTING, true, false);
+    await putSetting(app, recorded.organizationId, CALL_RECORDING_SETTING, true, false);
+    const message = await receive(channel(recorded.trunkId, "553133334444"));
+    expect(message.expected).toMatchObject([{ voicemail: { reason: "outside_hours" } }]);
+    expect(message.expected[0]?.unavailable).toBeUndefined();
+
+    const unrecorded = await line("hours-voicemail-unrecorded");
+    await businessHoursOn(unrecorded.organizationId, OPENS_AT_TEN);
+    await putSetting(app, unrecorded.organizationId, VOICEMAIL_ENABLED_SETTING, true, false);
+    await putSetting(app, unrecorded.organizationId, CALL_RECORDING_SETTING, false, false);
+    const notice = await receive(channel(unrecorded.trunkId, "553133334444"));
+    expect(notice.expected).toMatchObject([{ unavailable: OUTSIDE_HOURS }]);
+    expect(notice.expected[0]?.voicemail).toBeUndefined();
+    expect(await callsOf(app, unrecorded.organizationId)).toMatchObject([{ status: "refused", end_reason: "outside_hours" }]);
+  });
+
+  it("T3: com os recados no teto, fora do horário dá ocupado, sem a fala", async () => {
+    const { organizationId, trunkId } = await line("hours-voicemail-limit");
+    await businessHoursOn(organizationId, OPENS_AT_TEN);
+    await putSetting(app, organizationId, VOICEMAIL_ENABLED_SETTING, true, false);
+    await putSetting(app, organizationId, CALL_RECORDING_SETTING, true, false);
+    await putSetting(app, organizationId, INBOUND_LIMIT_SETTING, 1, false);
+    expect((await receive(channel(trunkId, "553133334444"))).expected[0]?.voicemail).toBeDefined();
+
+    const busy = await receive(channel(trunkId, "553133334444"));
+    expect(busy.ari.log).toEqual(["hangup canal-1 busy"]);
+    expect(busy.expected).toEqual([]);
+    expect((await callsOf(app, organizationId)).map((call) => call.end_reason).sort()).toEqual(["inbound_limit_reached", null]);
+  });
+
+  it("T4: a fala sai no idioma do menu do número, e não no do agente; sem menu, no do agente, mesmo desligado; sem nenhum dos dois, em pt-BR", async () => {
+    const spokenIn = async (label: string, agent: { language: string; enabled?: boolean } | null, menuLanguage?: string) => {
+      const organizationId = await createOrganization(app, label);
+      const agentId = agent ? await createAgent(app, organizationId, agent) : null;
+      const trunkId = await createTrunk(app, organizationId);
+      const numberId = await createPhoneNumber(app, organizationId, trunkId, NUMBER, agentId);
+      if (menuLanguage) await answerByMenu(app, numberId, await createIvrMenu(app, organizationId, { language: menuLanguage, options: [{ digit: "1", label: "Fim", action: "hangup" }] }));
+      await businessHoursOn(organizationId, OPENS_AT_TEN);
+      return (await receive(channel(trunkId, "553133334444"))).expected[0]?.unavailable;
+    };
+    expect(await spokenIn("hours-lang-menu", { language: "en-US" }, "es")).toEqual({ language: "es", notice: "outside_hours" });
+    expect(await spokenIn("hours-lang-agent-off", { language: "en-US", enabled: false })).toEqual({ language: "en", notice: "outside_hours" });
+    expect(await spokenIn("hours-lang-none", null)).toEqual(OUTSIDE_HOURS);
+  });
+
+  it("T5: organização suspensa e teto de gasto vêm antes do horário: fora dele, tocam a fala de indisponível", async () => {
+    const suspended = await line("hours-suspended");
+    await withSystem(app, (q) => q.exec("update organizations set suspended_at = now(), suspended_reason = 'teste do horário' where id = $1", [suspended.organizationId]));
+    const capped = await line("hours-capped");
+    await withSystem(app, (q) => q.exec("insert into organization_limits (organization_id, monthly_spend_cap_cents) values ($1, 0)", [capped.organizationId]));
+    for (const [{ organizationId, trunkId }, reason] of [[suspended, "organization_suspended"], [capped, "spend_cap_reached"]] as const) {
+      await businessHoursOn(organizationId, OPENS_AT_TEN);
+      const { expected } = await receive(channel(trunkId, "553133334444"));
+      expect(expected.map((call) => call.unavailable), reason).toEqual([{ language: "pt-BR" }]);
+      expect(await callsOf(app, organizationId)).toMatchObject([{ status: "refused", end_reason: reason }]);
+    }
   });
 });

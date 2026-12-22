@@ -23,6 +23,7 @@ import {
   type Clock,
   type Db,
   type OrgQuery,
+  type SpokenLanguage,
 } from "@deskvoice/core";
 import type { AriChannel, AriClient } from "./ari";
 import type { AsteriskCalls } from "./asterisk-transport";
@@ -163,7 +164,8 @@ export async function limitNoticedLately(
  *
  * Horário de atendimento da organização (#824), logo depois do teto de gasto: fora das faixas, a
  * chamada não vai para o agente nem para o menu — vai para a caixa postal, se ela estiver ligada, ou
- * é recusada com `outside_hours`, como a ligação sem quem atenda.
+ * é recusada com `outside_hours`. Essa recusa, e só ela, é atendida para tocar a fala de fora do
+ * horário e desligar (#827), pelo caminho da organização suspensa, abaixo.
  *
  * Número em `mode = 'ivr'` (o menu por teclas, #223): depois da organização suspensa e antes do
  * agente e da caixa postal. A chamada nasce `ringing`, sem agente, e conta no teto de ligações
@@ -218,7 +220,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     if (cap.reached) return refuseUnavailable(q, clock, route, { from, to: number?.e164 ?? dialed, source }, exten, SPEND_CAP_REACHED, cap.capCents);
     // Fora do horário de atendimento da organização (#824), a ligação não conversa com a IA nem com o
     // menu por teclas: vai para a caixa postal, se ela estiver ligada, ou é recusada com
-    // `outside_hours`, abaixo, como a ligação sem quem atenda.
+    // `outside_hours`, abaixo, e ouve a fala de fora do horário (#827).
     const outsideHours = await outsideBusinessHours(q, clock.now());
     // O menu por teclas atende no lugar do agente: lido aqui, dentro da organização, de uma vez.
     const menu = !outsideHours && number?.mode === "ivr" && number.ivr_menu_id ? await loadIvrMenu(q, number.ivr_menu_id) : null;
@@ -268,17 +270,22 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
       const dialedLabel = to ?? dialedTextOf(exten);
       if (!noticedLately) await panelNotice(q, clock, call.id, voicemailOverLimit ? VOICEMAIL_LIMIT_NOTICE(dialedLabel, limit) : NOTICE[refusal](dialedLabel, limit));
     }
+    // Fora do horário e sem caixa postal (#827): a chamada já está recusada, e o canal só vai ouvir a fala.
+    if (refusal === "outside_hours" && !voicemail) {
+      const unavailable: UnavailableJob = { language: await outsideHoursLanguage(q, number, route.agentId), notice: "outside_hours" };
+      return { callId: call.id, refusal: null, voicemail: null, ivr: null, unavailable, unavailableReason: refusal };
+    }
     return { callId: call.id, refusal, voicemail, ivr: refusal ? null : ivr, unavailable: null, unavailableReason: null };
   });
 
   if (outcome.unavailable) {
-    log("info", "inbound call refused with the unavailable notice", { callId: outcome.callId, reason: outcome.unavailableReason, language: outcome.unavailable.language });
+    log("info", "inbound call refused with a recorded notice", { callId: outcome.callId, reason: outcome.unavailableReason, language: outcome.unavailable.language });
     deps.calls.expect({ callId: outcome.callId, channelId: channel.id, organizationId: route.organizationId, agentId: null, trunkId: route.trunkId, unavailable: outcome.unavailable });
     try {
       await ari.setVariable(channel.id, "AUDIOSOCKET_UUID", outcome.callId);
       await ari.continueDialplan(channel.id, "deskvoice-audio", "s");
     } catch (error) {
-      log("error", "could not send the inbound channel to play the unavailable notice", { callId: outcome.callId, error: messageOf(error) });
+      log("error", "could not send the inbound channel to play the recorded notice", { callId: outcome.callId, reason: outcome.unavailableReason, error: messageOf(error) });
       await ari.hangup(channel.id);
     }
     return;
@@ -311,6 +318,20 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     // O canal some sem áudio: `channelDestroyed` fecha a chamada como falha.
     await ari.hangup(channel.id);
   }
+}
+
+/**
+ * O idioma da fala de fora do horário (#827): o do menu por teclas, se é ele que atende o número;
+ * senão, o do agente do número, ligado ou não; sem nenhum dos dois, o padrão.
+ */
+async function outsideHoursLanguage(q: OrgQuery, number: { mode: "ai" | "ivr"; ivr_menu_id: string | null } | null, agentId: string | null): Promise<SpokenLanguage> {
+  const menuId = number?.mode === "ivr" ? number.ivr_menu_id : null;
+  const spoken = menuId
+    ? await q.one<{ language: string | null }>("select language from ivr_menus where id = $1", [menuId])
+    : agentId
+      ? await q.one<{ language: string | null }>("select language from agents where id = $1", [agentId])
+      : null;
+  return spokenLanguageOf(spoken?.language);
 }
 
 type UnavailableReason = "organization_suspended" | typeof SPEND_CAP_REACHED;

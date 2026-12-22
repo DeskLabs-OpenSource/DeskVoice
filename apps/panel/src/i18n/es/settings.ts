@@ -222,7 +222,7 @@ const settings: SettingsDictionary = {
   saveVoicemail: "Guardar buzón de voz",
   saveInboundLimit: "Guardar límite",
   businessHoursTitle: "Horario de atención",
-  businessHoursLead: "Con el horario activado, la llamada recibida fuera de las franjas no va al agente ni al menú: va al buzón de voz, si está activado, o se rechaza con el motivo \"fuera de horario\". Vale para toda la organización, por la operadora y por WhatsApp. La zona horaria es la de la organización, la misma de Llamadas salientes.",
+  businessHoursLead: "Con el horario activado, la llamada recibida fuera de las franjas no va al agente ni al menú: va al buzón de voz, si está activado, o se rechaza con el motivo \"fuera de horario\". Por la operadora y sin buzón de voz, quien llama oye \"Estamos fuera del horario de atención. Por favor, llame más tarde.\" y la llamada termina; por WhatsApp, sigue sonando en el celular. Vale para toda la organización. La zona horaria es la de la organización, la misma de Llamadas salientes.",
   businessHoursSwitch: "Atender solo dentro de las franjas de abajo",
   businessHoursTimezone: "Zona horaria de la organización: {zone}. Para cambiarla, edítala en Llamadas salientes.",
   businessHoursEmpty: "Ninguna franja guardada: el horario de atención no se aplica, y las llamadas se siguen atendiendo a cualquier hora. Agrega y guarda al menos una franja.",
