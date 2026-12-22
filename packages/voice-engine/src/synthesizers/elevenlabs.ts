@@ -90,6 +90,13 @@ const languageCodeOf = (language: string): string | undefined => {
   return code !== undefined && /^[a-z]{2}$/.test(code) ? code : undefined;
 };
 
+/**
+ * Sem crédito a ElevenLabs não recusa a abertura: aceita a fala e fecha com 1008 quando chega o texto
+ * ("This request exceeds your quota of …", visto na produção em 22/12/2026). O 1008 sozinho também é a
+ * chave inválida, então o motivo é lido, e esta palavra é a única lida dele.
+ */
+const isQuotaClose = (code: number, reason: string): boolean => code === 1008 && /\bquota\b/i.test(reason);
+
 /** O status da recusa na abertura, no vocabulário fechado. */
 const openFailureOf = (status: number): SynthesizerOpenFailure => {
   const result = byStatus(status);
@@ -207,7 +214,8 @@ class ElevenLabsSpeech implements Speech {
     if (this.state !== "open" && this.state !== "ending") return;
     this.state = "failed";
     // O motivo do provedor vai só para o log, pela mensagem; o painel recebe o vocabulário fechado.
-    this.emit("error", new Error(`elevenlabs: a conexão da fala caiu antes do fim (código ${code}${reason ? `; ${reason}` : ""})`));
+    const message = `elevenlabs: a conexão da fala caiu antes do fim (código ${code}${reason ? `; ${reason}` : ""})`;
+    this.emit("error", isQuotaClose(code, reason) ? new SynthesizerOpenError("no_credit", message) : new Error(message));
   }
 }
 
