@@ -161,6 +161,12 @@ describe("elevenlabs (contrato com servidor falso)", () => {
     expect(quota.seen.errors[0]).toMatchObject({ reason: "no_credit", message: expect.stringMatching(/caiu antes do fim \(código 1008; This request exceeds your quota/) });
     expect(quota.seen.done).toBe(0);
     await fake?.stop();
+    const code = await openSpeech();
+    code.speech.push("Oi");
+    code.fake.refuse(1008, "quota_exceeded");
+    await until(() => code.seen.errors.length === 1);
+    expect(code.seen.errors[0]).toMatchObject({ reason: "no_credit" });
+    await fake?.stop();
     const other = await openSpeech();
     other.speech.push("Oi");
     other.fake.refuse(1008, "Invalid API key");

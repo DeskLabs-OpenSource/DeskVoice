@@ -93,9 +93,9 @@ const languageCodeOf = (language: string): string | undefined => {
 /**
  * Sem crédito a ElevenLabs não recusa a abertura: aceita a fala e fecha com 1008 quando chega o texto
  * ("This request exceeds your quota of …", visto na produção em 22/12/2026). O 1008 sozinho também é a
- * chave inválida, então o motivo é lido, e esta palavra é a única lida dele.
+ * chave inválida, então o motivo é lido, e esta palavra é a única lida dele (também como `quota_exceeded`).
  */
-const isQuotaClose = (code: number, reason: string): boolean => code === 1008 && /\bquota\b/i.test(reason);
+const isQuotaClose = (code: number, reason: string): boolean => code === 1008 && /quota/i.test(reason);
 
 /** O status da recusa na abertura, no vocabulário fechado. */
 const openFailureOf = (status: number): SynthesizerOpenFailure => {
