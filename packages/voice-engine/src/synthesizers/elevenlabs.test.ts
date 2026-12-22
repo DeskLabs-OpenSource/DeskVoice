@@ -152,6 +152,28 @@ describe("elevenlabs (contrato com servidor falso)", () => {
     expect(seen.usage).toHaveLength(1);
   });
 
+  it("cota esgotada no meio (1008 com quota no motivo) vira no_credit; outro 1008 segue sem motivo fechado", async () => {
+    const quota = await openSpeech();
+    quota.speech.push("Oi");
+    quota.fake.refuse(1008, "This request exceeds your quota of 131000. You have 5 credits remaining, while 6 credits are required for this request.");
+    await until(() => quota.seen.errors.length === 1);
+    expect(quota.seen.errors[0]).toBeInstanceOf(SynthesizerOpenError);
+    expect(quota.seen.errors[0]).toMatchObject({ reason: "no_credit", message: expect.stringMatching(/caiu antes do fim \(código 1008; This request exceeds your quota/) });
+    expect(quota.seen.done).toBe(0);
+    await fake?.stop();
+    const code = await openSpeech();
+    code.speech.push("Oi");
+    code.fake.refuse(1008, "quota_exceeded");
+    await until(() => code.seen.errors.length === 1);
+    expect(code.seen.errors[0]).toMatchObject({ reason: "no_credit" });
+    await fake?.stop();
+    const other = await openSpeech();
+    other.speech.push("Oi");
+    other.fake.refuse(1008, "Invalid API key");
+    await until(() => other.seen.errors.length === 1);
+    expect(other.seen.errors[0]).not.toBeInstanceOf(SynthesizerOpenError);
+  });
+
   it("conexão que cai no meio vira error, sem done", async () => {
     const { speech, seen, fake: server } = await openSpeech();
     speech.push("Oi");
