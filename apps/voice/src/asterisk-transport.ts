@@ -46,8 +46,9 @@ export interface ExpectedCall {
    */
   voicemail?: VoicemailJob;
   /**
-   * A organização está suspensa: quem conecta o áudio toca a fala de indisponível e desliga, sem
-   * abrir o motor de voz (`unavailable.ts`). A chamada já está `refused`.
+   * A organização está suspensa ou no teto de gasto, ou a ligação chegou fora do horário e sem caixa
+   * postal: quem conecta o áudio toca a fala gravada (a de indisponível ou a de fora do horário) e
+   * desliga, sem abrir o motor de voz (`unavailable.ts`). A chamada já está `refused`.
    */
   unavailable?: UnavailableJob;
   /**

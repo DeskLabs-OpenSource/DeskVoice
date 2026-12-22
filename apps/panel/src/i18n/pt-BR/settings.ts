@@ -224,7 +224,7 @@ const settings = {
   saveVoicemail: "Salvar caixa postal",
   saveInboundLimit: "Salvar limite",
   businessHoursTitle: "Horário de atendimento",
-  businessHoursLead: "Com o horário ligado, a ligação recebida fora das faixas não vai para o agente nem para o menu: vai para a caixa postal, se ela estiver ligada, ou é recusada com o motivo \"fora do horário\". Vale para a organização inteira, pela operadora e pelo WhatsApp. O fuso é o da organização, o mesmo de Ligações de saída.",
+  businessHoursLead: "Com o horário ligado, a ligação recebida fora das faixas não vai para o agente nem para o menu: vai para a caixa postal, se ela estiver ligada, ou é recusada com o motivo \"fora do horário\". Pela operadora e sem caixa postal, quem liga ouve \"Estamos fora do horário de atendimento. Por favor, ligue mais tarde.\" e a ligação é encerrada; pelo WhatsApp, ela segue tocando no celular. Vale para a organização inteira. O fuso é o da organização, o mesmo de Ligações de saída.",
   businessHoursSwitch: "Atender só dentro das faixas abaixo",
   businessHoursTimezone: "Fuso da organização: {zone}. Para mudar, altere em Ligações de saída.",
   businessHoursEmpty: "Nenhuma faixa salva: o horário de atendimento não vale, e as ligações seguem sendo atendidas a qualquer hora. Acrescente e salve pelo menos uma faixa.",
