@@ -12,7 +12,7 @@
     "@deskvoice/tools": "workspace:^",
     "@deskvoice/voice-engine": "workspace:^",
     "werift": "0.29.4",
-    "ws": "^8.23.2",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   }
 }
