@@ -28,6 +28,7 @@ que recebe muitas ligações ao longo do dia, uma de cada vez, usa pouco.
 
 É a conta que mais varia, porque depende inteiramente do tronco. Ao contratar, pergunte:
 
+- A operadora aceita ligação atendida ou feita por um agente de IA? Peça a resposta por escrito antes de assinar.
 - Receber ligação é cobrado por minuto, ou está incluído na mensalidade do número?
 - Quanto custa o minuto de saída para fixo e para celular? Isso importa para as
   **transferências**: quando o agente passa a ligação para o celular de alguém, a operadora
