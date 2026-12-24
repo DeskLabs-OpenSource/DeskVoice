@@ -72,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/DeskLabs-OpenSource/DeskVoice/main/
 | A VPS é Ubuntu 22.04+, Debian 12+, AlmaLinux 9+ ou Rocky Linux 9+? Tem acesso root por SSH? | É o que o instalador aceita (`--force` segue em outro sistema, por conta e risco). O AlmaLinux 9 foi instalado em 12/11/2026 com o serviço do Docker ligado à mão; o instalador agora liga sozinho, e isso ainda não rodou numa máquina real. O Rocky Linux 9 não foi provado. Com `firewalld` ativo ou SELinux em `Enforcing`, o instalador avisa que não foi provado: a prova é a primeira ligação e o teste da tela Linha |
 | Já roda outra coisa nas portas 80 e 443 (outro site, outro painel)? | Se sim, o painel sobe em outra porta e a pessoa aponta o proxy que já tem |
 | Tem domínio apontado para a VPS? | Sem domínio não há HTTPS: o painel fica só dentro da VPS (`127.0.0.1`) e a pessoa entra por túnel SSH, com o comando que o instalador mostra no fim. Publicar por HTTP pelo IP só pedindo de propósito (`DESKVOICE_PANEL_PUBLIC_HTTP=yes`), e a senha trafega sem criptografia: não sugira para uso de verdade |
-| Já contratou o tronco SIP? Tem servidor, usuário, senha e sabe se autentica por **registro** ou por **IP**? | Sem tronco só há chamada simulada |
+| Já contratou o tronco SIP? Tem servidor, usuário, senha e sabe se autentica por **registro** ou por **IP**? | Sem tronco só há chamada simulada. Se ainda não contratou, mostre antes [o que perguntar à operadora](../../../docs/guides/custos.md#telefonia) |
 | Tem chave do Gemini ou da OpenAI? | Sem chave o agente recusa a ligação (e avisa na tela) |
 | A hospedagem tem firewall próprio no painel dela, além do da VPS? | É a causa mais comum de ligação muda |
 
