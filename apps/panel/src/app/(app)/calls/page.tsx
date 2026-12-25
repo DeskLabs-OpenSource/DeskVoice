@@ -19,6 +19,7 @@ import { formatCaller, formatDateTime, formatDuration, secondsBetween } from "..
 import { Badge, Button, EmptyState, Notice, PageHeader, Select, Skeleton, buttonClass, type Tone } from "../../../ui/kit";
 import { ALL_SOURCES, NO_SOURCE, matchesSource, sourceInEffect, sourcesOf } from "../../../ui/call-source";
 import { useLive, useNow } from "../../../ui/live";
+import { agentEngineId } from "../../../ui/agent-engine";
 import type { Agent, Call, CallListItem, CallStatus, Engine, Trunk } from "../../../ui/types";
 import { Amount } from "../costs/amount-view";
 
@@ -49,7 +50,7 @@ export default function CallsPage() {
     try {
       // A simulação precisa de um agente no motor simulado; sem nenhum, cria o de demonstração.
       const agent =
-        agents.data?.find((candidate) => candidate.engine === "simulated" && candidate.enabled) ??
+        agents.data?.find((candidate) => agentEngineId(candidate) === "simulated" && candidate.enabled) ??
         (await api<Agent>("/agents", { body: { name: t.demoAgent.name, roleLabel: t.demoAgent.role, greeting: t.demoAgent.greeting, instructions: t.demoAgent.instructions, engine: "simulated" } }));
       const { callId } = await api<{ callId: string }>("/calls/simulate", { body: { agentId: agent.id } });
       router.push(`/calls/${callId}`);
