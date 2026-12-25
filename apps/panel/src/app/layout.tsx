@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../i18n/brand";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { cookies, headers } from "next/headers";
@@ -25,7 +26,7 @@ const plexMono = localFont({
   variable: "--font-plex-mono",
 });
 
-export const metadata: Metadata = { title: "DeskVoice" };
+export const metadata: Metadata = { title: PRODUCT_NAME };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const jar = await cookies();

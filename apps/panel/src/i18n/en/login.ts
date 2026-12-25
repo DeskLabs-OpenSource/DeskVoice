@@ -2,11 +2,11 @@ import type { LoginDictionary } from "../pt-BR/login";
 
 const login: LoginDictionary = {
   title: "Sign in",
-  lead: "Your phone system, run by AI agents.",
+  lead: "Your digital business directory with AI-powered phone service.",
   email: "E-mail",
   password: "Password",
   submit: "Sign in",
-  forgot: "Forgot the password? Whoever installed DeskVoice can create another one with the installer.",
+  forgot: "Forgot the password? Whoever installed Guia Mais can create another one with the installer.",
   story: ["A call comes in.", "The agent answers, looks things up and acts.", "When it needs to, it asks you.", "The caller stays taken care of."],
 };
 

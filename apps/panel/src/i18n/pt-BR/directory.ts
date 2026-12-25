@@ -1,5 +1,5 @@
 const directory = {
-  title: "Guia comercial Tandi",
+  title: "Guia Mais",
   lead: "Cadastre contatos comerciais públicos e conferidos. Só registros publicados aparecem nas consultas telefônicas.",
   create: "Cadastrar empresa ou serviço",
   edit: "Editar cadastro",

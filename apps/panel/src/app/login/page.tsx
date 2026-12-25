@@ -1,5 +1,6 @@
 "use client";
 
+import { PRODUCT_NAME } from "../../i18n/brand";
 import { Waveform } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
 import en from "../../i18n/en/login";
@@ -37,7 +38,7 @@ export default function LoginPage() {
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-2 text-[1.2rem] font-bold tracking-[-0.01em]">
             <Waveform size={28} weight="duotone" className="text-accent" aria-hidden />
-            DeskVoice
+            {PRODUCT_NAME}
           </span>
           <LocaleSelect />
         </div>

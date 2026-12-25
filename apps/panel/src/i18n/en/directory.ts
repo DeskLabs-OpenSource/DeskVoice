@@ -1,6 +1,6 @@
 import type { DirectoryDictionary } from "../pt-BR/directory";
 const directory: DirectoryDictionary = {
-  title: "Tandi business directory",
+  title: "Guia Mais",
   lead: "Register verified public business contacts. Only published records are returned in phone searches.",
   create: "Add a business or service", edit: "Edit listing", name: "Business name", category: "Category", city: "City", state: "State (UF)",
   phone: "Phone with area code", address: "Address (optional)", keywords: "Keywords and services (optional)", source: "Contact verification source",

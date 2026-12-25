@@ -1,5 +1,6 @@
 "use client";
 
+import { PRODUCT_NAME } from "../../../i18n/brand";
 import { DownloadSimple, Waveform } from "@phosphor-icons/react";
 import en from "../../../i18n/en/share";
 import es from "../../../i18n/es/share";
@@ -30,7 +31,7 @@ export function ShareView({ share }: { share: PublicShare | null }) {
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-2 text-[1.2rem] font-bold tracking-[-0.01em]">
             <Waveform size={28} weight="duotone" className="text-accent" aria-hidden />
-            DeskVoice
+            {PRODUCT_NAME}
           </span>
           <LocaleSelect />
         </div>

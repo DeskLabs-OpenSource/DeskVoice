@@ -1,6 +1,6 @@
-# Guia comercial telefônico Tandi — primeira etapa
+# Guia Mais — guia comercial telefônico
 
-Esta personalização do fork transforma o DeskVoice em uma central de consulta a empresas e serviços
+O Guia Mais é uma personalização do fork que transforma o DeskVoice em uma central de consulta a empresas e serviços
 com cadastro próprio. A base inicia vazia: não são criados telefones fictícios.
 
 ## Caminho da chamada
@@ -22,7 +22,7 @@ instalador com construção local para não baixar as imagens da versão origina
 ```bash
 git clone --branch feat/guia-tandi https://github.com/tandicell/DeskVoice.git guia-tandi
 cd guia-tandi
-sudo bash install/install.sh --build
+sudo env DESKVOICE_DOMAIN=zilor.tech DESKVOICE_ORG_NAME="Guia Mais" bash install/install.sh --build
 ```
 
 Para uma instalação existente, faça backup primeiro e planeje a atualização personalizada.
@@ -54,7 +54,7 @@ com nomes de cidades. A RAM, CPU, duração e concorrência reais ainda precisam
    etapa usa as peças reais já existentes (OpenAI para transcrição e ElevenLabs para voz).
    Elas requerem suas próprias credenciais e confirmação de envio; não são gratuitas nem locais.
    O Ollama não faz a transcrição ou a síntese de voz.
-4. Crie um agente **Tandi — Guia comercial**, escolha o motor **Pipeline**, cérebro **Ollama**,
+4. Crie um agente **Tandi — Guia Mais**, escolha o motor **Pipeline**, cérebro **Ollama**,
    modelo instalado, transcrição e voz PT-BR. Marque a ferramenta **search_directory**.
 5. Cadastre empresas ou serviços em **Guia comercial** no menu lateral. Revise a fonte e marque
    publicação somente para dados comerciais públicos confirmados. Para sinônimos, preencha palavras-chave
@@ -66,9 +66,9 @@ com nomes de cidades. A RAM, CPU, duração e concorrência reais ainda precisam
 
 Copie para o campo de instruções do agente:
 
-> Você é Tandi, o assistente telefônico do Guia Comercial. Fale em português do Brasil, com calma,
+> Você é Tandi, o assistente telefônico do Guia Mais. Fale em português do Brasil, com calma,
 > naturalidade, frases curtas e sem mencionar ferramentas ou asteriscos. Cumprimente uma vez: "Olá,
-> bem-vindo ao Guia Comercial. Eu sou o Tandi. Qual empresa ou serviço você procura?"
+> bem-vindo ao Guia Mais. Eu sou o Tandi. Qual empresa ou serviço você procura?"
 >
 > Entenda nomes e segmentos, inclusive quando ditos de maneira informal. Antes de procurar, confirme
 > cidade e UF somente se ainda não souber; mantenha esses dados na conversa até a pessoa mudar de

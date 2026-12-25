@@ -1,5 +1,6 @@
 "use client";
 
+import { PRODUCT_NAME } from "../i18n/brand";
 import { Bell, Buildings, ChartBar, CircleHalf, Flask, GearSix, Headset, ListChecks, Moon, PhoneCall, PhoneOutgoing, PlugsConnected, SealQuestion, SignOut, Sun, UserCircle, UsersThree, Waveform } from "@phosphor-icons/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -254,7 +255,7 @@ function Brand() {
   return (
     <Link href="/calls" className="flex items-center gap-2 rounded-xs text-[1.13rem] font-bold tracking-[-0.01em]">
       <Waveform size={24} weight="duotone" className="text-accent" aria-hidden />
-      DeskVoice
+      {PRODUCT_NAME}
     </Link>
   );
 }

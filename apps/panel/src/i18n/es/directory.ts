@@ -1,6 +1,6 @@
 import type { DirectoryDictionary } from "../pt-BR/directory";
 const directory: DirectoryDictionary = {
-  title: "Guía comercial Tandi",
+  title: "Guia Mais",
   lead: "Registre contactos comerciales públicos verificados. Solo los registros publicados aparecen en las consultas telefónicas.",
   create: "Registrar empresa o servicio", edit: "Editar registro", name: "Nombre comercial", category: "Categoría", city: "Ciudad", state: "Estado (UF)",
   phone: "Teléfono con código de área", address: "Dirección (opcional)", keywords: "Palabras clave y servicios (opcional)", source: "Fuente de verificación",
