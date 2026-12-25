@@ -36,6 +36,17 @@ describe("search_directory", () => {
     expect(result.message).toContain(question);
     expect(many).not.toHaveBeenCalled();
   });
+  it("devolve sugestão de cidade e de empresa sem expor contato antes da confirmação", async () => {
+    const many = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ city: "João Ramalho" }])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([{ city: "João Ramalho" }]).mockResolvedValueOnce([{ name: "Alfa Cell", category: "Celulares" }]);
+    const ctx = { q: { many } } as unknown as ToolContext;
+    expect(await tool.run({ term: "alfa", city: "João Hamal", state: "São Paulo" }, ctx)).toMatchObject({
+      ok: true, data: { entries: [], recovery: { kind: "confirm_city", city: "João Ramalho" } },
+    });
+    expect(await tool.run({ term: "alfa", city: "João Ramalho", state: "São Paulo" }, ctx)).toMatchObject({
+      ok: true, data: { entries: [], recovery: { kind: "confirm_business", choices: [{ name: "Alfa Cell", category: "Celulares" }] } },
+    });
+  });
   it("não oferece dados inventados quando o guia está vazio", async () => {
     const result = await tool.run(input, { q: { many: vi.fn().mockResolvedValue([]) } } as unknown as ToolContext);
     expect(result).toMatchObject({ ok: true, data: { entries: [] } });

@@ -5,7 +5,7 @@ import whisper from "./transcribers/whisper-local";
 import { localHealth, localPieceAvailable } from "./local-speech";
 
 let server: Server | undefined;
-const received: Array<{ path: string; data: Buffer }> = [];
+const received: Array<{ path: string; data: Buffer; vocabulary?: string }> = [];
 async function fakeService(onTranscribe?: (res: import("node:http").ServerResponse) => void) {
   received.length = 0;
   server = createServer((req, res) => {
@@ -13,7 +13,7 @@ async function fakeService(onTranscribe?: (res: import("node:http").ServerRespon
     req.on("data", (data: Buffer) => chunks.push(data));
     req.on("end", () => {
       const path = req.url ?? "";
-      received.push({ path, data: Buffer.concat(chunks) });
+      received.push({ path, data: Buffer.concat(chunks), vocabulary: req.headers["x-guia-vocabulary"] as string | undefined });
       if (path === "/health") res.end(JSON.stringify({ ready: true }));
       else if (path === "/transcribe") {
         if (onTranscribe) onTranscribe(res);
@@ -66,6 +66,20 @@ describe("peças reais locais do Guia Mais", () => {
     expect(received.filter((r) => r.path === "/transcribe")).toHaveLength(1);
     expect(received[1]?.data.length).toBe(320 * (10 + 12 + 35));
     await session.close();
+    await session.close();
+  });
+
+  it("envia os termos brasileiros como dicas codificadas somente na transcrição", async () => {
+    const url = await fakeService();
+    const terms = ["Alfa Cell", "João Ramalho", "São Paulo"];
+    const session = await whisper.connect({ language: "pt-BR", vocabulary: terms }, "", { baseUrl: url });
+    const result = new Promise<unknown>(resolve => session.on("piece", resolve));
+    utterance(session);
+    await result;
+    expect(whisper.maxVocabulary).toBe(50);
+    expect(received[0]?.vocabulary).toBeUndefined();
+    const header = received.find(r => r.path === "/transcribe")?.vocabulary;
+    expect(JSON.parse(Buffer.from(header!, "base64").toString("utf8"))).toEqual(terms);
     await session.close();
   });
 

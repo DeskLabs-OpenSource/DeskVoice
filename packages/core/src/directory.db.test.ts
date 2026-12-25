@@ -22,6 +22,7 @@ describe("guia comercial", () => {
     expect(await withOrg(app, org, (q) => searchDirectory(q, "farmacia", "Sao Paulo", "SP"))).toEqual([
       { id: published?.id, name: entry.name, category: entry.category, city: entry.city, state: entry.state, phone: entry.phone, address: "", description: entry.description },
     ]);
+    expect(await withOrg(app, org, (q) => searchDirectory(q, "FarmáciaFictícia", "SãoPaulo", "SP"))).toMatchObject([{ id: published?.id }]);
     expect(await withOrg(app, org, (q) => searchDirectory(q, "entrega em domicilio", "São Paulo", "SP"))).toMatchObject([{ id: published?.id, description: entry.description }]);
     expect(await withOrg(app, org, (q) => listDirectory(q, "entrega em domicilio", 0))).toHaveLength(3);
     expect(await withOrg(app, org, (q) => searchDirectory(q, "drogaria", "São Paulo", "RJ"))).toEqual([]);

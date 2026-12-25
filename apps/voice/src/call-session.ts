@@ -6,6 +6,8 @@ import {
   callBackInstruction,
   callRecordingOf,
   decryptSecret,
+  directoryVocabulary,
+  mergeDirectoryVocabulary,
   enqueueTask,
   fitCallerMemory,
   loadCallerMemory,
@@ -1515,7 +1517,17 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       // `currentTransferTo`, com o agente que abre): a fala de transferência fica pronta já na abertura
       // (fatia 3c-2), e sem número nada muda (nenhuma fala nova é sintetizada).
       const transferOnFailure = canTransfer && !returned && row.transfer_to_e164 !== null;
-      const connecting = engine.connect(config, "", {
+      let voiceConfig = config;
+      if (transcriber.id === "whisper-local" && config.tools.some(tool => tool.name === "search_directory")) {
+        try {
+          const vocabulary = mergeDirectoryVocabulary(config.vocabulary ?? [], await directoryVocabulary(q));
+          voiceConfig = { ...config, vocabulary };
+        } catch {
+          // A indisponibilidade do cadastro não deve impedir a abertura da ligação.
+          log("warn", "could not load directory vocabulary", { agentId: row.id });
+        }
+      }
+      const connecting = engine.connect(voiceConfig, "", {
         pieces,
         organizationId,
         // A despedida que promete transferência só fica pronta quando o trecho transfere (a mesma regra):

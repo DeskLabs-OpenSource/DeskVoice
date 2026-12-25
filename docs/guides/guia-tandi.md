@@ -129,3 +129,14 @@ o modelo qwen2.5:3b e a voz Piper (local) — Tandi — Cadu (pt-BR). Salve.
 Mantenha habilitada a ferramenta search_directory. Abra Chamadas → Falar com o agente.
 A voz é por turnos (pausa antes da transcrição), sem parciais; o tempo de resposta
 numa VPS de dois núcleos não foi medido. Comece com uma conversa de cada vez.
+
+
+### Reconhecimento de nomes comerciais
+
+O Whisper local recebe o vocabulário configurado no agente e, dentro do limite de 50 termos,
+nomes, cidades e segmentos dos cadastros publicados da organização. São dicas, não garantias de
+transcrição. Se a cidade informada não corresponder ao guia mas houver uma cidade próxima
+identificável, o assistente pede confirmação. Se o nome comercial não for encontrado e houver até
+três cadastros na cidade confirmada, oferece os nomes e segmentos como sugestões, sem revelar
+telefones antes da confirmação e da nova consulta. Para atualizar o serviço local de transcrição,
+execute `bash install/guia-voice.sh` após atualizar a branch.

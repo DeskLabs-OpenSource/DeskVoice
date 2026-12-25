@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkVocabulary, VOCABULARY_MAX_TERMS } from "@deskvoice/core";
 import { LOCAL_SPEECH_URL, localHealth } from "../local-speech";
 import { TranscriberOpenError, TranscriberTurnError, type StreamingTranscriber, type StreamingTranscription, type StreamingTranscriptionEvents } from "../types";
 
@@ -32,7 +33,11 @@ class LocalTranscription implements StreamingTranscription {
   private aborted = new AbortController();
   private closed = false;
 
-  constructor(private readonly baseUrl: string, private readonly request: typeof fetch = fetch) {}
+  constructor(
+    private readonly baseUrl: string,
+    private readonly vocabularyHeader: string,
+    private readonly request: typeof fetch = fetch,
+  ) {}
 
   on<K extends keyof StreamingTranscriptionEvents>(event: K, handler: StreamingTranscriptionEvents[K]): void {
     this.listeners.set(event, [...(this.listeners.get(event) ?? []), handler as (...args: unknown[]) => void]);
@@ -97,7 +102,7 @@ class LocalTranscription implements StreamingTranscription {
         return;
       }
       const response = await this.request(`${this.baseUrl}/transcribe`, {
-        method: "POST", headers: { "content-type": "application/octet-stream" },
+        method: "POST", headers: { "content-type": "application/octet-stream", ...(this.vocabularyHeader && { "x-guia-vocabulary": this.vocabularyHeader }) },
         body: new Uint8Array(audio), signal: AbortSignal.any([this.aborted.signal, AbortSignal.timeout(45_000)]),
       });
       if (!response.ok) throw new TranscriberOpenError(
@@ -136,14 +141,25 @@ class LocalTranscription implements StreamingTranscription {
 
 const piece: StreamingTranscriber = {
   id: "whisper-local", label: "Whisper (local)", provider: "Whisper",
-  processingLocation: { kind: "this-server" }, keyless: true, maxVocabulary: 0,
+  processingLocation: { kind: "this-server" }, keyless: true, maxVocabulary: VOCABULARY_MAX_TERMS,
   pricing: { centsPerMinute: 0, source: "Inferência local sem cobrança por chamada; https://github.com/SYSTRAN/faster-whisper", checkedOn: "2026-12-24" },
   checkKey: (_key, options) => localHealth(options),
-  async connect(_config, _key, options) {
+  async connect(config, _key, options) {
     const baseUrl = options?.baseUrl ?? LOCAL_SPEECH_URL;
     const check = await localHealth({ baseUrl });
     if (check.result !== "not_needed") throw new TranscriberOpenError("unreachable", "Whisper local: serviço indisponível");
-    return new LocalTranscription(baseUrl);
+    // O cabeçalho ASCII carrega somente as dicas da organização desta chamada.
+    // Limite o tamanho para o HTTP e para o prompt pequeno do Whisper.
+    const terms: string[] = [];
+    const checked = checkVocabulary(config.vocabulary.slice(0, VOCABULARY_MAX_TERMS));
+    if (checked.ok) {
+      for (const term of checked.terms) {
+        if (Buffer.byteLength(JSON.stringify([...terms, term]), "utf8") > 2000) break;
+        terms.push(term);
+      }
+    }
+    const header = terms.length ? Buffer.from(JSON.stringify(terms), "utf8").toString("base64") : "";
+    return new LocalTranscription(baseUrl, header);
   },
 };
 export default piece;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { toE164 } from "./phone";
 import type { OrgQuery } from "./types";
+import { checkVocabulary, VOCABULARY_MAX_TERMS } from "./vocabulary";
 
 export const STATES = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
 export type DirectoryState = (typeof STATES)[number];
@@ -48,15 +49,94 @@ const normalized = (value: string) => value.normalize("NFD").replace(/[\u0300-\u
 // A expressão é fixa, nunca construída com conteúdo do usuário. strpos trata % e _ como texto.
 const fold = (column: string) => `translate(lower(${column}), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')`;
 const fields = "id, name, category, city, state, phone_e164 as phone, address, description";
+const compactSql = (expression: string) => `regexp_replace(${expression}, '[^a-z0-9]+', '', 'g')`;
 const searchable = fold("name || ' ' || category || ' ' || keywords || ' ' || description");
 
 export async function searchDirectory(q: OrgQuery, term: string, city: string, state: string): Promise<DirectoryResult[]> {
   return q.many<DirectoryResult>(
     `select ${fields} from directory_entries
-     where published and state = $1 and ${fold("city")} = $2 and strpos(${searchable}, $3) > 0
+     where published and state = $1
+       and (${fold("city")} = $2 or (${compactSql("$2")} <> '' and ${compactSql(fold("city"))} = ${compactSql("$2")}))
+       and (strpos(${searchable}, $3) > 0 or (char_length(${compactSql("$3")}) >= 2 and ${compactSql(fold("name"))} = ${compactSql("$3")}))
      order by name, id limit 5`,
     [state, normalized(city), normalized(term)],
   );
+}
+
+export type DirectoryRecovery =
+  | { kind: "confirm_city"; city: string }
+  | { kind: "confirm_business"; choices: { name: string; category: string }[] }
+  | { kind: "repeat_city" | "repeat_term" };
+
+const compact = (value: string) => normalized(value).replace(/[^a-z0-9]+/g, "");
+function distance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(
+      row[j - 1]! + 1, previous[j]! + 1, previous[j - 1]! + Number(a[i - 1] !== b[j - 1]),
+    );
+    previous = row;
+  }
+  return previous[b.length]!;
+}
+function nearCity(spoken: string, city: string): number {
+  const a = compact(spoken), b = compact(city);
+  if (a.length < 4 || b.length < 4) return 0;
+  const score = 1 - distance(a, b) / Math.max(a.length, b.length);
+  const first = normalized(spoken).split(/\s+/)[0];
+  const firstCity = normalized(city).split(/\s+/)[0];
+  return score >= 0.8 || (first && first === firstCity && score >= 0.65) ? score : 0;
+}
+
+/** Só sugere cadastros publicados, da organização atual e do estado informado.
+ * Nunca inclui telefone/endereço na sugestão: a pessoa precisa confirmar antes da nova consulta. */
+export async function recoverDirectorySearch(q: OrgQuery, city: string, state: string): Promise<DirectoryRecovery | undefined> {
+  const cities = await q.many<{ city: string }>(
+    "select distinct city from directory_entries where published and state = $1 order by city limit 1000", [state],
+  );
+  if (!cities.length) return undefined;
+  const exact = cities.find(row => compact(row.city) === compact(city));
+  if (!exact) {
+    const ranked = cities.map(row => ({ city: row.city, score: nearCity(city, row.city) }))
+      .filter(row => row.score > 0).sort((a, b) => b.score - a.score);
+    const best = ranked[0];
+    if (best && (!ranked[1] || best.score - ranked[1].score >= 0.1)) return { kind: "confirm_city", city: best.city };
+    return { kind: "repeat_city" };
+  }
+  const businesses = await q.many<{ name: string; category: string }>(
+    `select distinct name, category from directory_entries
+     where published and state = $1 and ${compactSql(fold("city"))} = ${compactSql("$2")}
+     order by name, category limit 4`, [state, normalized(exact.city)],
+  );
+  // Com poucos cadastros, ofereça os nomes explicitamente para confirmação.
+  // Não afirme que são resultados do termo errado nem revele seus contatos.
+  if (businesses.length > 0 && businesses.length <= 3) return { kind: "confirm_business", choices: businesses };
+  return { kind: "repeat_term" };
+}
+
+/** Palavras comerciais públicas e limitadas ao guia da organização (sem contatos ou endereços). */
+export async function directoryVocabulary(q: OrgQuery): Promise<string[]> {
+  const rows = await q.many<{ name: string; category: string; city: string }>(
+    "select distinct name, category, city from directory_entries where published order by name, category, city limit 50",
+  );
+  return rows.flatMap(row => [row.name, row.city, row.category]);
+}
+
+export function mergeDirectoryVocabulary(manual: readonly string[], directory: readonly string[]): string[] {
+  const terms: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [...manual, ...directory]) {
+    const result = checkVocabulary([raw]);
+    if (!result.ok) continue;
+    const term = result.terms[0]!;
+    const key = normalized(term);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(term);
+    if (terms.length >= VOCABULARY_MAX_TERMS) break;
+  }
+  return terms;
 }
 
 export async function listDirectory(q: OrgQuery, term: string, page: number): Promise<DirectoryEntry[]> {

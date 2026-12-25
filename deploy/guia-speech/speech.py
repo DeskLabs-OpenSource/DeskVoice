@@ -2,6 +2,7 @@
 Nenhuma gravação em disco, nenhuma chamada de rede para inferência.
 """
 import audioop
+import base64
 import io
 import json
 import threading
@@ -18,7 +19,21 @@ PIPER = PiperVoice.load("/models/pt_BR-cadu-medium.onnx")
 STT_LOCK = threading.Lock()
 TTS_LOCK = threading.Lock()
 
-def transcribe(pcm):
+def vocabulary_header(encoded):
+    if not encoded:
+        return None
+    if len(encoded) > 4096:
+        raise ValueError("vocabulário muito longo")
+    terms = json.loads(base64.b64decode(encoded, validate=True))
+    if not isinstance(terms, list) or len(terms) > 50:
+        raise ValueError("vocabulário inválido")
+    for term in terms:
+        if (not isinstance(term, str) or not 0 < len(term) <= 60
+                or any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in "<>" for c in term)):
+            raise ValueError("termo inválido")
+    return ", ".join(terms) if terms else None
+
+def transcribe(pcm, hotwords=None):
     with io.BytesIO() as wav:
         with wave.open(wav, "wb") as out:
             out.setnchannels(1)
@@ -29,6 +44,7 @@ def transcribe(pcm):
         with STT_LOCK:
             segments, _ = WHISPER.transcribe(
                 wav, language="pt", beam_size=1, condition_on_previous_text=False,
+                hotwords=hotwords,
                 vad_filter=True, vad_parameters={"min_silence_duration_ms": 350},
             )
             return " ".join(s.text.strip() for s in segments).strip()
@@ -83,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/transcribe":
                 if len(data) % 2:
                     raise ValueError("PCM inválido")
-                text = transcribe(data)
+                text = transcribe(data, vocabulary_header(self.headers.get("X-Guia-Vocabulary", "")))
                 self.reply(200, "application/json", json.dumps({"text": text}).encode())
             else:
                 text = json.loads(data)["text"]

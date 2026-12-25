@@ -5,9 +5,16 @@ import { z } from "zod";
  * Só há chamadas ao cadastro por ferramenta habilitada; nada é buscado fora dele. */
 type Search = { term: string; state: string; city: string };
 type Action = { type: "say"; text: string } | { type: "search"; args: Search };
+const recoverySchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("confirm_city"), city: z.string().min(1).max(100) }),
+  z.object({ kind: z.literal("confirm_business"), choices: z.array(z.object({ name: z.string().min(1).max(150), category: z.string().max(100) })).min(1).max(3) }),
+  z.object({ kind: z.literal("repeat_city") }),
+  z.object({ kind: z.literal("repeat_term") }),
+]);
 const resultSchema = z.object({
   ok: z.boolean(),
   data: z.object({
+    recovery: recoverySchema.optional(),
     entries: z.array(z.object({
       name: z.string().min(1).max(150),
       phone: z.string().regex(/^\+?[0-9]{8,15}$/),
@@ -44,7 +51,9 @@ export class DirectoryDialogue {
   private state = "";
   private city = "";
   private choices: Entry[] = [];
-  private phase: "collect" | "choose" | "another" | "retry" | "free" = "collect";
+  private phase: "collect" | "choose" | "another" | "retry" | "free" | "confirm_city" | "confirm_business" = "collect";
+  private suggestedCity = "";
+  private suggestedBusinesses: { name: string; category: string }[] = [];
   private lastContact = "";
 
   handle(raw: string): Action | undefined {
@@ -65,6 +74,38 @@ export class DirectoryDialogue {
       return !this.term ? speak(TERM) : !this.state ? speak(STATE) : speak(CITY);
     }
     if (this.phase === "free") return;
+    const yes = /^(?:sim|isso|isso mesmo|correto|certo|exato|e essa|e esse|pode)$/;
+    const no = /^(?:nao|nao e|nao e essa|nao e esse|outra|outro)$/;
+    if (this.phase === "confirm_city") {
+      if (yes.test(normalized) || normalized === fold(this.suggestedCity)) {
+        this.city = this.suggestedCity;
+        return this.search();
+      }
+      if (no.test(normalized)) {
+        this.city = "";
+        this.phase = "collect";
+        return speak(CITY);
+      }
+      return speak(this.cityQuestion());
+    }
+    if (this.phase === "confirm_business") {
+      if (no.test(normalized)) {
+        this.term = "";
+        this.phase = "collect";
+        return speak(TERM);
+      }
+      const index = this.suggestedBusinesses.length === 1 && yes.test(normalized) ? 0
+        : /^(?:opcao )?(?:1|um|primeir[ao])$/.test(normalized) ? 0
+        : /^(?:opcao )?(?:2|dois|segund[ao])$/.test(normalized) ? 1
+        : /^(?:opcao )?(?:3|tres|terceir[ao])$/.test(normalized) ? 2
+        : this.suggestedBusinesses.findIndex(entry => fold(entry.name) === normalized);
+      const selected = this.suggestedBusinesses[index];
+      if (selected) {
+        this.term = selected.name;
+        return this.search();
+      }
+      return speak(this.businessQuestion());
+    }
     if (this.phase === "choose") {
       const index = /^(?:opcao )?(?:1|um|primeir[ao])$/.test(normalized) ? 0
         : /^(?:opcao )?(?:2|dois|segund[ao])$/.test(normalized) ? 1
@@ -148,6 +189,27 @@ export class DirectoryDialogue {
     this.lastContact = "";
     this.choices = entries.slice(0, 3);
     if (!this.choices.length) {
+      const recovery = parsed.success ? parsed.data.data?.recovery : undefined;
+      if (recovery?.kind === "confirm_city") {
+        this.suggestedCity = recovery.city;
+        this.phase = "confirm_city";
+        return speak(this.cityQuestion());
+      }
+      if (recovery?.kind === "confirm_business") {
+        this.suggestedBusinesses = recovery.choices;
+        this.phase = "confirm_business";
+        return speak(this.businessQuestion());
+      }
+      if (recovery?.kind === "repeat_city") {
+        this.city = "";
+        this.phase = "collect";
+        return speak("Não consegui localizar a cidade. Pode repetir o nome da cidade?");
+      }
+      if (recovery?.kind === "repeat_term") {
+        this.term = "";
+        this.phase = "collect";
+        return speak("Não localizei esse nome. Pode repetir a empresa ou dizer o tipo de serviço?");
+      }
       this.phase = "another";
       return speak("Não encontrei um cadastro publicado nessa cidade para esse serviço. " + OTHER);
     }
@@ -156,6 +218,17 @@ export class DirectoryDialogue {
     return speak(this.choiceQuestion());
   }
 
+  private cityQuestion(): string {
+    return "Você quis dizer " + this.suggestedCity + "?";
+  }
+  private businessQuestion(): string {
+    if (this.suggestedBusinesses.length === 1) {
+      const entry = this.suggestedBusinesses[0]!;
+      return "Não localizei o nome exato. Nessa cidade temos " + entry.name + ", segmento " + entry.category + ". É essa empresa que você procura?";
+    }
+    return "Não localizei o nome exato. Nessa cidade temos estes cadastros: " +
+      this.suggestedBusinesses.map((entry, i) => `opção ${i + 1}, ${entry.name}, ${entry.category}`).join(". ") + ". É algum desses?";
+  }
   private choiceQuestion(): string {
     return "Encontrei estas opções: " + this.choices.map((entry, i) => `opção ${i + 1}, ${entry.name}`).join(". ") + ". Qual você prefere?";
   }
