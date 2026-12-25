@@ -37,7 +37,7 @@ const brain: Brain = {
     return chatCompletionJson(`${URL}/chat/completions`, "ollama", request, { fetch: options.fetch, failureOf: brainFailureByStatus });
   },
   chat(_apiKey, request, options) {
-    return chatStream(`${URL}/chat/completions`, "ollama", request, { fetch: options.fetch, failureOf: brainFailureByStatus, includeUsage: true, usageOf: chatUsageOf, maxTokensField: "max_tokens" });
+    return chatStream(`${URL}/chat/completions`, "ollama", { ...request, maxTokens: Math.min(request.maxTokens ?? 400, 400) }, { fetch: options.fetch, failureOf: brainFailureByStatus, includeUsage: true, usageOf: chatUsageOf, maxTokensField: "max_tokens" });
   },
 };
 

@@ -108,3 +108,19 @@ originação de chamadas em massa.
   alucinação do modelo.
 - Interface pública de busca e WhatsApp opcional, compartilhando apenas os cadastros publicados.
 - Medir latência real do SIP, da transcrição, do LLM e da voz em uma VPS representativa.
+
+## Voz local em Ubuntu 24
+
+Para uma instalação construída da branch, com Ollama na rede privada e o modelo
+`qwen2.5:3b` baixado, rode `bash install/guia-voice.sh` a partir do clone.
+O script verifica a instalação, faz backup do banco, constrói o serviço privado
+Whisper/Piper, atualiza somente painel e voz, e verifica a comunicação. Não execute
+durante uma chamada. Não publica novas portas. Requer espaço para compilar o painel
+e baixar os modelos. Não exige chaves OpenAI nem ElevenLabs.
+
+Em Configurações → Cérebros, atualize a lista do Ollama; em Agentes → Tandi,
+escolha o motor Pipeline, a transcrição Whisper (local), o cérebro Ollama (local),
+o modelo qwen2.5:3b e a voz Piper (local) — Tandi — Cadu (pt-BR). Salve.
+Mantenha habilitada a ferramenta search_directory. Abra Chamadas → Falar com o agente.
+A voz é por turnos (pausa antes da transcrição), sem parciais; o tempo de resposta
+numa VPS de dois núcleos não foi medido. Comece com uma conversa de cada vez.

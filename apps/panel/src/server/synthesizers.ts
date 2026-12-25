@@ -1,3 +1,4 @@
+import { localPieceAvailable } from "@deskvoice/voice-engine/local-speech";
 import { decryptSecret, encryptSecret, recordOrgEvent, storableJsonText, type OrgQuery } from "@deskvoice/core";
 // Pelo caminho dos tipos: o índice do pacote carrega a descoberta por pasta, que não existe no pacote do Next.
 import type { SpeechSynthesizer, SynthesizerVoice } from "@deskvoice/voice-engine/types";
@@ -32,7 +33,9 @@ export function listAllSynthesizers(): Promise<SpeechSynthesizer[]> {
  * fornecedor, e serve à bancada e à chamada simulada.
  */
 export async function listOfferedSynthesizers(): Promise<SpeechSynthesizer[]> {
-  return (await listAllSynthesizers()).filter((synthesizer) => synthesizer.keyless !== true);
+  const pieces = await listAllSynthesizers();
+  const available = await Promise.all(pieces.map(localPieceAvailable));
+  return pieces.filter((_, i) => available[i]);
 }
 
 export async function offeredSynthesizer(id: string): Promise<SpeechSynthesizer> {
@@ -58,6 +61,7 @@ export interface SynthesizerView {
   provider: string;
   processingLocation: SpeechSynthesizer["processingLocation"];
   keyUrl: string | null;
+  keyless?: boolean;
   /** Da chave, só se existe. Nunca o valor. */
   configured: boolean;
   keyCheck: KeyCheckView | null;
@@ -79,7 +83,7 @@ export async function readSynthesizers(q: OrgQuery): Promise<SynthesizerView[]> 
   const byKey = new Map(rows.map((row) => [row.key, row.value]));
   const views: SynthesizerView[] = [];
   for (const synthesizer of await listOfferedSynthesizers()) {
-    const configured = byKey.has(synthesizerKeySetting(synthesizer.id));
+    const configured = synthesizer.keyless === true || byKey.has(synthesizerKeySetting(synthesizer.id));
     const consent = configured ? await consentView(q, byKey.get(synthesizerConsentSetting(synthesizer.id))) : null;
     views.push({
       id: synthesizer.id,
@@ -87,6 +91,7 @@ export async function readSynthesizers(q: OrgQuery): Promise<SynthesizerView[]> 
       provider: synthesizer.provider,
       processingLocation: synthesizer.processingLocation,
       keyUrl: synthesizer.keyUrl ?? null,
+      ...(synthesizer.keyless === true && { keyless: true }),
       configured,
       keyCheck: configured ? readKeyCheck(byKey.get(synthesizerKeyCheckSetting(synthesizer.id))) : null,
       consent,

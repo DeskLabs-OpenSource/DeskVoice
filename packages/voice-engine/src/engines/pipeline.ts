@@ -1044,7 +1044,7 @@ export function createPipelineEngine(engineOptions: PipelineEngineOptions = {}):
         fixed.value.audio,
         failureSpeech,
         fixed.value.usage,
-        { fetch: engineOptions.fetch, brainTimeoutMs: engineOptions.brainTimeoutMs ?? BRAIN_TIMEOUT_MS, schedule: options.schedule, ceiling: options.ceiling, clock },
+        { fetch: engineOptions.fetch, brainTimeoutMs: engineOptions.brainTimeoutMs ?? (pieces.brain.piece.id === "ollama" ? 60_000 : BRAIN_TIMEOUT_MS), schedule: options.schedule, ceiling: options.ceiling, clock },
         defer,
         opening,
       );

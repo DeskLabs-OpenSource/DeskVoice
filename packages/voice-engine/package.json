@@ -10,7 +10,8 @@
     "./pricing": "./src/pricing.ts",
     "./transcription": "./src/transcription.ts",
     "./brain": "./src/brain.ts",
-    "./pipeline-choice": "./src/pipeline-choice.ts"
+    "./pipeline-choice": "./src/pipeline-choice.ts",
+    "./local-speech": "./src/local-speech.ts"
   },
   "dependencies": {
     "@deskvoice/core": "workspace:^",

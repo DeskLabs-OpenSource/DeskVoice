@@ -83,7 +83,7 @@ export default {
 describe("loadSynthesizers", () => {
   it("descobre a ElevenLabs e a simulada pela pasta synthesizers/; só a simulada não tem chave", async () => {
     const synthesizers = await loadSynthesizers();
-    expect([...synthesizers.keys()].sort()).toEqual(["elevenlabs", "simulated"]);
+    expect([...synthesizers.keys()].sort()).toEqual(["elevenlabs", "piper-local", "simulated"]);
     expect(synthesizers.get("simulated")?.keyless).toBe(true);
     expect(synthesizers.get("elevenlabs")?.keyless).toBeFalsy();
     for (const synthesizer of synthesizers.values()) {
@@ -119,7 +119,7 @@ export default {
 describe("loadTranscribers", () => {
   it("descobre os transcritores da pasta: o simulado, sem chave, e o da OpenAI, com a chave do motor", async () => {
     const transcribers = await loadTranscribers();
-    expect([...transcribers.keys()].sort()).toEqual(["openai", "simulated"]);
+    expect([...transcribers.keys()].sort()).toEqual(["openai", "simulated", "whisper-local"]);
     expect(transcribers.get("simulated")?.keyless).toBe(true);
     expect(transcribers.get("openai")?.keySetting).toBe("engine.openai-realtime.api_key");
     for (const transcriber of transcribers.values()) expect(transcriber.pricing.checkedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);

@@ -1,3 +1,4 @@
+import { localPieceAvailable } from "@deskvoice/voice-engine/local-speech";
 import { recordOrgEvent, type OrgQuery } from "@deskvoice/core";
 import { transcriberConsentSetting, transcriberKeySettingOf, type PieceConsent } from "@deskvoice/voice-engine/pipeline-choice";
 // Pelo caminho dos tipos: o índice do pacote carrega a descoberta por pasta, que não existe no pacote do Next.
@@ -24,7 +25,9 @@ export function listTranscribers(): Promise<StreamingTranscriber[]> {
 
 /** As transcrições que a tela oferece: as de verdade. A simulada não tem chave nem fornecedor, e serve aos testes. */
 export async function listOfferedTranscribers(): Promise<StreamingTranscriber[]> {
-  return (await listTranscribers()).filter((piece) => piece.keyless !== true).toSorted((a, b) => a.label.localeCompare(b.label));
+  const pieces = await listTranscribers();
+  const available = await Promise.all(pieces.map(localPieceAvailable));
+  return pieces.filter((_, i) => available[i]).toSorted((a, b) => a.label.localeCompare(b.label));
 }
 
 export async function offeredTranscriber(id: string): Promise<StreamingTranscriber> {
@@ -55,7 +58,7 @@ export async function readTranscribers(q: OrgQuery): Promise<TranscriberView[]> 
       label: transcriber.label,
       provider: transcriber.provider,
       processingLocation: transcriber.processingLocation,
-      keyConfigured: key !== null,
+      keyConfigured: transcriber.keyless === true || key !== null,
       consent: await consentView(q, consent?.value),
     });
   }

@@ -22,6 +22,7 @@ export const PUT = handle(
   },
   async ({ q, params, body, deps, session }): Promise<Saved> => {
     const synthesizer = await offeredSynthesizer(params.synthesizer ?? "");
+    if (synthesizer.keyless) throw new ApiError(409, "synthesizer_key_missing", "Local voice does not use a key.");
     return { synthesizer, stored: await saveSynthesizerKey(q, deps, session, synthesizer, body) };
   },
 );

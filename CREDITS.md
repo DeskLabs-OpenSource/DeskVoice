@@ -199,6 +199,14 @@ de cada base foi conferida no `MODEL_CARD` de cada voz:
 
 O comando que gera os três arquivos é `scripts/aviso-da-caixa-postal/gerar.sh`.
 
+## Guia Mais: fala local
+
+O serviço separado `deploy/guia-speech` usa [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+(MIT) e [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0) instalados de suas distribuições
+originais no servidor. A voz Cadu, do repositório [piper-voices](https://huggingface.co/rhasspy/piper-voices),
+está fixada na revisão cf910fb: o MODEL_CARD declara dados CC0 e base rdh CC0.
+Não distribuimos os modelos nem o executável Piper neste repositório.
+
 ## Provedores de IA
 
 Os motores de voz direta usam as interfaces Gemini Live, do Google, e Realtime, da OpenAI.

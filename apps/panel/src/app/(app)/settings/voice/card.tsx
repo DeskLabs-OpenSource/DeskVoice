@@ -25,6 +25,7 @@ export interface SynthesizerView {
   provider: string;
   processingLocation: ProcessingLocation;
   keyUrl: string | null;
+  keyless?: boolean;
   configured: boolean;
   keyCheck: KeyCheck | null;
   consent: { name: string | null; at: string } | null;
@@ -202,7 +203,7 @@ export function SynthesizerCard({ voice, t, onChanged }: { voice: SynthesizerVie
     <li className="grid gap-3 border-b border-line py-4 first:pt-0 last:border-b-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-bold">{voice.label}</span>
-        <Badge tone={voice.configured ? "ok" : "warn"}>{voice.configured ? t.keySaved : t.keyMissing}</Badge>
+        <Badge tone={voice.configured ? "ok" : "warn"}>{voice.keyless ? t.results.not_needed : voice.configured ? t.keySaved : t.keyMissing}</Badge>
         {voice.keyUrl ? (
           <a className="text-sm underline" href={voice.keyUrl} target="_blank" rel="noreferrer">
             {t.keyLink}
@@ -210,7 +211,7 @@ export function SynthesizerCard({ voice, t, onChanged }: { voice: SynthesizerVie
         ) : null}
       </div>
       <WhereTheTextGoes voice={voice} t={t} />
-      {canConfigure ? (
+      {canConfigure && !voice.keyless ? (
         <form
           className="grid gap-2"
           onSubmit={(event) => {
@@ -256,7 +257,7 @@ export function SynthesizerCard({ voice, t, onChanged }: { voice: SynthesizerVie
       {voice.configured && voice.consent ? (
         <p className="text-sm text-muted">{fill(t.confirmedBy, { who: voice.consent.name ?? t.removedPerson, when: formatDateTime(voice.consent.at, locale) })}</p>
       ) : null}
-      {voice.configured ? <CheckStatus check={voice.keyCheck} t={t} /> : null}
+      {voice.configured && !voice.keyless ? <CheckStatus check={voice.keyCheck} t={t} /> : null}
       {canConfigure && voice.configured && removing ? (
         <Notice tone="fail">
           <p>{fill(t.removeConfirm, { provider })}</p>

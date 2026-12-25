@@ -22,6 +22,7 @@ export type PipelineUnavailable = { reason: "no_live_transcriber" | "no_transcri
 export async function pipelineUnavailable(q: OrgQuery): Promise<PipelineUnavailable | null> {
   const live = await listOfferedTranscribers();
   if (live.length === 0) return { reason: "no_live_transcriber" };
+  if (live.some((piece) => piece.keyless === true)) return null;
   const keyed = await q.one<{ found: boolean }>("select true as found from settings where key = any($1) limit 1", [live.map(transcriberKeySettingOf)]);
   return keyed ? null : { reason: "no_transcriber_key" };
 }
