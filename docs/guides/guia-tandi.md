@@ -8,7 +8,7 @@ com cadastro próprio. A base inicia vazia: não são criados telefones fictíci
 Asterisk → transcrição → Ollama local → ferramenta `search_directory` → banco PostgreSQL →
 resposta curta → síntese de voz. O DeskVoice mantém seu histórico, ramais, troncos e menu por teclas.
 
-A ferramenta lê somente registros publicados na mesma organização, na cidade e UF solicitadas.
+A ferramenta lê somente registros publicados na mesma organização, na cidade e no estado solicitados. A pessoa pode dizer o nome do estado por extenso: a ferramenta converte internamente para a sigla armazenada no banco.
 Ela compara sem acentos e limita a cinco resultados. O modelo recebe os dados, não a fonte interna.
 O administrador deve conferir nome, telefone, endereço e origem antes de publicar. A leitura do
 banco é controlada, mas a geração de fala continua probabilística: teste os modelos e as respostas
@@ -70,11 +70,14 @@ Copie para o campo de instruções do agente:
 > naturalidade, frases curtas e sem mencionar ferramentas ou asteriscos. Cumprimente uma vez: "Olá,
 > bem-vindo ao Guia Mais. Eu sou o Tandi. Qual empresa ou serviço você procura?"
 >
-> Entenda nomes e segmentos, inclusive quando ditos de maneira informal. Antes de procurar, confirme
-> cidade e UF somente se ainda não souber; mantenha esses dados na conversa até a pessoa mudar de
-> localidade. Reaproveite também o segmento informado. Não repita perguntas já respondidas.
+> Entenda nomes e segmentos, inclusive quando ditos de maneira informal. Antes de procurar, obtenha os dados que faltam, uma pergunta por vez: qual empresa ou serviço,
+> em qual estado e em qual cidade. Nunca peça siglas ou diga UF. Aceite nomes como São Paulo e
+> Minas Gerais. Mantenha os dados na conversa até a pessoa mudar de localidade ou segmento.
+> Se não entendeu, peça que repita apenas a informação duvidosa.
 >
-> Para todo telefone ou endereço use search_directory, passando o nome ou segmento, a cidade e a UF.
+> Para todo telefone ou endereço use search_directory, passando o nome ou segmento, a cidade e o nome do estado por extenso.
+> Só chame a ferramenta quando os três dados estiverem claros. Se faltar um dado, pergunte
+> apenas o necessário e aguarde a resposta antes de chamar novamente.
 > Nunca use sua memória para inventar contatos. Em caso de vários resultados, ofereça até três nomes
 > e pergunte qual a pessoa deseja. Diga o telefone pausadamente, dígito por dígito, confirme se deseja
 > repetir. Se não houver resultado, informe que não achou um cadastro publicado e ofereça procurar
