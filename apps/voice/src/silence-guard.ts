@@ -26,6 +26,8 @@ export const WITHOUT_WORDS_MS = 8000;
 export const WHILE_SPEAKING_MS = 20000;
 /** O turno foi fechado à força e o agente continua calado. */
 export const AFTER_CLOSE_MS = 4000;
+/** O Pipeline já fechou a fala: espere o prazo do cérebro (15 s) mais a síntese. */
+export const PIPELINE_FINAL_WAIT_MS = 20_000;
 // Os prazos acima são o ponto de partida do desenho, sem medida: a fatia 5 mede e ajusta.
 
 /**
@@ -68,6 +70,8 @@ export interface SilenceGuard {
   callerActivity(signal: { words: boolean }): void;
   /** A detecção de fala do provedor viu o fim da fala de quem ligou (OpenAI: `speech_stopped`). */
   callerSpeechStopped(): void;
+  /** O Pipeline já recebeu a transcrição final; não tente fechar a fala outra vez. */
+  callerTranscriptFinal(): void;
   /**
    * Chegou áudio do agente: ele respondeu. `durationMs` é quanto o pedaço leva para tocar. Até o
    * último pedaço terminar de tocar, sinal de quem ligou é ignorado: o modelo gera mais rápido que o
@@ -188,6 +192,16 @@ export function createSilenceGuard(deps: SilenceGuardDeps): SilenceGuard {
       // A fala acabou e o provedor deve responder sozinho: espera o prazo do texto depois do fim, ao
       // menos WITHOUT_WORDS_MS do primeiro sinal, e nunca além do teto (DESA-586).
       listenUntil(Math.min(since + WHILE_SPEAKING_MS, Math.max(since + WITHOUT_WORDS_MS, now() + AFTER_WORDS_MS)));
+    },
+    callerTranscriptFinal() {
+      if (ignoring() || phase.kind === "idle") return;
+      phase = { kind: "listening" };
+      deadline = now() + PIPELINE_FINAL_WAIT_MS;
+      arm(PIPELINE_FINAL_WAIT_MS, () => {
+        disarm();
+        deps.say(askToRepeat);
+        deps.acted(report("asked_to_repeat"));
+      });
     },
     agentAudio(durationMs) {
       disarm();

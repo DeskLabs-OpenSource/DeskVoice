@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, WHILE_SPEAKING_MS, WITHOUT_WORDS_MS, createSilenceGuard, type CallerUnanswered } from "./silence-guard";
+import { AFTER_CLOSE_MS, AFTER_WORDS_MS, ASK_TO_REPEAT, PIPELINE_FINAL_WAIT_MS, WHILE_SPEAKING_MS, WITHOUT_WORDS_MS, createSilenceGuard, type CallerUnanswered } from "./silence-guard";
 
 /** Relógio e agendador falsos, juntos: `advance` anda o tempo e dispara o que venceu, na ordem. */
 function fakeTime() {
@@ -47,6 +47,27 @@ function scene(language = "pt-BR") {
 describe("guarda contra o silêncio", () => {
   it("os prazos do contrato: 2500, 8000, 20000 e 4000 ms", () => {
     expect({ AFTER_WORDS_MS, WITHOUT_WORDS_MS, WHILE_SPEAKING_MS, AFTER_CLOSE_MS }).toEqual({ AFTER_WORDS_MS: 2500, WITHOUT_WORDS_MS: 8000, WHILE_SPEAKING_MS: 20000, AFTER_CLOSE_MS: 4000 });
+  });
+
+  it("aguarda a resposta de um Pipeline com transcrição final sem fechar novamente a fala", () => {
+    const { time, log, guard, reports } = scene();
+    guard.callerActivity({ words: true });
+    guard.callerTranscriptFinal();
+    time.advance(12_000);
+    expect(log).toEqual([]);
+    guard.agentAudio(1000);
+    time.advance(PIPELINE_FINAL_WAIT_MS);
+    expect(log).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
+  it("mantém prazo máximo se o Pipeline ficar realmente calado após a transcrição", () => {
+    const { time, log, guard, reports } = scene();
+    guard.callerActivity({ words: true });
+    guard.callerTranscriptFinal();
+    time.advance(PIPELINE_FINAL_WAIT_MS);
+    expect(log).toEqual([`say:${ASK_TO_REPEAT["pt-BR"]}`]);
+    expect(reports[0]).toMatchObject({ action: "asked_to_repeat", waitedMs: PIPELINE_FINAL_WAIT_MS });
   });
 
   it("linha sem barulho: transcrição atrasada da fala já respondida, com a resposta ainda tocando, não arma (parecer do #192, ponto 1)", () => {

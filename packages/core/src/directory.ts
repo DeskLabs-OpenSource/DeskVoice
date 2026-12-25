@@ -3,6 +3,28 @@ import { toE164 } from "./phone";
 import type { OrgQuery } from "./types";
 
 export const STATES = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
+export type DirectoryState = (typeof STATES)[number];
+export const DIRECTORY_STATE_NAMES: Record<DirectoryState, string> = {
+  AC: "Acre", AL: "Alagoas", AP: "Amapá", AM: "Amazonas", BA: "Bahia", CE: "Ceará",
+  DF: "Distrito Federal", ES: "Espírito Santo", GO: "Goiás", MA: "Maranhão", MT: "Mato Grosso",
+  MS: "Mato Grosso do Sul", MG: "Minas Gerais", PA: "Pará", PB: "Paraíba", PR: "Paraná",
+  PE: "Pernambuco", PI: "Piauí", RJ: "Rio de Janeiro", RN: "Rio Grande do Norte",
+  RS: "Rio Grande do Sul", RO: "Rondônia", RR: "Roraima", SC: "Santa Catarina",
+  SP: "São Paulo", SE: "Sergipe", TO: "Tocantins",
+};
+
+const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "")
+  .toLowerCase().trim().replace(/\s+/g, " ").replace(/^estado d[aeo] /, "");
+const stateAliases = new Map<string, DirectoryState>();
+for (const state of STATES) {
+  stateAliases.set(normalize(state), state);
+  stateAliases.set(normalize(DIRECTORY_STATE_NAMES[state]), state);
+}
+
+export function directoryState(value: string): DirectoryState | undefined {
+  return stateAliases.get(normalize(value.replace(/[.!?;,]+$/g, "").trim()));
+}
+
 const required = (max: number) => z.string().trim().min(1).max(max);
 export const directoryEntry = z.object({
   name: required(150),

@@ -5,14 +5,14 @@ com cadastro próprio. A base inicia vazia: não são criados telefones fictíci
 
 ## Caminho da chamada
 
-Asterisk → transcrição → Ollama local → ferramenta `search_directory` → banco PostgreSQL →
-resposta curta → síntese de voz. O DeskVoice mantém seu histórico, ramais, troncos e menu por teclas.
+Asterisk → transcrição → coleta guiada → ferramenta `search_directory` → banco PostgreSQL →
+resposta curta → síntese de voz. O Ollama local atende pedidos fora da coleta guiada, como cadastro e encerramento. O DeskVoice mantém seu histórico, ramais, troncos e menu por teclas.
 
 A ferramenta lê somente registros publicados na mesma organização, na cidade e no estado solicitados. A pessoa pode dizer o nome do estado por extenso: a ferramenta converte internamente para a sigla armazenada no banco.
-Ela compara sem acentos e limita a cinco resultados. O modelo recebe os dados, não a fonte interna.
-O administrador deve conferir nome, telefone, endereço e origem antes de publicar. A leitura do
-banco é controlada, mas a geração de fala continua probabilística: teste os modelos e as respostas
-antes de atender o público.
+Ela compara sem acentos e limita a cinco resultados. A consulta guiada usa diretamente os dados encontrados, não a fonte interna.
+O administrador deve conferir nome, telefone, endereço e origem antes de publicar. O fluxo guiado do Guia Mais em português com Ollama guarda os três dados durante a ligação,
+consulta automaticamente e lê os contatos existentes. Reconhecimento de voz e diálogos fora do
+fluxo guiado ainda podem falhar: teste antes de atender o público.
 
 ## Instalação nova (Ubuntu 24.04, Docker)
 

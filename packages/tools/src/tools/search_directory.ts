@@ -1,24 +1,6 @@
-import { searchDirectory, STATES } from "@deskvoice/core";
+import { searchDirectory, directoryState, DIRECTORY_STATE_NAMES } from "@deskvoice/core";
 import { z } from "zod";
 import { defineTool } from "../define-tool";
-
-type State = (typeof STATES)[number];
-const stateNames: Record<State, string> = {
-  AC: "Acre", AL: "Alagoas", AP: "Amapá", AM: "Amazonas", BA: "Bahia", CE: "Ceará",
-  DF: "Distrito Federal", ES: "Espírito Santo", GO: "Goiás", MA: "Maranhão", MT: "Mato Grosso",
-  MS: "Mato Grosso do Sul", MG: "Minas Gerais", PA: "Pará", PB: "Paraíba", PR: "Paraná",
-  PE: "Pernambuco", PI: "Piauí", RJ: "Rio de Janeiro", RN: "Rio Grande do Norte",
-  RS: "Rio Grande do Sul", RO: "Rondônia", RR: "Roraima", SC: "Santa Catarina",
-  SP: "São Paulo", SE: "Sergipe", TO: "Tocantins",
-};
-
-const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "")
-  .toLowerCase().trim().replace(/\s+/g, " ").replace(/^estado d[aeo] /, "");
-const stateAliases = new Map<string, State>();
-for (const state of STATES) {
-  stateAliases.set(normalize(state), state);
-  stateAliases.set(normalize(stateNames[state]), state);
-}
 
 export default defineTool({
   name: "search_directory",
@@ -33,7 +15,7 @@ export default defineTool({
   async run(input, ctx) {
     const term = input.term?.trim() ?? "";
     const city = input.city?.trim() ?? "";
-    const state = stateAliases.get(normalize(input.state ?? ""));
+    const state = directoryState(input.state ?? "");
     if (term.length < 2 || !state || !city) {
       const question = term.length < 2 ? "Qual empresa ou serviço você procura?"
         : !state ? "Em qual estado?" : "Em qual cidade?";
@@ -46,7 +28,7 @@ export default defineTool({
     }
     try {
       const entries = (await searchDirectory(ctx.q, term, city, state))
-        .map(entry => ({ ...entry, state: stateNames[entry.state] }));
+        .map(entry => ({ ...entry, state: DIRECTORY_STATE_NAMES[entry.state] }));
       if (!entries.length) return { ok: true, message: "Não encontrei cadastro publicado com esses dados. Diga isso, sem inventar telefone ou endereço. Pergunte se quer buscar outro termo.", data: { entries } };
       return {
         ok: true,

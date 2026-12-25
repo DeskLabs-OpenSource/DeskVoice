@@ -593,6 +593,38 @@ describe("motor pipeline: o cache das falas fixas não atravessa organizações"
   });
 });
 
+describe("Guia Mais: busca automática com memória de sessão", () => {
+  it("consulta o cadastro após três respostas, sem depender do Qwen para lembrar o termo", async () => {
+    brain = await startFakeBrain();
+    const voice = countedVoice();
+    const localBrain = { ...openai, id: "ollama" };
+    const parts = piecesOf(voice.synthesizer, [
+      { afterAudioMs: 20, text: "farmácia", final: true },
+      { afterAudioMs: 40, text: "São Paulo.", final: true },
+      { afterAudioMs: 60, text: "João Ramalho.", final: true },
+    ]);
+    parts.brain.piece = localBrain;
+    const { session, log } = await open(parts, {}, new FixedSpeechCache(), {
+      ...config, instructions: "Você é o Tandi do Guia Mais.",
+      tools: [{ name: "search_directory", description: "Consulta guia", parameters: { type: "object" } }],
+    });
+    speak(session, 20);
+    await until(() => log.events.includes("agent: Em qual estado?"), "estado");
+    expect(log.toolCalls).toHaveLength(0);
+    speak(session, 20);
+    await until(() => log.events.includes("agent: Em qual cidade?"), "cidade");
+    expect(log.toolCalls).toHaveLength(0);
+    speak(session, 20);
+    await until(() => log.toolCalls.length === 1, "busca");
+    const call = log.toolCalls[0]!;
+    expect(call).toMatchObject({ name: "search_directory", args: { term: "farmácia", state: "São Paulo", city: "João Ramalho" } });
+    session.sendToolResult(call.id, { ok: true, data: { entries: [] } });
+    await until(() => log.events.some(event => event.includes("Não encontrei um cadastro")), "resultado");
+    expect(brain.requests).toHaveLength(0);
+    await session.close();
+  });
+});
+
 describe("motor pipeline: a falha (3.4) nunca deixa a sessão muda", () => {
   it("a transcrição que cai no meio (error e closed) toca a fala de falha pronta e vira error com a peça", async () => {
     brain = await startFakeBrain();

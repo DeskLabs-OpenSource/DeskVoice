@@ -1696,6 +1696,7 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
       latency.callerTurnEnded(legEngine.id, signal.source, toolsRunning.size > 0);
       // O fim da fala visto pelo VAD do provedor (OpenAI: `speech_stopped`) destrava a guarda (DESA-586).
       if (signal.source === "vad") silenceGuard.callerSpeechStopped();
+      else if (legEngine.id === "pipeline") silenceGuard.callerTranscriptFinal();
     });
     session.on("audio", (pcm, speech) => {
       if (!current()) return;

@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { spokenLanguageOf, type Clock, type SpokenLanguage } from "@deskvoice/core";
 import type { BrainChat, BrainChatMessage, BrainFailure, BrainToolCall } from "../brain";
 import { isAgreementOnly } from "../agreement";
+import { DirectoryDialogue } from "../directory-dialog";
 import { SessionEmitter } from "../emitter";
 import { estimateCostMicrocents } from "../pricing";
 import { prepareFixedSpeech, type FixedSpeechCache } from "../synthesis";
@@ -337,6 +339,8 @@ class PipelineSession implements PipelineVoiceSession {
   private busy = false;
   private pendingTools: { calls: BrainToolCall[]; results: Map<string, string> } | undefined;
   private brainFailures = 0;
+  private readonly directory?: DirectoryDialogue;
+  private directoryCallId?: string;
   private lastPartial: string | undefined;
   /** O parcial que `closeCallerTurn` já usou: o `final` dele, se vier depois, não vira outro turno. */
   private forcedPartial: string | undefined;
@@ -372,6 +376,12 @@ class PipelineSession implements PipelineVoiceSession {
     defer: Defer,
     readonly opening?: PipelineOpening,
   ) {
+    // Opt-in pela ferramenta comercial deste fork e pela identidade do Guia Mais.
+    if (spokenLanguageOf(config.language) === "pt-BR" && pieces.brain.piece.id === "ollama" &&
+        config.tools.some(tool => tool.name === "search_directory") &&
+        /guia mais/i.test(config.instructions + " " + (config.greeting ?? ""))) {
+      this.directory = new DirectoryDialogue();
+    }
     if (config.instructions !== "") this.history.push({ role: "system", content: config.instructions });
     transcription.on("piece", (piece) => this.heard(piece));
     transcription.on("usage", (usage) => this.transcriberUsage(usage));
@@ -424,6 +434,15 @@ class PipelineSession implements PipelineVoiceSession {
     this.pendingTools = undefined;
     // Na ordem das chamadas e depois de todas elas: o Gemini recusa intercalar (seção 3.2).
     for (const call of pending.calls) this.history.push({ role: "tool", toolCallId: call.id, content: pending.results.get(call.id) ?? "" });
+    if (this.directoryCallId === id && this.directory) {
+      this.directoryCallId = undefined;
+      this.toolsInterrupted = false;
+      this.busy = false;
+      const action = this.directory.result(result);
+      if (action.type === "say") this.say(action.text);
+      this.roundOver();
+      return;
+    }
     if (this.toolsInterrupted) {
       // Quem ligou falou por cima durante a ferramenta: a rodada acaba aqui, e o próximo pedido é o da
       // fala nova, com o resultado e com a fala cortada no histórico. Sem fala nova ainda, espera por ela.
@@ -475,7 +494,7 @@ class PipelineSession implements PipelineVoiceSession {
    * quando a voz demora; a fala de `say` (sem `reply`) não conta, que a pergunta da guarda não é resposta.
    */
   answering(): boolean {
-    return !this.finished && (this.busy || this.output.some((utterance) => utterance.reply !== undefined && !utterance.cancelled));
+    return !this.finished && (this.busy || this.output.some((utterance) => (this.directory !== undefined || utterance.reply !== undefined) && !utterance.cancelled));
   }
 
   async close(): Promise<void> {
@@ -612,7 +631,25 @@ class PipelineSession implements PipelineVoiceSession {
       return;
     }
     this.history.push({ role: "user", content: text });
-    this.ask();
+    if (!this.routeDirectory(text)) this.ask();
+  }
+
+  private routeDirectory(text: string): boolean {
+    const action = this.directory?.handle(text);
+    if (!action) return false;
+    if (action.type === "say") {
+      this.say(action.text);
+      return true;
+    }
+    // A busca usa a mesma autorização, auditoria e runner de ferramentas da ligação.
+    // O id é nosso, não inferido pelo modelo, e os parâmetros são os três dados coletados.
+    const call: BrainToolCall = { id: randomUUID(), name: "search_directory", args: JSON.stringify(action.args) };
+    this.directoryCallId = call.id;
+    this.busy = true;
+    this.history.push({ role: "assistant", content: "", toolCalls: [call] });
+    this.pendingTools = { calls: [call], results: new Map() };
+    this.emitter.emit("toolCall", { id: call.id, name: call.name, args: action.args });
+    return true;
   }
 
   private remember(message: BrainChatMessage): void {
@@ -759,7 +796,8 @@ class PipelineSession implements PipelineVoiceSession {
     this.busy = false;
     const waiting = this.waiting.splice(0);
     this.history.push(...waiting);
-    if (waiting.some((message) => message.role === "user" && !this.agreements.has(message))) this.ask();
+    const latest = waiting.filter(message => message.role === "user" && !this.agreements.has(message)).at(-1);
+    if (latest && !this.routeDirectory(latest.content)) this.ask();
   }
 
   // ---- 4 e 6: a voz ----
