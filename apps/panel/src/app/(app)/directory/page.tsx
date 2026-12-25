@@ -9,10 +9,10 @@ import es from "../../../i18n/es/directory";
 import { useDict } from "../../../i18n/provider";
 import { api, useApi } from "../../../ui/api";
 import { ActionStatus, useAction, useErrorText } from "../../../ui/errors";
-import { Badge, Button, Field, Notice, PageHeader, Panel, Skeleton, TextInput } from "../../../ui/kit";
+import { Badge, Button, Field, Notice, PageHeader, Panel, Skeleton, TextArea, TextInput } from "../../../ui/kit";
 import { useCanConfigure, useSupportSession } from "../../../ui/me";
 
-const empty: DirectoryInput = { name: "", category: "", city: "", state: "SP", phone: "", address: "", keywords: "", source: "", published: false };
+const empty: DirectoryInput = { name: "", category: "", city: "", state: "SP", phone: "", address: "", keywords: "", description: "", source: "", published: false };
 const fields = ["name", "category", "city", "state", "phone", "address", "keywords", "source"] as const;
 const maxLength = { name: 150, category: 100, city: 100, state: 2, phone: 30, address: 250, keywords: 250, source: 300 };
 
@@ -46,6 +46,9 @@ export default function DirectoryPage() {
                 <TextInput value={form[field]} maxLength={maxLength[field]} required={field !== "address" && field !== "keywords"} type={field === "phone" ? "tel" : "text"} onChange={(event) => setForm({ ...form, [field]: field === "state" ? event.target.value.toUpperCase() : event.target.value })} />
               </Field>)}
             </div>
+            <Field label={t.description} hint={t.descriptionHint}>
+              <TextArea rows={4} maxLength={500} value={form.description ?? ""} placeholder={t.descriptionPlaceholder} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+            </Field>
             <label className="flex items-center gap-2"><input type="checkbox" checked={form.published} onChange={(event) => setForm({ ...form, published: event.target.checked })} />{t.publish}</label>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" type="submit" busy={action.busy}>{t.save}</Button><Button onClick={close} disabled={action.busy}>{t.cancel}</Button>
@@ -64,10 +67,11 @@ export default function DirectoryPage() {
               <p className="text-muted">{item.category} · {item.city}/{item.state}</p>
               <a className="font-bold underline" href={`tel:${item.phone}`}>{item.phone}</a>
               {item.address && <p>{item.address}</p>}
+              {item.description && <div className="mt-1"><p className="text-sm font-bold">{t.descriptionHeading}</p><p className="whitespace-pre-wrap break-words">{item.description}</p></div>}
               <p className="text-sm text-muted">{t.source}: {item.source}</p>
             </div>
             {canConfigure && !support ? <div className="mt-3 flex flex-wrap gap-2">
-              <Button disabled={action.busy} onClick={() => { setEditing(item.id); setForm({ name: item.name, category: item.category, city: item.city, state: item.state, phone: item.phone, address: item.address, keywords: item.keywords, source: item.source, published: item.published }); }}>{t.edit}</Button>
+              <Button disabled={action.busy} onClick={() => { setEditing(item.id); setForm({ name: item.name, category: item.category, city: item.city, state: item.state, phone: item.phone, address: item.address, keywords: item.keywords, description: item.description, source: item.source, published: item.published }); }}>{t.edit}</Button>
               <Button variant="danger" disabled={action.busy} onClick={() => setConfirming(item.id)}>{t.remove}</Button>
             </div> : null}
             {confirming === item.id && canConfigure && !support ? <Notice tone="warn">

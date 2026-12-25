@@ -57,7 +57,9 @@ com nomes de cidades. A RAM, CPU, duração e concorrência reais ainda precisam
 4. Crie um agente **Tandi — Guia Mais**, escolha o motor **Pipeline**, cérebro **Ollama**,
    modelo instalado, transcrição e voz PT-BR. Marque a ferramenta **search_directory**.
 5. Cadastre empresas ou serviços em **Guia comercial** no menu lateral. Revise a fonte e marque
-   publicação somente para dados comerciais públicos confirmados. Para sinônimos, preencha palavras-chave
+   publicação somente para dados comerciais públicos confirmados. Preencha a descrição opcional de
+   produtos e serviços (até 500 caracteres): ela aparece no cadastro, é pesquisável e é lida no fluxo
+   telefônico após o contato escolhido. Para sinônimos, preencha palavras-chave
    como drogaria, farmácia ou medicamentos. O cadastro exige telefone válido; números curtos como
    os de emergência ainda não são atendidos neste MVP.
 6. Use o Playground para testar com as peças reais. Vincule o agente à linha SIP só depois de validar.

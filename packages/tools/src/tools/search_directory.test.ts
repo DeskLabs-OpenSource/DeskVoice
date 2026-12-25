@@ -3,13 +3,14 @@ import type { ToolContext } from "../types";
 import tool from "./search_directory";
 
 const input = { term: "farmácia", city: "São Paulo", state: "São Paulo" };
-const row = { id: "fixture", name: "Farmácia Fictícia", category: "Farmácia", city: "São Paulo", state: "SP", phone: "+5531900000000", address: "" };
+const row = { id: "fixture", name: "Farmácia Fictícia", category: "Farmácia", city: "São Paulo", state: "SP", phone: "+5531900000000", address: "", description: "Medicamentos e entrega em domicílio" };
 describe("search_directory", () => {
   it("usa filtros parametrizados e devolve só os contatos encontrados", async () => {
     const many = vi.fn().mockResolvedValue([row]);
     const result = await tool.run(input, { q: { many } } as unknown as ToolContext);
     expect(result).toMatchObject({ ok: true, data: { entries: [{ ...row, state: "São Paulo" }] } });
     expect(many).toHaveBeenCalledWith(expect.stringContaining("where published"), ["SP", "sao paulo", "farmacia"]);
+    expect(many.mock.calls[0]?.[0]).toContain("description");
   });
   it.each([
     ["SP", "SP"], ["São Paulo", "SP"], [" sao  paulo ", "SP"], ["Estado de São Paulo", "SP"],

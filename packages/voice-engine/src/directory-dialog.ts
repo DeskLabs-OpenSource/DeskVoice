@@ -1,4 +1,4 @@
-import { directoryState, DIRECTORY_STATE_NAMES } from "@deskvoice/core";
+import { directoryState, DIRECTORY_STATE_NAMES, DIRECTORY_DESCRIPTION_MAX } from "@deskvoice/core";
 import { z } from "zod";
 
 /** Guia Mais: a coleta dos três dados não depende da memória de um modelo pequeno.
@@ -12,6 +12,7 @@ const resultSchema = z.object({
       name: z.string().min(1).max(150),
       phone: z.string().regex(/^\+?[0-9]{8,15}$/),
       address: z.string().max(250),
+      description: z.string().max(DIRECTORY_DESCRIPTION_MAX).optional(),
     })).optional(),
   }).optional(),
 });
@@ -162,7 +163,8 @@ export class DirectoryDialogue {
   private contact(entry: Entry): Action {
     this.phase = "another";
     this.lastContact = entry.name + ". Telefone: " + phoneSpeech(entry.phone) + "." +
-      (entry.address ? " Endereço: " + entry.address + "." : "") + " " + OTHER;
+      (entry.address ? " Endereço: " + entry.address + "." : "") +
+      (entry.description?.trim() ? " Produtos e serviços cadastrados: " + entry.description.trim().replace(/[.!?]+$/g, "") + "." : "") + " " + OTHER;
     return speak(this.lastContact);
   }
 }

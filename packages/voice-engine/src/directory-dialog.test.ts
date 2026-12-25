@@ -47,6 +47,20 @@ describe("Guia Mais: diálogo comercial guiado", () => {
     expect(d.handle("Marília")).toMatchObject({ type: "search", args: { term: "farmácia", state: "São Paulo", city: "Marília" } });
   });
 
+  it("fala a descrição publicada só do contato encontrado e omite campo vazio", () => {
+    const d = new DirectoryDialogue();
+    d.handle("farmácia em João Ramalho, São Paulo");
+    const entry = results.data.entries[0]!;
+    expect(d.result({ ok: true, data: { entries: [{ ...entry, description: "Medicamentos e entrega em domicílio." }] } })).toMatchObject({
+      text: expect.stringContaining("Produtos e serviços cadastrados: Medicamentos e entrega em domicílio."),
+    });
+    const empty = new DirectoryDialogue();
+    empty.handle("farmácia em João Ramalho, São Paulo");
+    expect(empty.result({ ok: true, data: { entries: [{ ...entry, description: "" }] } })).not.toMatchObject({
+      text: expect.stringContaining("Produtos e serviços cadastrados"),
+    });
+  });
+
   it("oferece até três resultados e fala somente o contato escolhido", () => {
     const d = new DirectoryDialogue();
     d.handle("farmácia em João Ramalho, São Paulo");
