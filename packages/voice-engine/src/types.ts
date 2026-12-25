@@ -576,6 +576,10 @@ export class TranscriberOpenError extends Error {
   }
 }
 
+/** Uma fala individual se perdeu, mas a sessão de transcrição continua aberta.
+ * O motor pode pedir para repetir sem encerrar a ligação. */
+export class TranscriberTurnError extends TranscriberOpenError {}
+
 export interface VoiceEngine {
   id: string;
   label: string;

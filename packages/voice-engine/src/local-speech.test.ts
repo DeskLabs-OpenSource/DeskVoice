@@ -1,12 +1,12 @@
 import { createServer, type Server } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import piper from "./synthesizers/piper-local";
 import whisper from "./transcribers/whisper-local";
 import { localHealth, localPieceAvailable } from "./local-speech";
 
 let server: Server | undefined;
 const received: Array<{ path: string; data: Buffer }> = [];
-async function fakeService() {
+async function fakeService(onTranscribe?: (res: import("node:http").ServerResponse) => void) {
   received.length = 0;
   server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -15,7 +15,10 @@ async function fakeService() {
       const path = req.url ?? "";
       received.push({ path, data: Buffer.concat(chunks) });
       if (path === "/health") res.end(JSON.stringify({ ready: true }));
-      else if (path === "/transcribe") res.end(JSON.stringify({ text: "Farmácia em Marília" }));
+      else if (path === "/transcribe") {
+        if (onTranscribe) onTranscribe(res);
+        else res.end(JSON.stringify({ text: "Farmácia em Marília" }));
+      }
       else if (path === "/synthesize") res.end(Buffer.alloc(640)); // silêncio de teste, não voz
       else { res.statusCode = 404; res.end(); }
     });
@@ -32,6 +35,13 @@ afterEach(async () => {
   }
   server = undefined;
 });
+
+function utterance(session: Awaited<ReturnType<typeof whisper.connect>>) {
+  const speech = Buffer.alloc(320 * 12);
+  for (let i = 0; i < speech.length; i += 2) speech.writeInt16LE(1100, i);
+  session.sendAudio(speech);
+  session.sendAudio(Buffer.alloc(320 * 35));
+}
 
 describe("peças reais locais do Guia Mais", () => {
   it("confere saúde, não oferece o simulado e recusa peça local indisponível", async () => {
@@ -57,6 +67,62 @@ describe("peças reais locais do Guia Mais", () => {
     expect(received[1]?.data.length).toBe(320 * (10 + 12 + 35));
     await session.close();
     await session.close();
+  });
+
+  it("recupera uma falha HTTP temporária sem fechar a chamada", async () => {
+    let count = 0;
+    const url = await fakeService(res => {
+      if (++count === 1) { res.statusCode = 503; res.end("{}"); }
+      else res.end(JSON.stringify({ text: "São Paulo" }));
+    });
+    const session = await whisper.connect({ language: "pt-BR", vocabulary: [] }, "", { baseUrl: url });
+    const closed = vi.fn();
+    session.on("closed", closed);
+    const failed = new Promise<Error>(resolve => session.on("error", resolve));
+    utterance(session);
+    expect(await failed).toMatchObject({ result: "rate_limited", message: "Whisper local: HTTP 503" });
+    expect(closed).not.toHaveBeenCalled();
+    const piece = new Promise<unknown>(resolve => session.on("piece", resolve));
+    utterance(session);
+    expect(await piece).toMatchObject({ text: "São Paulo", final: true });
+    expect(closed).not.toHaveBeenCalled();
+    await session.close();
+  });
+
+  it("limita a fila com aviso não fatal e volta a transcrever", async () => {
+    let held: import("node:http").ServerResponse | undefined;
+    const url = await fakeService(res => {
+      if (!held) held = res;
+      else res.end(JSON.stringify({ text: "Marília" }));
+    });
+    const session = await whisper.connect({ language: "pt-BR", vocabulary: [] }, "", { baseUrl: url });
+    const closed = vi.fn(), error = vi.fn(), pieces = vi.fn();
+    session.on("closed", closed);
+    session.on("error", error);
+    session.on("piece", pieces);
+    for (let i = 0; i < 6; i++) utterance(session);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]?.[0]).toMatchObject({ result: "rate_limited" });
+    await vi.waitFor(() => expect(held).toBeDefined());
+    held!.end(JSON.stringify({ text: "Farmácia" }));
+    await vi.waitFor(() => expect(pieces).toHaveBeenCalledTimes(3));
+    expect(closed).not.toHaveBeenCalled();
+    expect(received.filter(r => r.path === "/transcribe")).toHaveLength(3);
+    utterance(session);
+    await vi.waitFor(() => expect(pieces).toHaveBeenCalledTimes(4));
+    await session.close();
+  });
+
+  it("fecha com falha explicada após três requisições consecutivas malsucedidas", async () => {
+    const url = await fakeService(res => { res.statusCode = 500; res.end("{}"); });
+    const session = await whisper.connect({ language: "pt-BR", vocabulary: [] }, "", { baseUrl: url });
+    const error = vi.fn();
+    session.on("error", error);
+    const closed = new Promise<string>(resolve => session.on("closed", resolve));
+    for (let i = 0; i < 3; i++) utterance(session);
+    expect(await closed).toBe("failed");
+    expect(error).toHaveBeenCalledTimes(3);
+    expect(error.mock.calls[2]?.[0]).toMatchObject({ result: "provider_error", message: "Whisper local: HTTP 500" });
   });
 
   it("lista a voz e preserva ordem das frases, áudio e consumo sem cobrança", async () => {

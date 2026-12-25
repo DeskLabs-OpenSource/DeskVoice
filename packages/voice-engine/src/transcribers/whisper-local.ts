@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LOCAL_SPEECH_URL, localHealth } from "../local-speech";
-import { TranscriberOpenError, type StreamingTranscriber, type StreamingTranscription, type StreamingTranscriptionEvents } from "../types";
+import { TranscriberOpenError, TranscriberTurnError, type StreamingTranscriber, type StreamingTranscription, type StreamingTranscriptionEvents } from "../types";
 
 /** Whisper local em CPU: turnos por energia e pausa, não transcrição parcial.
  * O serviço recebe PCM16 8 kHz, devolve texto JSON. Sem rede externa.
@@ -12,6 +12,8 @@ const MIN_VOICED_FRAMES = 4;
 const MAX_FRAMES = 750;
 const LEAD_FRAMES = 10;
 const MAX_PENDING = 3;
+const MAX_QUEUE_AGE_MS = 15_000;
+const MAX_CONSECUTIVE_FAILURES = 3;
 const transcript = z.object({ text: z.string().max(4000) });
 
 class LocalTranscription implements StreamingTranscription {
@@ -24,6 +26,8 @@ class LocalTranscription implements StreamingTranscription {
   private frameNumber = 0;
   private start = 0;
   private pending = 0;
+  private failures = 0;
+  private saturated = false;
   private queue = Promise.resolve();
   private aborted = new AbortController();
   private closed = false;
@@ -74,21 +78,49 @@ class LocalTranscription implements StreamingTranscription {
     this.frames = [];
     this.voiced = this.silent = 0;
     if (!enough || this.closed) return;
-    if (this.pending >= MAX_PENDING) { this.finish("overloaded", new Error("Whisper local: fila cheia")); return; }
+    if (this.pending >= MAX_PENDING) {
+      // Nunca derrube a chamada só porque a CPU ainda está processando falas anteriores.
+      // Limite a fila; avise uma vez por período de saturação.
+      if (!this.saturated) {
+        this.saturated = true;
+        this.emit("error", new TranscriberTurnError("rate_limited", "Whisper local: fila de áudio cheia; fala descartada"));
+      }
+      return;
+    }
     const audio = Buffer.concat(frames);
+    const queuedAt = Date.now();
     this.pending++;
     this.queue = this.queue.then(async () => {
       if (this.closed) return;
+      if (Date.now() - queuedAt > MAX_QUEUE_AGE_MS) {
+        this.emit("error", new TranscriberTurnError("rate_limited", "Whisper local: fala aguardou demais na fila"));
+        return;
+      }
       const response = await this.request(`${this.baseUrl}/transcribe`, {
         method: "POST", headers: { "content-type": "application/octet-stream" },
         body: new Uint8Array(audio), signal: AbortSignal.any([this.aborted.signal, AbortSignal.timeout(45_000)]),
       });
-      if (!response.ok) throw new Error("Whisper local: falha de transcrição");
+      if (!response.ok) throw new TranscriberOpenError(
+        response.status === 429 || response.status === 503 ? "rate_limited" : "provider_error",
+        `Whisper local: HTTP ${response.status}`,
+      );
       const result = transcript.parse(await response.json());
+      this.failures = 0;
       if (!this.closed && result.text.trim()) this.emit("piece", { text: result.text.trim(), final: true, alternatives: [], startMs, endMs });
     }).catch((error: unknown) => {
-      if (!this.closed) this.finish("failed", error instanceof Error ? error : new Error("Whisper local: falha"));
-    }).finally(() => { this.pending--; });
+      if (this.closed) return;
+      // Mensagens contêm somente a categoria da falha, nunca conteúdo de áudio.
+      const reason = error instanceof TranscriberOpenError ? error.result : "unreachable";
+      const message = error instanceof TranscriberOpenError ? error.message : "Whisper local: requisição falhou";
+      if (++this.failures >= MAX_CONSECUTIVE_FAILURES) {
+        this.finish("failed", new TranscriberOpenError(reason, message));
+      } else {
+        this.emit("error", new TranscriberTurnError(reason, message));
+      }
+    }).finally(() => {
+      this.pending--;
+      if (this.pending === 0) this.saturated = false;
+    });
   }
 
   private finish(reason: string, error?: Error): void {

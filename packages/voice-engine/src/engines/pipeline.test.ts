@@ -3,7 +3,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import openai from "../brains/openai";
-import { BRAIN_TIMEOUT_MS, createPipelineEngine, PIPELINE_BRAIN_MAX_TOKENS, PIPELINE_BRAIN_RETRY_SPEECH, PIPELINE_FAILURE_SPEECH, PIPELINE_TRANSFER_SPEECH, restAfterPartial, TRANSCRIBER_CLOSE_MS } from "./pipeline";
+import { BRAIN_TIMEOUT_MS, createPipelineEngine, PIPELINE_BRAIN_MAX_TOKENS, PIPELINE_BRAIN_RETRY_SPEECH, PIPELINE_TRANSCRIBER_RETRY_SPEECH, PIPELINE_FAILURE_SPEECH, PIPELINE_TRANSFER_SPEECH, restAfterPartial, TRANSCRIBER_CLOSE_MS } from "./pipeline";
 import { FixedSpeechCache } from "../synthesis";
 import { createSimulatedSynthesizer, toneFor } from "../synthesizers/simulated";
 import { createSimulatedTranscriber, type SimulatedTranscription, type SimulatedTranscriptScript } from "../transcribers/simulated";
@@ -14,6 +14,7 @@ import {
   PipelinePieceError,
   SynthesizerOpenError,
   TranscriberOpenError,
+  TranscriberTurnError,
   type PieceUsageLine,
   type PipelineConnectOptions,
   type PipelinePieces,
@@ -618,6 +619,21 @@ describe("motor pipeline: a falha (3.4) nunca deixa a sessão muda", () => {
     expect(log.events.filter((event) => event !== "activity")).toEqual(["error transcriber rate_limited segue", "turn ended (transcript)", "user: Quero marcar.", "agent: Pois não."]);
     expect(log.events).not.toContain("closed failed");
     expect(log.errors[0]).toMatchObject({ piece: "transcriber", reason: "rate_limited", fatal: false });
+    await session.close();
+  });
+
+  it("pede para repetir uma fala perdida e mantém a transcrição aberta", async () => {
+    brain = await startFakeBrain();
+    brain.reply([text("Pois não."), usage(10, 2)]);
+    const voice = countedVoice();
+    let heard: SimulatedTranscription | undefined;
+    const transcriber = createSimulatedTranscriber({ script: [{ afterAudioMs: 40, text: "Farmácia.", final: true }], onSession: opened => (heard = opened) });
+    const { session, log } = await open(piecesOf(voice.synthesizer, [], { transcriber: { piece: transcriber, apiKey: "" } }));
+    emitOn(heard, "error", new TranscriberTurnError("rate_limited", "fila cheia"));
+    await until(() => log.events.includes(`agent: ${PIPELINE_TRANSCRIBER_RETRY_SPEECH["pt-BR"]}`), "pedido de repetição");
+    speak(session, 40);
+    await until(() => log.events.includes("agent: Pois não."), "resposta após recuperação");
+    expect(log.events).not.toContain("closed failed");
     await session.close();
   });
 

@@ -9,6 +9,7 @@ import {
   PipelinePieceError,
   SynthesizerOpenError,
   TranscriberOpenError,
+  TranscriberTurnError,
   type KeyCheckResult,
   type PipelineConnectOptions,
   type PipelineOpening,
@@ -124,6 +125,12 @@ export const PIPELINE_TRANSFER_SPEECH: Readonly<Record<SpokenLanguage, string>> 
   "pt-BR": "Estou com um problema técnico e não vou conseguir continuar. Vou transferir você para uma pessoa da equipe. Um instante, por favor.",
   en: "I'm having a technical problem and won't be able to continue. I'm going to transfer you to someone on the team. One moment, please.",
   es: "Tengo un problema técnico y no voy a poder continuar. Voy a transferirlo con una persona del equipo. Un momento, por favor.",
+};
+/** A fala de recuperação de uma transcrição individual perdida. */
+export const PIPELINE_TRANSCRIBER_RETRY_SPEECH: Readonly<Record<SpokenLanguage, string>> = {
+  "pt-BR": "Desculpe, não consegui ouvir. Pode repetir, por favor?",
+  en: "Sorry, I couldn't hear you. Could you repeat that, please?",
+  es: "Disculpe, no pude oírle. ¿Puede repetir, por favor?",
 };
 /** O que quem ligou ouve quando um pedido ao cérebro falha, e a conversa segue (seção 3.4). */
 export const PIPELINE_BRAIN_RETRY_SPEECH: Readonly<Record<SpokenLanguage, string>> = {
@@ -591,6 +598,10 @@ class PipelineSession implements PipelineVoiceSession {
     this.transcriptionError = error;
     const { id } = this.pieces.transcriber.piece;
     this.emitter.emit("error", new PipelinePieceError("transcriber", id, failureOf(error), false, `transcrição: ${messageOf(error)}`));
+    // Uma fala perdida não fecha o ouvido. Não sobreponha um pedido de repetição à resposta em curso.
+    if (error instanceof TranscriberTurnError && !this.busy && this.output.length === 0) {
+      this.say(PIPELINE_TRANSCRIBER_RETRY_SPEECH[spokenLanguageOf(this.config.language)]);
+    }
   }
 
   private userTurn(text: string): void {
