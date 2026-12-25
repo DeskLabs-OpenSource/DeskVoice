@@ -15,6 +15,8 @@ const talk: TalkDictionary = {
     keyMissing: "Falta la clave de este motor. Sin ella el agente no atiende.",
     keyLink: "Registrar la clave",
     simulated: "Este agente usa el motor simulado, que sigue un guion y no conversa.",
+    pipelineReady: "Pipeline seleccionado. Sus piezas se comprobarán al iniciar la llamada.",
+    pipelineUnavailable: "El Pipeline aún no está disponible. Revisa las piezas del agente.",
     simulatedLink: "Cambiar el motor del agente",
     micOk: "El navegador va a pedir acceso al micrófono cuando llames.",
     insecure: "Esta dirección no usa HTTPS, y el navegador solo permite el micrófono en HTTPS o en localhost. Abre el panel por la dirección que empieza con https://.",

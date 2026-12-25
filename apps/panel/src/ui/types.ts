@@ -29,6 +29,8 @@ export interface Agent {
   instructions: string;
   greeting: string | null;
   engine: string;
+  /** Peças gravadas: quando não nulo, o Pipeline é o motor efetivo. */
+  pipeline?: unknown;
   voiceId: string | null;
   language: string;
   tools: string[];
