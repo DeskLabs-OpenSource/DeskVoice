@@ -5,14 +5,14 @@ describe("motor efetivo no painel", () => {
   const pipeline = { id: "pipeline", assembled: true as const, unavailable: null, requiresKey: false, keyConfigured: false };
   const simulated = { id: "simulated", requiresKey: false, keyConfigured: false };
   const direct = { id: "openai-realtime", requiresKey: true, keyConfigured: false };
-  const local = { engine: "simulated", pipeline: { transcriber: "whisper-local", brain: "ollama", model: "qwen2.5:3b", synthesizer: "piper-local", voiceId: "pt_BR-cadu-medium" } };
+  const assembled = { engine: "simulated", pipeline: { transcriber: "openai", brain: "openai", model: "modelo-a", synthesizer: "elevenlabs", voiceId: "v-bia" } };
   it("permite chamada de Pipeline mesmo com engine simulado guardado e sem chave do motor", () => {
-    expect(agentEngineId(local)).toBe("pipeline");
-    expect(browserVoiceIssue(local, pipeline)).toBeNull();
-    expect(browserVoiceIssue(local, simulated)).toBe("missing");
+    expect(agentEngineId(assembled)).toBe("pipeline");
+    expect(browserVoiceIssue(assembled, pipeline)).toBeNull();
+    expect(browserVoiceIssue(assembled, simulated)).toBe("missing");
   });
   it("mantém o bloqueio se Pipeline não está disponível", () => {
-    expect(browserVoiceIssue(local, { ...pipeline, unavailable: { reason: "no_transcriber_key" } })).toBe("pipeline_unavailable");
+    expect(browserVoiceIssue(assembled, { ...pipeline, unavailable: { reason: "no_transcriber_key" } })).toBe("pipeline_unavailable");
   });
   it("bloqueia o simulado real, motor ausente e motor direto sem chave", () => {
     expect(browserVoiceIssue({ engine: "simulated", pipeline: null }, simulated)).toBe("simulated");
