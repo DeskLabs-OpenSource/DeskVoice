@@ -1,0 +1,28 @@
+const directory = {
+  title: "Guia comercial Tandi",
+  lead: "Cadastre contatos comerciais públicos e conferidos. Só registros publicados aparecem nas consultas telefônicas.",
+  create: "Cadastrar empresa ou serviço",
+  edit: "Editar cadastro",
+  name: "Nome comercial",
+  category: "Segmento",
+  city: "Cidade",
+  state: "UF",
+  phone: "Telefone com DDD",
+  address: "Endereço (opcional)",
+  keywords: "Palavras-chave e serviços (opcional)",
+  source: "Fonte da confirmação do contato",
+  publish: "Confirmei os dados públicos e autorizo a publicação no guia",
+  published: "Publicado",
+  draft: "Rascunho",
+  save: "Salvar cadastro",
+  cancel: "Cancelar",
+  remove: "Excluir",
+  confirm: "Excluir definitivamente este cadastro?",
+  search: "Buscar por empresa, segmento, cidade ou UF",
+  empty: "Nenhum cadastro encontrado.",
+  previous: "Anterior",
+  next: "Próxima",
+  configure: "Ative search_directory no agente que atende o guia e use a configuração de IA Ollama.",
+};
+export default directory;
+export type DirectoryDictionary = typeof directory;

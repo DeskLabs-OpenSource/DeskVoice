@@ -45,6 +45,7 @@ const NAV = [
     key: "build",
     items: [
       { href: "/agents", key: "agents", icon: Headset },
+      { href: "/directory", key: "directory", icon: Buildings },
       { href: "/playground", key: "playground", icon: Flask },
       { href: "/line", key: "line", icon: PlugsConnected },
       { href: "/outbound", key: "outbound", icon: PhoneOutgoing },

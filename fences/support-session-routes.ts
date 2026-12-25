@@ -106,6 +106,9 @@ export const SUPPORT_SESSION_ROUTES: SupportSessionRoute[] = [
 
   // Atendimento: configuração e operação da organização, o motivo de existir suporte. Criar e editar
   // atendente e tronco é `forbid`: apontam a ligação para um destino que sobrevive à sessão.
+  forbid("directory", "POST", "cria cadastro comercial que pode ser publicado a quem liga"),
+  forbid("directory/[id]", "PUT", "altera dados comerciais divulgados durante chamadas"),
+  forbid("directory/[id]", "DELETE", "apaga cadastro comercial da organização"),
   forbid("agents", "POST", "aponta o dado ou a ligação da organização para um destino que sobrevive à sessão"),
   forbid("agents/[id]", "PATCH", "aponta o dado ou a ligação da organização para um destino que sobrevive à sessão"),
   allow("agents/[id]", "DELETE", "configuração de atendente da organização"),

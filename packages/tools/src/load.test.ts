@@ -37,6 +37,7 @@ describe("loadTools", { timeout: 30_000 }, () => {
       "notify_human",
       "remember_caller_note",
       "request_approval",
+      "search_directory",
       "send_dtmf",
       "send_whatsapp",
       "stop_recording",

@@ -5,6 +5,9 @@ const brains = {
   lead: "O cérebro é o modelo de texto que lê a ligação depois que ela termina. Cada provedor pede uma chave própria, separada da chave do motor de voz. A lista de modelos vem do provedor, com a chave da sua conta, e é relida a cada 24 horas.",
   /** `{brain}` é o nome do provedor. */
   keyOf: "Chave de {brain}",
+  ollamaHint: "Ollama local não exige chave. O serviço deve estar na rede privada do DeskVoice.",
+  ollamaConnect: "Conectar Ollama",
+  ollamaDocs: "Documentação do Ollama",
   keyLink: "Onde pegar a chave",
   keySaved: "Chave salva",
   keyMissing: "Sem chave",

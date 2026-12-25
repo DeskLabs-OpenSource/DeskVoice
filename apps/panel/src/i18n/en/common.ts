@@ -2,6 +2,7 @@ import type { CommonDictionary } from "../pt-BR/common";
 
 const common: CommonDictionary = {
   nav: {
+    directory: "Business directory",
     calls: "Calls",
     approvals: "Approvals",
     followUps: "Follow-ups",

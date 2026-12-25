@@ -175,7 +175,7 @@ function BrainCard({ brain, t, chosenModel, onChanged }: { brain: BrainView; t: 
     setPostponed(false);
     void save
       .run(async () => {
-        const answer = await api<{ check: KeyCheck | null }>(`/brains/${brain.id}/key`, { method: "PUT", body: { apiKey: key } });
+        const answer = await api<{ check: KeyCheck | null }>(`/brains/${brain.id}/key`, { method: "PUT", body: { apiKey: brain.id === "ollama" ? "ollama" : key } });
         setPostponed(answer.check === null);
       })
       .then((ok) => {
@@ -199,9 +199,10 @@ function BrainCard({ brain, t, chosenModel, onChanged }: { brain: BrainView; t: 
         <span className="font-bold">{brain.label}</span>
         <Badge tone={brain.configured ? "ok" : "warn"}>{brain.configured ? t.keySaved : t.keyMissing}</Badge>
         <a className="text-sm underline" href={brain.keyUrl} target="_blank" rel="noreferrer">
-          {t.keyLink}
+          {brain.id === "ollama" ? t.ollamaDocs : t.keyLink}
         </a>
       </div>
+      {brain.id === "ollama" && <p className="text-sm text-muted">{t.ollamaHint}</p>}
       {canConfigure ? (
         <form
           className="flex flex-wrap items-center gap-2"
@@ -210,7 +211,7 @@ function BrainCard({ brain, t, chosenModel, onChanged }: { brain: BrainView; t: 
             saveKey();
           }}
         >
-          <TextInput
+          {brain.id !== "ollama" && <TextInput
             mono
             type="password"
             autoComplete="off"
@@ -220,9 +221,9 @@ function BrainCard({ brain, t, chosenModel, onChanged }: { brain: BrainView; t: 
             value={key}
             onChange={(event) => setKey(event.target.value)}
             required
-          />
+          />}
           <Button type="submit" busy={save.busy}>
-            {t.keySave}
+            {brain.id === "ollama" ? t.ollamaConnect : t.keySave}
           </Button>
           {brain.configured ? (
             <Button variant="secondary" busy={refresh.busy} onClick={() => void refresh.run(() => api(`/brains/${brain.id}/models/refresh`, { method: "POST" })).then(changed)}>

@@ -1,5 +1,6 @@
 const common = {
   nav: {
+    directory: "Guia comercial",
     calls: "Chamadas",
     approvals: "Aprovações",
     followUps: "Pendências",

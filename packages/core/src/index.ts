@@ -49,3 +49,4 @@ export * from "./voicemail";
 export * from "./with-org";
 export * from "./support-access";
 export * from "./playground";
+export * from "./directory";
