@@ -47,6 +47,19 @@ export function createAgendaCompromissos(deps: ToolDeps = {}) {
         const { appointments, hasMore } = await client.upcoming({ callerE164, callId: ctx.callId });
         const data = { appointments, hasMore };
 
+        // Tudo que a consulta leu está desmarcado, realizado ou com falta, e a agenda tem mais. Aqui não se oferece
+        // horário novo: o compromisso que vale pode estar no que não foi lido.
+        if (appointments.length === 0 && hasMore) {
+          return {
+            ok: true,
+            message:
+              "A consulta só trouxe compromissos que não valem mais (desmarcados, realizados ou com falta), e a agenda tem outros depois deles que não foram lidos. " +
+              "NÃO diga à pessoa que ela não tem horário nem que o horário dela foi desmarcado. Pergunte o dia e a hora que ela tem marcados " +
+              "e anote o pedido para a equipe (create_task).",
+            data,
+          };
+        }
+
         if (appointments.length === 0) {
           return {
             ok: true,

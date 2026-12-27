@@ -64,6 +64,18 @@ describe("agenda_compromissos", () => {
     expect(result.message).toContain("NÃO diga que ela não tem horário");
   });
 
+  it("lista vazia com hasMore: diz que há outros que não foram lidos, e não oferece horário novo", async () => {
+    const crm = crmSimulado({ upcomingHasMore: true });
+
+    const result = await createAgendaCompromissos({ agenda: crm }).run({}, contextoDaAgenda());
+
+    expect(result).toMatchObject({ ok: true, data: { appointments: [], hasMore: true } });
+    expect(result.message).not.toContain("Não há compromisso marcado");
+    expect(result.message).toContain("não foram lidos");
+    expect(result.message).toContain("create_task");
+    expect(result.message).not.toContain("agenda_horarios_livres");
+  });
+
   it("horário que a equipe ainda confirma é dito assim", async () => {
     const crm = crmSimulado({ awaitingConfirmation: true });
     await crm.book({ serviceType: "Consulta", startsAt: "2026-11-18T09:00:00-03:00", callerE164: QUEM_LIGOU, callId: "call-0" });

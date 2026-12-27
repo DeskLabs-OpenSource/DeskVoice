@@ -21,7 +21,7 @@ export interface CrmSimulado extends AgendaClient {
   foraDoAr(motivo?: string | Error): void;
 }
 
-export function crmSimulado(options: { slots?: AgendaSlot[]; timezone?: string; hasMore?: boolean; provisional?: boolean; awaitingConfirmation?: boolean } = {}): CrmSimulado {
+export function crmSimulado(options: { slots?: AgendaSlot[]; timezone?: string; hasMore?: boolean; provisional?: boolean; awaitingConfirmation?: boolean; upcomingHasMore?: boolean } = {}): CrmSimulado {
   const slots = options.slots ?? HORARIOS_LIVRES;
   const timezone = options.timezone ?? "America/Sao_Paulo";
   const pedidos = { horarios: [] as FreeSlotsRequest[], marcacoes: [] as BookRequest[], remarcacoes: [] as RescheduleRequest[], consultas: [] as UpcomingRequest[], pedidosDiretos: [] as BookAtRequest[] };
@@ -71,7 +71,7 @@ export function crmSimulado(options: { slots?: AgendaSlot[]; timezone?: string; 
       const appointments = [...compromissos.values()]
         .filter((compromisso) => donos.get(compromisso.id) === pedido.callerE164)
         .map((compromisso) => ({ id: compromisso.id, startsAt: compromisso.startsAt, endsAt: compromisso.startsAt, timezone, awaitingConfirmation: compromisso.awaitingConfirmation }));
-      return { appointments, hasMore: false };
+      return { appointments, hasMore: options.upcomingHasMore ?? false };
     },
     /** O dia e a hora pedidos, lidos no fuso de Brasília: livre se algum horário de `slots` começa ali. */
     async bookAt(pedido: BookAtRequest): Promise<BookAtResult> {

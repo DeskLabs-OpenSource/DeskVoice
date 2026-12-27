@@ -150,6 +150,7 @@ const agents = {
   tools: "Ferramentas",
   toolsLead: "O que este agente pode fazer durante a ligação.",
   toolsEmpty: "Nenhuma ferramenta disponível nesta instalação.",
+  agendaNotTrusted: "\"Achar e remarcar os compromissos pelo número de quem liga\" está desligado: na ligação recebida, esta ferramenta não consulta a agenda, e o agente pergunta o dia e a hora e anota o pedido para a equipe. Na ligação feita pelo agente, ela consulta.",
   webhooksAllowed: "Integrações que este agente pode chamar",
   webhooksAllowedLead: "Só as marcadas aqui. Uma integração cadastrada depois não entra sozinha: marque-a aqui.",
   webhooksAllowedEmpty: "Nenhuma integração cadastrada.",
