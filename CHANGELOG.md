@@ -3,6 +3,20 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.73.3] - 2026-12-27
+
+### Corrigido
+
+- **O agente sabe quando a consulta dos compromissos não leu tudo** Com a agenda do DeskcommCRM ligada, o agente lê até 10 compromissos de quem está na linha. Quando
+  todos os lidos estavam desmarcados, realizados ou com falta, e havia outros depois deles, o agente
+  recebia que não havia compromisso marcado e podia oferecer um horário novo. Agora ele fica sabendo
+  que há outros que não foram lidos, pergunta o dia e a hora e anota o pedido para a equipe. Nada a
+  configurar. Crédito: @felipe1fan.
+- **A aba Ferramentas diz quando o agente não consulta os compromissos de quem liga** Com `agenda_compromissos` marcada no agente e a opção "Achar e remarcar os compromissos pelo número
+  de quem liga" desligada, a ferramenta não consulta a agenda na ligação recebida: o agente só anota o
+  pedido para a equipe. Até aqui, a página do agente não dizia isso. Agora uma frase junto da ferramenta
+  diz, com o caminho para a opção. Nada muda na ligação. Crédito: @felipe1fan.
+
 ## [0.73.2] - 2026-12-25
 
 ### Corrigido
