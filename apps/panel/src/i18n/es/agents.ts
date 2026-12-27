@@ -144,6 +144,7 @@ const agents: AgentsDictionary = {
   tools: "Herramientas",
   toolsLead: "Lo que este agente puede hacer durante la llamada.",
   toolsEmpty: "Ninguna herramienta disponible en esta instalación.",
+  agendaNotTrusted: "\"Encontrar y reprogramar las citas por el número de quien llama\" está desactivado: en una llamada recibida, esta herramienta no consulta la agenda, y el agente pregunta el día y la hora y deja el pedido al equipo. En la llamada que hace el agente, sí la consulta.",
   webhooksAllowed: "Integraciones que este agente puede llamar",
   webhooksAllowedLead: "Solo las marcadas aquí. Una integración registrada después no entra sola: márquela aquí.",
   webhooksAllowedEmpty: "Ninguna integración registrada.",
