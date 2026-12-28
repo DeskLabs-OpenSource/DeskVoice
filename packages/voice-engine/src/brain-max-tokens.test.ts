@@ -7,6 +7,7 @@ import deepseek, { promptWithSchema } from "./brains/deepseek";
 import gemini from "./brains/gemini";
 import openai from "./brains/openai";
 import openrouter from "./brains/openrouter";
+import trustedrouter from "./brains/trustedrouter";
 import { PIPELINE_BRAIN_MAX_TOKENS } from "./engines/pipeline";
 
 /**
@@ -114,6 +115,12 @@ describe("o teto de saída no `chat` de cada cérebro (3b-2)", () => {
     expect(body).not.toHaveProperty("max_completion_tokens");
   });
 
+  it("TrustedRouter: `max_tokens`", async () => {
+    const body = await chatBody(trustedrouter, "openai/gpt-5-nano");
+    expect(body.max_tokens).toBe(MAX);
+    expect(body).not.toHaveProperty("max_completion_tokens");
+  });
+
   it("Anthropic: `max_tokens` do pedido, no lugar dos 16 000 fixos", async () => {
     const body = await chatBody(anthropic, "claude-haiku-4-5-20251001");
     expect(body.max_tokens).toBe(MAX);
@@ -138,6 +145,10 @@ describe("o `completeJson` (análise e desfecho) manda o mesmo corpo de antes, s
 
   it("OpenRouter", async () => {
     expect((await completeJsonBody(openrouter, "openai/gpt-5-nano")).body).toEqual(openaiShape("openai/gpt-5-nano"));
+  });
+
+  it("TrustedRouter", async () => {
+    expect((await completeJsonBody(trustedrouter, "openai/gpt-5-nano")).body).toEqual(openaiShape("openai/gpt-5-nano"));
   });
 
   it("DeepSeek", async () => {

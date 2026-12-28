@@ -7,6 +7,7 @@ import anthropic from "./anthropic";
 import deepseek from "./deepseek";
 import openai from "./openai";
 import openrouter from "./openrouter";
+import trustedrouter from "./trustedrouter";
 import type { Brain, BrainChat, BrainChatMessage, BrainChatRequest } from "../brain";
 import type { ToolSpec, Usage } from "../types";
 import { estimateCostMicrocents } from "../pricing";
@@ -815,6 +816,7 @@ describe("providerState: os outros quatro cérebros não emitem e ignoram", () =
   it.each([
     ["openai", openai, completions],
     ["openrouter", openrouter, completions],
+    ["trustedrouter", trustedrouter, completions],
     ["deepseek", deepseek, completions],
     ["anthropic", anthropic, messages],
   ] as const)("%s: o toolCall sai sem providerState, e o campo recebido não vai no corpo", async (_id, target, pieces) => {

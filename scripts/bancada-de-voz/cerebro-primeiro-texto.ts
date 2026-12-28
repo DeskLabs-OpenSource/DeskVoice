@@ -3,7 +3,7 @@
  * Fora do CI; só roda com as chaves que a R4 já usa, entregues por canal privado.
  *
  *   # export BANCADA_OPENAI_API_KEY=...  BANCADA_OPENROUTER_API_KEY=...  BANCADA_DEEPSEEK_API_KEY=...
- *   # export BANCADA_ANTHROPIC_API_KEY=...  BANCADA_GEMINI_API_KEY=...
+ *   # export BANCADA_ANTHROPIC_API_KEY=...  BANCADA_GEMINI_API_KEY=...  BANCADA_TRUSTEDROUTER_API_KEY=...
  *   pnpm exec tsx scripts/bancada-de-voz/cerebro-primeiro-texto.ts [--modelo openai=gpt-4.1-mini] [--limite 30]
  *
  * O que ela mede, e como:
@@ -26,6 +26,7 @@ import deepseek from "../../packages/voice-engine/src/brains/deepseek";
 import gemini from "../../packages/voice-engine/src/brains/gemini";
 import openai from "../../packages/voice-engine/src/brains/openai";
 import openrouter from "../../packages/voice-engine/src/brains/openrouter";
+import trustedrouter from "../../packages/voice-engine/src/brains/trustedrouter";
 import { PIPELINE_BRAIN_MAX_TOKENS } from "../../packages/voice-engine/src/engines/pipeline";
 import type { Usage } from "../../packages/voice-engine/src/types";
 import { percentil } from "./metricas";
@@ -34,6 +35,7 @@ import { percentil } from "./metricas";
 export const CEREBROS: readonly { brain: Brain; variavel: string; modelo: string }[] = [
   { brain: openai, variavel: "BANCADA_OPENAI_API_KEY", modelo: "gpt-4.1-mini" },
   { brain: openrouter, variavel: "BANCADA_OPENROUTER_API_KEY", modelo: "openai/gpt-4.1-mini" },
+  { brain: trustedrouter, variavel: "BANCADA_TRUSTEDROUTER_API_KEY", modelo: "openai/gpt-4.1-mini" },
   { brain: deepseek, variavel: "BANCADA_DEEPSEEK_API_KEY", modelo: "deepseek-chat" },
   // O mais barato da tabela `PRICES` de `brains/anthropic.ts` (US$ 1 e US$ 5 por milhão).
   { brain: anthropic, variavel: "BANCADA_ANTHROPIC_API_KEY", modelo: "claude-haiku-4-5-20251001" },
