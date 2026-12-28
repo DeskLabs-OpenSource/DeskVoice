@@ -792,7 +792,7 @@ describe("brains/gemini: chat em streaming", () => {
   });
 });
 
-describe("providerState: os outros quatro cérebros não emitem e ignoram", () => {
+describe("providerState: os outros cinco cérebros não emitem e ignoram", () => {
   const withState: BrainChatMessage[] = [
     { role: "user", content: "Oi" },
     { role: "assistant", content: "", toolCalls: [{ id: "call_a", name: "agendar", args: '{"dia":"terça"}', providerState: "ESTADO_OPACO" }] },
