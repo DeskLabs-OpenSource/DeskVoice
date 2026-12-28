@@ -214,6 +214,28 @@ const common: CommonDictionary = {
     transcription_no_speech: "No speech was found in the recording. Nothing was added to the timeline.",
     transcription_failed: "The provider did not transcribe the recording. What it charged is in the call cost. Try again shortly; if it persists, test the key in Settings → Artificial intelligence.",
   },
+
+  /** The time zone field (installation defaults and outbound call limits). */
+  timezone: {
+    choose: "Choose the time zone",
+    search: "Search time zone",
+    searchPlaceholder: "Search city, region or GMT-3",
+    noMatch: "No time zone matches \"{query}\".",
+    useMine: "Use this computer's time zone",
+    noDefault: "No default (America/Sao_Paulo)",
+    regions: {
+      America: "America",
+      Europe: "Europe",
+      Africa: "Africa",
+      Asia: "Asia",
+      Australia: "Australia",
+      Pacific: "Pacific",
+      Atlantic: "Atlantic",
+      Indian: "Indian Ocean",
+      Antarctica: "Antarctica",
+      Arctic: "Arctic",
+    },
+  },
 };
 
 export default common;

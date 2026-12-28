@@ -10,6 +10,7 @@ import ptBR, { type InstallationDictionary } from "../../../i18n/pt-BR/installat
 import { useDict, useLocale } from "../../../i18n/provider";
 import { api, useApi } from "../../../ui/api";
 import { CopyField } from "../../../ui/copy-field";
+import { TimezoneField } from "../../../ui/timezone-field";
 import { ActionStatus } from "../../../ui/errors";
 import { formatDateTime, formatMoney } from "../../../ui/format";
 import { Badge, Button, EmptyState, Field, Notice, Panel, Select, Skeleton, TextArea, TextInput } from "../../../ui/kit";
@@ -474,9 +475,14 @@ function DefaultOrganizationForm({ defaults, t, onSaved }: { defaults: Organizat
         });
       }}
     >
-      <Field label={t.defaultsTimezone} hint={t.defaultsTimezoneHint}>
-        <TextInput className="max-w-md" mono value={timezone} onChange={(event) => setTimezone(event.target.value)} />
-      </Field>
+      <TimezoneField
+        className="max-w-md"
+        label={t.defaultsTimezone}
+        hint={t.defaultsTimezoneHint}
+        value={timezone}
+        onChange={setTimezone}
+        allowEmpty
+      />
       <Field label={t.defaultsLanguage} hint={t.defaultsLanguageHint}>
         <Select className="max-w-md" value={language} onChange={(event) => setLanguage(event.target.value as OrganizationLanguage | "")}>
           <option value="">{t.defaultsLanguageNone}</option>

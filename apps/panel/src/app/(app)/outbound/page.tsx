@@ -14,6 +14,7 @@ import { api, useApi } from "../../../ui/api";
 import { ActionStatus, ReadOnlyNotice, useAction, useErrorText } from "../../../ui/errors";
 import { formatPhone } from "../../../ui/format";
 import { Button, Field, Notice, PageHeader, Panel, Skeleton, TextArea, TextInput } from "../../../ui/kit";
+import { TimezoneField } from "../../../ui/timezone-field";
 import { useCanConfigure } from "../../../ui/me";
 import type { OutboundPolicy } from "../../../ui/types";
 
@@ -128,9 +129,7 @@ export default function OutboundPage() {
               <Field label={t.windowEnd}>
                 <TextInput mono type="time" value={draft.windowEnd} onChange={(event) => set("windowEnd", event.target.value)} required />
               </Field>
-              <Field label={t.timezone}>
-                <TextInput mono value={draft.timezone} onChange={(event) => set("timezone", event.target.value)} required />
-              </Field>
+              <TimezoneField label={t.timezone} hint={t.timezoneHint} value={draft.timezone} onChange={(next) => set("timezone", next)} />
             </fieldset>
             {canConfigure ? (
               <div className="flex flex-wrap items-center gap-3">
