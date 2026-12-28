@@ -4,6 +4,8 @@ import { NOW, SECRET_KEY, call, createCall, createOrganization, createUser, inse
 import { DELETE as deleteAgent, PATCH as patchAgent } from "./agents/[id]/route";
 import { POST as createAgent } from "./agents/route";
 import { POST as decide } from "./approvals/[id]/decide/route";
+import { GET as getCall } from "./calls/[id]/route";
+import { GET as listCalls } from "./calls/route";
 import { POST as simulate } from "./calls/simulate/route";
 import { POST as webCall } from "./calls/web/route";
 import { DELETE as removeDoNotCall, GET as listDoNotCall, POST as addDoNotCall } from "./do-not-call/route";
@@ -681,6 +683,39 @@ describe("phone numbers", () => {
     const noTrunk = await call(createNumber, { method: "POST", cookie: owner, body: { number: "(31) 3222-1101" } });
     expect(noTrunk.code).toBe("validation_error");
   });
+
+  it("de onde vem a ligação (issue 801): o número tem nome opcional, sem espaço nas pontas, até 60 caracteres, e em branco apaga", async () => {
+    const trunk = ((await call(createTrunk, { method: "POST", cookie: owner, body: { name: "Origem", host: "203.0.113.64", authMode: "ip" } })).data as { id: string }).id;
+    const created = await call(createNumber, { method: "POST", cookie: owner, body: { trunkId: trunk, number: "(31) 3778-0001", sourceLabel: "  Perfil do Google " } });
+    const id = (created.data as { id: string }).id;
+    expect(created.data).toMatchObject({ sourceLabel: "Perfil do Google" });
+    expect((await call(createNumber, { method: "POST", cookie: owner, body: { trunkId: trunk, number: "(31) 3778-0002" } })).data).toMatchObject({ sourceLabel: null });
+
+    // Mexer em outra coisa do número não tira o nome.
+    const agent = await newAgent("Origem");
+    expect((await call(patchNumber, { method: "PATCH", cookie: owner, params: { id }, body: { agentId: agent } })).data).toMatchObject({ sourceLabel: "Perfil do Google" });
+    expect((await call(patchNumber, { method: "PATCH", cookie: owner, params: { id }, body: { sourceLabel: "Site" } })).data).toMatchObject({ sourceLabel: "Site" });
+    const tooLong = await call(patchNumber, { method: "PATCH", cookie: owner, params: { id }, body: { sourceLabel: "x".repeat(61) } });
+    expect(tooLong.code).toBe("validation_error");
+    const listed = (await call(listNumbers, { cookie: owner })).data as Array<{ id: string; sourceLabel: string | null }>;
+    expect(listed.find((entry) => entry.id === id)?.sourceLabel).toBe("Site");
+
+    expect((await call(patchNumber, { method: "PATCH", cookie: owner, params: { id }, body: { sourceLabel: "   " } })).data).toMatchObject({ sourceLabel: null });
+    expect(await stored("select source_label from phone_numbers where id = $1", [id])).toEqual({ source_label: null });
+
+    const refused = await call(patchNumber, { method: "PATCH", cookie: operator.cookie, params: { id }, body: { sourceLabel: "Anúncio" } });
+    expect(refused.status).toBe(403);
+  });
+
+  it("a lista e o detalhe da ligação trazem a origem gravada nela", async () => {
+    const named = await createCall(panel.app, org, NOW);
+    await withSystem(panel.app, (q) => q.exec("update calls set source_label = 'Anúncio' where id = $1", [named]));
+    const unnamed = await createCall(panel.app, org, NOW);
+    const listed = (await call(listCalls, { cookie: owner })).data as Array<{ id: string; sourceLabel: string | null }>;
+    expect(listed.find((row) => row.id === named)?.sourceLabel).toBe("Anúncio");
+    expect(listed.find((row) => row.id === unnamed)?.sourceLabel).toBeNull();
+    expect((await call(getCall, { cookie: owner, params: { id: named } })).data).toMatchObject({ sourceLabel: "Anúncio" });
+  });
 });
 
 describe("removing and correcting lines and numbers", () => {
@@ -827,10 +862,12 @@ describe("removing and correcting lines and numbers", () => {
     const id = (created.data as { id: string }).id;
     // O que o processo de voz teria gravado das ligações recebidas pela linha.
     const CALLS_SEEN = { "203.0.113.7": { at: "2026-11-29T12:00:00.000Z", calls: 41 } };
+    // E das que o filtro da linha recusou (DESA-544, fatia 2a): zeram juntas.
+    const CALLS_REFUSED = { "198.51.100.66": { at: "2026-11-30T03:00:00.000Z", calls: 2 } };
     const columns = () =>
       withOrg(panel.app, org, (q) =>
-        q.one<{ inbound_from_name: string[]; seen: object; inbound_allowed: string[]; resolved: boolean; calls_seen: object; inbound_warning: string | null }>(
-          "select inbound_from_name, inbound_from_name_seen as seen, inbound_allowed, inbound_resolved_at is not null as resolved, inbound_seen as calls_seen, inbound_warning from trunks where id = $1",
+        q.one<{ inbound_from_name: string[]; seen: object; inbound_allowed: string[]; resolved: boolean; calls_seen: object; calls_refused: object; inbound_warning: string | null }>(
+          "select inbound_from_name, inbound_from_name_seen as seen, inbound_allowed, inbound_resolved_at is not null as resolved, inbound_seen as calls_seen, inbound_refused as calls_refused, inbound_warning from trunks where id = $1",
           [id],
         ),
       );
@@ -839,11 +876,11 @@ describe("removing and correcting lines and numbers", () => {
     // O que o processo de voz teria gravado depois de resolver o nome.
     const resolved = async (): Promise<void> => {
       await withOrg(panel.app, org, (q) =>
-        q.exec("update trunks set inbound_from_name = '{203.0.113.7}', inbound_from_name_seen = '{\"203.0.113.7\": \"2026-11-16T12:00:00.000Z\"}', inbound_allowed = '{203.0.113.7,198.51.100.1}', inbound_resolved_at = now(), inbound_seen = $2::jsonb, inbound_warning = $3 where id = $1", [id, JSON.stringify(CALLS_SEEN), WARNING]),
+        q.exec("update trunks set inbound_from_name = '{203.0.113.7}', inbound_from_name_seen = '{\"203.0.113.7\": \"2026-11-16T12:00:00.000Z\"}', inbound_allowed = '{203.0.113.7,198.51.100.1}', inbound_resolved_at = now(), inbound_seen = $2::jsonb, inbound_refused = $4::jsonb, inbound_warning = $3 where id = $1", [id, JSON.stringify(CALLS_SEEN), WARNING, JSON.stringify(CALLS_REFUSED)]),
       );
     };
-    const kept = { inbound_from_name: ["203.0.113.7"], seen: { "203.0.113.7": "2026-11-16T12:00:00.000Z" }, inbound_allowed: ["203.0.113.7", "198.51.100.1"], resolved: true, calls_seen: CALLS_SEEN, inbound_warning: WARNING };
-    const zeroed = { inbound_from_name: [], seen: {}, inbound_allowed: [], resolved: false, calls_seen: {}, inbound_warning: null };
+    const kept = { inbound_from_name: ["203.0.113.7"], seen: { "203.0.113.7": "2026-11-16T12:00:00.000Z" }, inbound_allowed: ["203.0.113.7", "198.51.100.1"], resolved: true, calls_seen: CALLS_SEEN, calls_refused: CALLS_REFUSED, inbound_warning: WARNING };
+    const zeroed = { inbound_from_name: [], seen: {}, inbound_allowed: [], resolved: false, calls_seen: {}, calls_refused: {}, inbound_warning: null };
     await resolved();
     const patch = (body: object) => call(patchTrunk, { method: "PATCH", cookie: owner, params: { id }, body });
 
@@ -858,13 +895,13 @@ describe("removing and correcting lines and numbers", () => {
     for (const [enabled, status] of [[false, 409], [true, 200]] as const) {
       const switched = await call(switchTrunkFilter, { method: "PATCH", cookie: owner, params: { id }, body: { enabled } });
       expect(switched.status).toBe(status);
-      if (enabled) expect(switched.data).toMatchObject({ inboundSeen: CALLS_SEEN });
+      if (enabled) expect(switched.data).toMatchObject({ inboundSeen: CALLS_SEEN, inboundRefused: CALLS_REFUSED });
       expect(await columns()).toEqual(kept);
     }
 
     const moved = await patch({ host: "sip.outra.example.test", password: "senha-longa" });
     expect(moved.status).toBe(200);
-    expect(moved.data).toMatchObject({ inboundAllowed: [], inboundResolvedAt: null, inboundSeen: {}, inboundWarning: null });
+    expect(moved.data).toMatchObject({ inboundAllowed: [], inboundResolvedAt: null, inboundSeen: {}, inboundRefused: {}, inboundWarning: null });
     expect(await columns()).toEqual(zeroed);
 
     await resolved();

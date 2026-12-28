@@ -11,6 +11,7 @@ const common: CommonDictionary = {
     costs: "Costs",
     team: "Team",
     settings: "Settings",
+    playground: "Playground",
   },
   navGroups: {
     attend: "Service",
@@ -29,6 +30,7 @@ const common: CommonDictionary = {
     signOut: "Sign out",
     retry: "Try again",
   },
+  copyManual: "Could not copy. The value is selected in the field: copy it by hand.",
   shell: {
     mainNav: "Main navigation",
     language: "Language",
@@ -211,6 +213,28 @@ const common: CommonDictionary = {
     transcription_too_long: "The recording is longer than the provider accepts in one request. Nothing was sent or charged.",
     transcription_no_speech: "No speech was found in the recording. Nothing was added to the timeline.",
     transcription_failed: "The provider did not transcribe the recording. What it charged is in the call cost. Try again shortly; if it persists, test the key in Settings → Artificial intelligence.",
+  },
+
+  /** The time zone field (installation defaults and outbound call limits). */
+  timezone: {
+    choose: "Choose the time zone",
+    search: "Search time zone",
+    searchPlaceholder: "Search city, region or GMT-3",
+    noMatch: "No time zone matches \"{query}\".",
+    useMine: "Use this computer's time zone",
+    noDefault: "No default (America/Sao_Paulo)",
+    regions: {
+      America: "America",
+      Europe: "Europe",
+      Africa: "Africa",
+      Asia: "Asia",
+      Australia: "Australia",
+      Pacific: "Pacific",
+      Atlantic: "Atlantic",
+      Indian: "Indian Ocean",
+      Antarctica: "Antarctica",
+      Arctic: "Arctic",
+    },
   },
 };
 

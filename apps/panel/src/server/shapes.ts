@@ -27,6 +27,17 @@ export const phone = z.string().transform((value, ctx) => {
   }
   return e164;
 });
+/**
+ * De onde vem a ligação de um número (issue 801): "Perfil do Google", "Site". Até 60 caracteres, sem
+ * espaço nas pontas; em branco vira `null`, que apaga o nome.
+ */
+export const sourceLabel = z
+  .string()
+  .trim()
+  .max(60)
+  .refine((text) => !text.includes("\u0000"), "The source name has a character that is not allowed.")
+  .nullable()
+  .transform((text) => (text ? text : null));
 /** Nomes e termos que o agente deve esperar ouvir; a regra é a de `checkVocabulary`, a mesma da tela. */
 const vocabulary = z.array(z.string()).transform((terms, ctx) => {
   const checked = checkVocabulary(terms);
@@ -139,7 +150,7 @@ export const AGENT_DEFAULTS: Omit<AgentValues, "name" | "engine"> = {
 export const TRUNK_COLUMNS = `id, name, host, username, auth_mode as "authMode", caller_id_e164 as "callerId",
   match_extra as "matchExtra", outbound_host as "outboundHost", status,
   inbound_allowed as "inboundAllowed", inbound_resolved_at as "inboundResolvedAt", true as "inboundFilter",
-  inbound_seen as "inboundSeen", inbound_warning as "inboundWarning", last_check_at as "lastCheckAt", last_error as "lastError", json_build_object('configured', secret_enc is not null) as secret`;
+  inbound_seen as "inboundSeen", inbound_refused as "inboundRefused", inbound_warning as "inboundWarning", last_check_at as "lastCheckAt", last_error as "lastError", json_build_object('configured', secret_enc is not null) as secret`;
 
 // Host, usuário e senha acabam dentro da configuração gerada do Asterisk: nada de quebra de linha
 // nem de caractere que abra seção ou comentário ali.
@@ -169,7 +180,7 @@ export const CALL_COLUMNS = `c.id, c.agent_id as "agentId", a.name as "agentName
   c.status, c.end_reason as "endReason", c.engine, c.started_at as "startedAt", c.answered_at as "answeredAt", c.ended_at as "endedAt",
   c.cost_cents as "costCents", c.summary,
   c.outcome, c.outcome_confidence as "outcomeConfidence", c.outcome_evidence as "outcomeEvidence",
-  c.analysis_score as "analysisScore", c.voicemail`;
+  c.analysis_score as "analysisScore", c.voicemail, c.source_label as "sourceLabel"`;
 export const CALL_STATUSES = ["ringing", "in_progress", "transferred", "completed", "failed", "refused"] as const;
 
 /** O dono das pendências de um agente é uma pessoa ativa da equipe (nunca o vínculo de suporte); outra coisa é recusada com motivo. */

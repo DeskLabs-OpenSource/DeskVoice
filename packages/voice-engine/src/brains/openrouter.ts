@@ -80,7 +80,7 @@ const isZeroOrAbsent = (value: unknown): boolean =>
  * o preço por token sozinho ficaria abaixo do cobrado. Preço incompleto mostrado como completo é o mesmo
  * erro do zero inventado, então o modelo fica sem preço.
  */
-const chargesBeyondTokens = (pricing: Record<string, unknown>): boolean =>
+export const chargesBeyondTokens = (pricing: Record<string, unknown>): boolean =>
   Object.entries(pricing).some(([key, value]) => !PRICED_BY_TOKEN.has(key) && !isZeroOrAbsent(value));
 const modelPage = z.object({ data: z.array(z.unknown()) });
 const withId = z.object({ id: z.string() });

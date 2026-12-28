@@ -1,6 +1,6 @@
 "use client";
 
-import { Buildings, Check, Copy, Plus } from "@phosphor-icons/react";
+import { Buildings, Plus } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import en from "../../../i18n/en/installation";
@@ -9,6 +9,8 @@ import { fill } from "../../../i18n/locales";
 import ptBR, { type InstallationDictionary } from "../../../i18n/pt-BR/installation";
 import { useDict, useLocale } from "../../../i18n/provider";
 import { api, useApi } from "../../../ui/api";
+import { CopyField } from "../../../ui/copy-field";
+import { TimezoneField } from "../../../ui/timezone-field";
 import { ActionStatus } from "../../../ui/errors";
 import { formatDateTime, formatMoney } from "../../../ui/format";
 import { Badge, Button, EmptyState, Field, Notice, Panel, Select, Skeleton, TextArea, TextInput } from "../../../ui/kit";
@@ -155,23 +157,14 @@ function OwnerInvite({ organization, t, onClose }: { organization: { id: string;
   const send = useInstallationAction();
   const [draft, setDraft] = useState({ email: "", name: "" });
   const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   return (
     <Panel title={fill(t.inviteTitle, { name: organization.name })} description={t.inviteLead} tone="accent">
       {link ? (
-        <div className="grid gap-3">
-          <Field label={t.linkLabel} hint={t.linkHint}>
-            <TextInput mono readOnly value={link} onFocus={(event) => event.target.select()} />
-          </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button icon={copied ? <Check size={18} weight="bold" aria-hidden /> : <Copy size={18} weight="duotone" aria-hidden />} onClick={() => void navigator.clipboard.writeText(link).then(() => setCopied(true))}>
-              {copied ? t.copied : t.copy}
-            </Button>
-            <Button variant="ghost" onClick={onClose}>
-              {t.close}
-            </Button>
-          </div>
-        </div>
+        <CopyField label={t.linkLabel} hint={t.linkHint} value={link} copy={t.copy} copied={t.copied}>
+          <Button variant="ghost" onClick={onClose}>
+            {t.close}
+          </Button>
+        </CopyField>
       ) : (
         <form
           className="grid gap-3"
@@ -482,9 +475,14 @@ function DefaultOrganizationForm({ defaults, t, onSaved }: { defaults: Organizat
         });
       }}
     >
-      <Field label={t.defaultsTimezone} hint={t.defaultsTimezoneHint}>
-        <TextInput className="max-w-md" mono value={timezone} onChange={(event) => setTimezone(event.target.value)} />
-      </Field>
+      <TimezoneField
+        className="max-w-md"
+        label={t.defaultsTimezone}
+        hint={t.defaultsTimezoneHint}
+        value={timezone}
+        onChange={setTimezone}
+        allowEmpty
+      />
       <Field label={t.defaultsLanguage} hint={t.defaultsLanguageHint}>
         <Select className="max-w-md" value={language} onChange={(event) => setLanguage(event.target.value as OrganizationLanguage | "")}>
           <option value="">{t.defaultsLanguageNone}</option>

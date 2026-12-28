@@ -9,6 +9,7 @@ import {
   inboundLimitOf,
   loadIvrMenu,
   organizationSuspended,
+  outsideBusinessHours,
   recordEvent,
   SPEND_CAP_REACHED,
   spendCapReached,
@@ -22,6 +23,7 @@ import {
   type Clock,
   type Db,
   type OrgQuery,
+  type SpokenLanguage,
 } from "@deskvoice/core";
 import type { AriChannel, AriClient } from "./ari";
 import type { AsteriskCalls } from "./asterisk-transport";
@@ -48,13 +50,15 @@ export interface InboundDeps {
 // O canal chega como `PJSIP/trunk-<uuid do tronco>-<sufixo>`: `trunks.ts` cria o endpoint com esse nome.
 const TRUNK_CHANNEL = /^PJSIP\/trunk-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i;
 
-type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached";
+type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached" | "outside_hours";
 
 /**
  * Os motivos em que a chamada não tem quem atenda e o recado pode entrar. O teto de conversas
- * simultâneas fica de fora: lá há agente, e o problema é quantidade de chamadas.
+ * simultâneas fica de fora: lá há agente, e o problema é quantidade de chamadas. Fora do horário de
+ * atendimento (#824) também entra: a empresa está fechada, e o recado é onde quem liga deixa o que
+ * precisa.
  */
-const VOICEMAIL_REASONS: ReadonlyArray<VoicemailReason> = ["no_agent", "agent_disabled"];
+const VOICEMAIL_REASONS: ReadonlyArray<VoicemailReason> = ["no_agent", "agent_disabled", "outside_hours"];
 const acceptsVoicemail = (refusal: Refusal | null): refusal is VoicemailReason => refusal !== null && (VOICEMAIL_REASONS as readonly string[]).includes(refusal);
 
 // Estourar o teto costuma vir em rajada: um aviso por janela basta. Cada recusa continua no histórico.
@@ -91,6 +95,8 @@ const NOTICE: Record<Refusal, (dialed: string, limit: number) => string> = {
   agent_disabled: (dialed) => `Uma ligação para ${dialed} foi recusada porque o agente desse número está desligado. Ligue o agente ou escolha outro em Linha telefônica.`,
   inbound_limit_reached: (dialed, limit) =>
     `Uma ligação para ${dialed} recebeu sinal de ocupado porque já havia ${limit} ligações recebidas em andamento, o limite definido em Configurações → Ligações. Outras recusas pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
+  outside_hours: (dialed) =>
+    `Uma ligação para ${dialed} foi recusada porque chegou fora do horário de atendimento definido em Configurações → Ligações. Para atender fora do horário, desligue o horário de atendimento ou ligue a caixa postal. Outras recusas pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
 };
 
 /**
@@ -129,10 +135,15 @@ export async function inboundLimitReached(q: OrgQuery, clock: Clock, kind: "conv
 }
 
 /**
- * Já houve aviso de teto atingido nos últimos 10 minutos: estourar o teto costuma vir em rajada. Cada
- * teto conta pelo `end_reason` dele: o aviso de um não cala o do outro.
+ * Já houve aviso de teto atingido (ou de fora do horário, #824) nos últimos 10 minutos: estourar o
+ * teto e a rajada de horas fechadas costumam vir em série. Cada motivo conta pelo `end_reason`
+ * dele: o aviso de um não cala o do outro.
  */
-export async function limitNoticedLately(q: OrgQuery, clock: Clock, reason: "inbound_limit_reached" | typeof SPEND_CAP_REACHED = "inbound_limit_reached"): Promise<boolean> {
+export async function limitNoticedLately(
+  q: OrgQuery,
+  clock: Clock,
+  reason: "inbound_limit_reached" | typeof SPEND_CAP_REACHED | "outside_hours" = "inbound_limit_reached",
+): Promise<boolean> {
   const hit = await q.one(
     `select 1 as hit from notifications n join calls c on c.organization_id = n.organization_id and c.id = n.call_id
       where n.organization_id = $1 and c.end_reason = $3 and n.created_at > $2 limit 1`,
@@ -150,6 +161,11 @@ export async function limitNoticedLately(q: OrgQuery, clock: Clock, reason: "inb
  *
  * Também recusa, com sinal de ocupado e antes de qualquer gasto com o motor de voz, quando a
  * organização já tem no teto as ligações recebidas pela operadora em andamento.
+ *
+ * Horário de atendimento da organização (#824), logo depois do teto de gasto: fora das faixas, a
+ * chamada não vai para o agente nem para o menu — vai para a caixa postal, se ela estiver ligada, ou
+ * é recusada com `outside_hours`. Essa recusa, e só ela, é atendida para tocar a fala de fora do
+ * horário e desligar (#827), pelo caminho da organização suspensa, abaixo.
  *
  * Número em `mode = 'ivr'` (o menu por teclas, #223): depois da organização suspensa e antes do
  * agente e da caixa postal. A chamada nasce `ringing`, sem agente, e conta no teto de ligações
@@ -191,17 +207,27 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
 
   const outcome = await withOrg(db, route.organizationId, async (q) => {
     const number = route.phoneNumberId
-      ? await q.one<{ e164: string; mode: "ai" | "ivr"; ivr_menu_id: string | null }>("select e164, mode, ivr_menu_id from phone_numbers where id = $1", [route.phoneNumberId])
+      ? await q.one<{ e164: string; mode: "ai" | "ivr"; ivr_menu_id: string | null; source_label: string | null }>(
+          "select e164, mode, ivr_menu_id, source_label from phone_numbers where id = $1",
+          [route.phoneNumberId],
+        )
       : null;
-    if (await organizationSuspended(q)) return refuseUnavailable(q, clock, route, from, number?.e164 ?? dialed, exten, "organization_suspended");
+    // De onde vem a ligação (#801): o nome que o número tem agora fica na ligação, para renomear depois
+    // não reescrever o histórico. Sem nome, nulo, como antes.
+    const source = number?.source_label ?? null;
+    if (await organizationSuspended(q)) return refuseUnavailable(q, clock, route, { from, to: number?.e164 ?? dialed, source }, exten, "organization_suspended");
     const cap = await spendCapReached(q, clock.now());
-    if (cap.reached) return refuseUnavailable(q, clock, route, from, number?.e164 ?? dialed, exten, SPEND_CAP_REACHED, cap.capCents);
+    if (cap.reached) return refuseUnavailable(q, clock, route, { from, to: number?.e164 ?? dialed, source }, exten, SPEND_CAP_REACHED, cap.capCents);
+    // Fora do horário de atendimento da organização (#824), a ligação não conversa com a IA nem com o
+    // menu por teclas: vai para a caixa postal, se ela estiver ligada, ou é recusada com
+    // `outside_hours`, abaixo, e ouve a fala de fora do horário (#827).
+    const outsideHours = await outsideBusinessHours(q, clock.now());
     // O menu por teclas atende no lugar do agente: lido aqui, dentro da organização, de uma vez.
-    const menu = number?.mode === "ivr" && number.ivr_menu_id ? await loadIvrMenu(q, number.ivr_menu_id) : null;
+    const menu = !outsideHours && number?.mode === "ivr" && number.ivr_menu_id ? await loadIvrMenu(q, number.ivr_menu_id) : null;
     const ivr: IvrJob | null = menu ? { menu } : null;
-    const agent = !ivr && route.agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [route.agentId]) : null;
+    const agent = !outsideHours && !ivr && route.agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [route.agentId]) : null;
     const to = number?.e164 ?? dialed;
-    let refusal: Refusal | null = ivr ? null : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
+    let refusal: Refusal | null = outsideHours ? "outside_hours" : ivr ? null : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
     let limit = 0;
     // A caixa postal só entra onde não há quem atenda, e só com ela e a gravação da organização
     // ligadas (escolha 5A). Os recados têm o teto próprio: no teto, ocupado, como a conversa.
@@ -231,29 +257,35 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     }
     const answered = refusal === null || voicemail !== null;
     const call = await q.one<{ id: string }>(
-      `insert into calls (organization_id, agent_id, direction, channel, from_e164, to_e164, status, end_reason, started_at, ended_at, voicemail)
-       values ($1, $2, 'inbound', 'phone', $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [route.organizationId, ivr ? null : route.agentId, from, to, answered ? "ringing" : "refused", answered ? null : refusal, clock.now(), answered ? null : clock.now(), voicemail !== null],
+      `insert into calls (organization_id, agent_id, direction, channel, from_e164, to_e164, status, end_reason, started_at, ended_at, voicemail, source_label)
+       values ($1, $2, 'inbound', 'phone', $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+      [route.organizationId, ivr ? null : route.agentId, from, to, answered ? "ringing" : "refused", answered ? null : refusal, clock.now(), answered ? null : clock.now(), voicemail !== null, source],
     );
     if (!call) throw new Error("Inbound call was not created");
     if (refusal && !voicemail) {
       const overLimit = refusal === "inbound_limit_reached";
       await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, dialed: exten, ...(overLimit && { limit }), ...(voicemailOverLimit && { voicemail: true }) }, clock.now());
-      const noticedLately = overLimit && (await limitNoticedLately(q, clock));
+      const echoed: "inbound_limit_reached" | "outside_hours" | null = refusal === "inbound_limit_reached" || refusal === "outside_hours" ? refusal : null;
+      const noticedLately = echoed !== null && (await limitNoticedLately(q, clock, echoed));
       const dialedLabel = to ?? dialedTextOf(exten);
       if (!noticedLately) await panelNotice(q, clock, call.id, voicemailOverLimit ? VOICEMAIL_LIMIT_NOTICE(dialedLabel, limit) : NOTICE[refusal](dialedLabel, limit));
+    }
+    // Fora do horário e sem caixa postal (#827): a chamada já está recusada, e o canal só vai ouvir a fala.
+    if (refusal === "outside_hours" && !voicemail) {
+      const unavailable: UnavailableJob = { language: await outsideHoursLanguage(q, number, route.agentId), notice: "outside_hours" };
+      return { callId: call.id, refusal: null, voicemail: null, ivr: null, unavailable, unavailableReason: refusal };
     }
     return { callId: call.id, refusal, voicemail, ivr: refusal ? null : ivr, unavailable: null, unavailableReason: null };
   });
 
   if (outcome.unavailable) {
-    log("info", "inbound call refused with the unavailable notice", { callId: outcome.callId, reason: outcome.unavailableReason, language: outcome.unavailable.language });
+    log("info", "inbound call refused with a recorded notice", { callId: outcome.callId, reason: outcome.unavailableReason, language: outcome.unavailable.language });
     deps.calls.expect({ callId: outcome.callId, channelId: channel.id, organizationId: route.organizationId, agentId: null, trunkId: route.trunkId, unavailable: outcome.unavailable });
     try {
       await ari.setVariable(channel.id, "AUDIOSOCKET_UUID", outcome.callId);
       await ari.continueDialplan(channel.id, "deskvoice-audio", "s");
     } catch (error) {
-      log("error", "could not send the inbound channel to play the unavailable notice", { callId: outcome.callId, error: messageOf(error) });
+      log("error", "could not send the inbound channel to play the recorded notice", { callId: outcome.callId, reason: outcome.unavailableReason, error: messageOf(error) });
       await ari.hangup(channel.id);
     }
     return;
@@ -288,6 +320,20 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
   }
 }
 
+/**
+ * O idioma da fala de fora do horário (#827): o do menu por teclas, se é ele que atende o número;
+ * senão, o do agente do número, ligado ou não; sem nenhum dos dois, o padrão.
+ */
+async function outsideHoursLanguage(q: OrgQuery, number: { mode: "ai" | "ivr"; ivr_menu_id: string | null } | null, agentId: string | null): Promise<SpokenLanguage> {
+  const menuId = number?.mode === "ivr" ? number.ivr_menu_id : null;
+  const spoken = menuId
+    ? await q.one<{ language: string | null }>("select language from ivr_menus where id = $1", [menuId])
+    : agentId
+      ? await q.one<{ language: string | null }>("select language from agents where id = $1", [agentId])
+      : null;
+  return spokenLanguageOf(spoken?.language);
+}
+
 type UnavailableReason = "organization_suspended" | typeof SPEND_CAP_REACHED;
 
 /**
@@ -302,17 +348,16 @@ async function refuseUnavailable(
   q: OrgQuery,
   clock: Clock,
   route: { organizationId: string; agentId: string | null },
-  from: string | null,
-  to: string | null,
+  { from, to, source }: { from: string | null; to: string | null; source: string | null },
   exten: string,
   reason: UnavailableReason,
   capCents?: number,
 ): Promise<{ callId: string; refusal: null; voicemail: null; ivr: null; unavailable: UnavailableJob; unavailableReason: UnavailableReason }> {
   const agent = route.agentId ? await q.one<{ language: string | null }>("select language from agents where id = $1", [route.agentId]) : null;
   const call = await q.one<{ id: string }>(
-    `insert into calls (organization_id, agent_id, direction, channel, from_e164, to_e164, status, end_reason, started_at, ended_at)
-     values ($1, $2, 'inbound', 'phone', $3, $4, 'refused', $6, $5, $5) returning id`,
-    [route.organizationId, route.agentId, from, to, clock.now(), reason],
+    `insert into calls (organization_id, agent_id, direction, channel, from_e164, to_e164, status, end_reason, started_at, ended_at, source_label)
+     values ($1, $2, 'inbound', 'phone', $3, $4, 'refused', $6, $5, $5, $7) returning id`,
+    [route.organizationId, route.agentId, from, to, clock.now(), reason, source],
   );
   if (!call) throw new Error("Inbound call was not created");
   await recordEvent(q, call.id, "call_refused", { reason, from, to, dialed: exten, ...(capCents !== undefined && { capCents }) }, clock.now());

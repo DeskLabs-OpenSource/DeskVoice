@@ -5,7 +5,7 @@ const timeline = {
   /** O selo do detalhe da chamada: a última temperatura lida a tempo pelo analista. */
   temperatureBadge: "Temperatura {score} de 5",
   temperatureBadgeHint: "A última temperatura que o analista leu nesta ligação, de 1 (fria: quer encerrar ou não tem interesse) a 5 (quente: quer seguir adiante).",
-  facts: { agent: "Agente", engine: "Motor de voz", duration: "Duração", cost: "Custo estimado", ceiling: "teto de {value}", byAgent: "Por agente:", deletedAgent: "Agente apagado", byPiece: "Por peça:", started: "Início", direction: "Sentido" },
+  facts: { agent: "Agente", engine: "Motor de voz", duration: "Duração", cost: "Custo estimado", ceiling: "teto de {value}", byAgent: "Por agente:", deletedAgent: "Agente apagado", byPiece: "Por peça:", started: "Início", direction: "Sentido", source: "Origem" },
   direction: { inbound: "Recebida", outbound: "Feita pelo agente" },
   callBackOf: "Retorno da ligação de {time}",
   callBackOfUnknown: "Retorno de uma ligação que caiu",
@@ -119,6 +119,7 @@ const timeline = {
   } as Record<string, string>,
   events: {
     call_started: "A ligação chegou",
+    call_started_source: "Origem: {source}",
     call_started_whatsapp: "A ligação chegou pelo WhatsApp",
     call_started_web: "A chamada pelo navegador começou",
     call_started_simulated: "A chamada simulada começou",
@@ -372,6 +373,7 @@ const timeline = {
     },
     transcript_discarded: "A transcrição de um trecho só repetia o vocabulário do agente ({words} palavras) e foi descartada: não era fala de quem ligou.",
     caller_audio_missing: "A ligação ficou {seconds} s conectada pelo WhatsApp e nenhum som de quem ligou chegou. Pode ser só quem ligou que ficou calado esse tempo todo.",
+    media_not_connected: "A ligação foi atendida pelo WhatsApp, mas o áudio nunca chegou a conectar: nem quem ligou nem o agente se ouviram. Se quem ligou desligou logo depois de atender, é só isso.",
     memory_loaded: "O agente recebeu a memória do número: {notes} notas e {followUps} pendências, {chars} caracteres.",
     drop_follow_up: {
       engine_failed: "A ligação caiu porque o sistema falhou.",
@@ -504,6 +506,7 @@ const timeline = {
     process_restarted: "O processo de voz reiniciou no meio da chamada.",
     no_agent: "Nenhum agente atende este número.",
     agent_disabled: "O agente deste número está desligado.",
+    outside_hours: "A ligação chegou fora do horário de atendimento da organização, definido em Configurações → Ligações.",
     voicemail: "A ligação foi atendida pela caixa postal.",
     voicemail_failed: "A ligação foi atendida pela caixa postal, mas o recado não pôde ser gravado.",
     inbound_limit_reached: "O limite de ligações recebidas ao mesmo tempo foi atingido. Quem ligou recebeu sinal de ocupado. O limite se ajusta em Configurações → Ligações.",

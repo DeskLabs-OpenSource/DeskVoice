@@ -1,7 +1,7 @@
 // A ligação recebida pelo WhatsApp, de ponta a ponta no processo de voz: um WaCalls falso (HTTP, SSE
 // e um par WebRTC de verdade no papel do dele, com o canal `pcm` a 16 kHz), o motor nas mãos do
 // teste e o banco real.
-import { encryptSecret, INBOUND_LIMIT_SETTING, whatsappCallsWanted, withSystem } from "@deskvoice/core";
+import { BUSINESS_HOURS_ENABLED_SETTING, BUSINESS_HOURS_SCHEDULE_SETTING, encryptSecret, INBOUND_LIMIT_SETTING, whatsappCallsWanted, withSystem } from "@deskvoice/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { notificationsOf, putSetting } from "../../../packages/tools/test/helpers";
@@ -307,6 +307,42 @@ describe("ligação pelo WhatsApp: quando o agente não atende, ela segue tocand
     await refusedBy(organizationId, second);
     expect(callPaths(first)).toEqual(["POST webrtc", "POST accept"]);
   });
+
+  // Horário de atendimento (#824, #829). O relógio de fábrica dos testes é sexta, 09:00 em São Paulo.
+  const businessHoursOn = async (organizationId: string, open: string, close: string): Promise<void> => {
+    await putSetting(app, organizationId, BUSINESS_HOURS_ENABLED_SETTING, true, false);
+    await putSetting(app, organizationId, BUSINESS_HOURS_SCHEDULE_SETTING, { periods: [{ weekdays: [1, 2, 3, 4, 5], open, close }] }, false);
+  };
+
+  it("fora do horário: o agente não atende, ela segue tocando, com o motivo próprio, o evento e um aviso por janela de 10 minutos", async () => {
+    const { organizationId, ring } = await connected("wa-hours-closed");
+    await businessHoursOn(organizationId, "10:00", "18:00");
+    const { refused, events, notices } = await refusedBy(organizationId, ring());
+    expect(refused).toMatchObject({ end_reason: "outside_hours", from_e164: CALLER, to_e164: NUMBER });
+    expect(events).toEqual([{ kind: "call_refused", payload: { reason: "outside_hours", from: CALLER, to: NUMBER, channel: "whatsapp" } }]);
+    expect(notices).toMatchObject([{ channel: "panel", call_id: refused?.id }]);
+    expect(notices[0]?.body).toBe(
+      `Uma ligação pelo WhatsApp de ${CALLER} para ${NUMBER} não foi atendida pelo agente porque chegou fora do horário de atendimento definido em Configurações → Ligações. Ela continuou tocando no celular. Para atender fora do horário, desligue o horário de atendimento. Outras pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
+    );
+
+    // A segunda, na mesma janela de 10 minutos, também é recusada, mas não gera outro aviso.
+    const second = ring();
+    await waitFor(async () => (await callsOf(app, organizationId)).filter((row) => row.end_reason === "outside_hours").length === 2, "the second refusal");
+    expect(callPaths(second)).toEqual([]);
+    expect(await notificationsOf(app, organizationId)).toHaveLength(1);
+    expect(engine.configs).toHaveLength(0);
+  });
+
+  it("dentro do horário: o agente atende como sempre", async () => {
+    const { organizationId, ring } = await connected("wa-hours-open");
+    await businessHoursOn(organizationId, "09:00", "10:00");
+    const call = ring();
+    const callId = await answeredCall(organizationId);
+    expect(callPaths(call)).toEqual(["POST webrtc", "POST accept"]);
+    expect(await callOf(app, callId)).toMatchObject({ status: "in_progress", end_reason: null });
+    expect(engine.configs).toHaveLength(1);
+    wacalls.connectMedia(call);
+  });
 });
 
 describe("ligação pelo WhatsApp: organização suspensa", { timeout: 60_000 }, () => {
@@ -372,6 +408,10 @@ describe("ligação pelo WhatsApp: terminou sem nenhum som de quem ligou", { tim
     await waitFor(() => engine.audioBytes - before >= frames.reduce((sum, frame) => sum + frame.length / 2, 0), "the caller frames");
   };
   const missing = async (callId: string) => (await eventsOf(app, callId)).filter((event) => event.kind === "caller_audio_missing");
+  const notConnected = async (callId: string) => (await eventsOf(app, callId)).filter((event) => event.kind === "media_not_connected");
+  /** Os dois eventos do som de quem ligou, juntos: são exclusivos. */
+  const audioEvents = async (callId: string) =>
+    (await eventsOf(app, callId)).filter((event) => event.kind === "caller_audio_missing" || event.kind === "media_not_connected");
 
   it("nada chegou por mais de 10 s: grava o evento, mesmo com a conversa recebendo silêncio inventado o tempo todo", async () => {
     const { callId } = await talked("wa-audio-nothing", 12_000);
@@ -402,15 +442,17 @@ describe("ligação pelo WhatsApp: terminou sem nenhum som de quem ligou", { tim
     expect(await missing(callId)).toEqual([]);
   });
 
-  it("o connected nunca veio: sem evento, por mais tempo que a ligação dure", async () => {
+  // DESA-666 (#761): sem o `connected`, a ligação ficava igual à ligação com som, e apagava o aviso da Saúde.
+  it("o connected nunca veio: grava media_not_connected, e nunca caller_audio_missing", async () => {
     const { organizationId, ring } = await connected("wa-audio-never-connected");
     const call = ring();
     const callId = await answeredCall(organizationId);
-    time.advance(30_000);
+    time.advance(25_000);
     wacalls.hangUp(call);
     await waitFor(async () => (await callOf(app, callId)).status === "completed", "the call to close");
-    await settled(callId);
-    expect(await missing(callId)).toEqual([]);
+    expect(await waitFor(async () => ((await notConnected(callId)).length > 0 ? audioEvents(callId) : null), "the event")).toEqual([
+      { kind: "media_not_connected", payload: { channel: "whatsapp", messages: 0, samples: 0 } },
+    ]);
   });
 
   it("a fala de indisponível, sem som de quem ligou por mais de 10 s: sem evento (ela não espera ouvir ninguém)", async () => {
@@ -427,7 +469,7 @@ describe("ligação pelo WhatsApp: terminou sem nenhum som de quem ligou", { tim
     time.advance(12_000);
     await pump(() => call.status === "ended", "the DELETE after the notice");
     await settled(refused?.id ?? "");
-    expect(await missing(refused?.id ?? "")).toEqual([]);
+    expect(await audioEvents(refused?.id ?? "")).toEqual([]);
   });
 });
 

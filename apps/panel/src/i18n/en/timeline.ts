@@ -6,7 +6,7 @@ const timeline: TimelineDictionary = {
   liveHint: "The timeline updates by itself while the call happens.",
   temperatureBadge: "Temperature {score} of 5",
   temperatureBadgeHint: "The last temperature the analyst read in this call, from 1 (cold: wants to end or has no interest) to 5 (warm: wants to move forward).",
-  facts: { agent: "Agent", engine: "Voice engine", duration: "Duration", cost: "Estimated cost", ceiling: "ceiling of {value}", byAgent: "By agent:", deletedAgent: "Deleted agent", byPiece: "By piece:", started: "Started", direction: "Direction" },
+  facts: { agent: "Agent", engine: "Voice engine", duration: "Duration", cost: "Estimated cost", ceiling: "ceiling of {value}", byAgent: "By agent:", deletedAgent: "Deleted agent", byPiece: "By piece:", started: "Started", direction: "Direction", source: "Source" },
   direction: { inbound: "Received", outbound: "Placed by the agent" },
   callBackOf: "Call-back of the call from {time}",
   callBackOfUnknown: "Call-back of a call that dropped",
@@ -117,6 +117,7 @@ const timeline: TimelineDictionary = {
   },
   events: {
     call_started: "The call came in",
+    call_started_source: "Source: {source}",
     call_started_whatsapp: "The call came in through WhatsApp",
     call_started_web: "The browser call started",
     call_started_simulated: "The simulated call started",
@@ -366,6 +367,7 @@ const timeline: TimelineDictionary = {
     },
     transcript_discarded: "A transcript only repeated the agent's vocabulary ({words} words) and was discarded: it was not the caller speaking.",
     caller_audio_missing: "The call stayed connected over WhatsApp for {seconds} s and no sound from the caller arrived. It may just be that the caller stayed silent the whole time.",
+    media_not_connected: "The call was answered over WhatsApp, but the audio never connected: neither the caller nor the agent could hear each other. If the caller hung up right after it was answered, that is all it was.",
     memory_loaded: "The agent received the caller's memory: {notes} notes and {followUps} follow-ups, {chars} characters.",
     drop_follow_up: {
       engine_failed: "The call dropped because the system failed.",
@@ -496,6 +498,7 @@ const timeline: TimelineDictionary = {
     process_restarted: "The voice process restarted in the middle of the call.",
     no_agent: "No agent answers this number.",
     agent_disabled: "The agent of this number is turned off.",
+    outside_hours: "The call came in outside the organization's business hours, set in Settings → Calls.",
     voicemail: "The call was answered by voicemail.",
     voicemail_failed: "The call was answered by voicemail, but the message could not be recorded.",
     inbound_limit_reached: "The limit of simultaneous incoming calls was reached. The caller got a busy signal. The limit is adjusted in Settings → Calls.",

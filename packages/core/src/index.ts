@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./accounts";
+export * from "./business-hours";
 export * from "./agent-tests";
 export * from "./analysis";
 export * from "./agent-analysis-brain";
@@ -47,3 +48,4 @@ export * from "./vocabulary";
 export * from "./voicemail";
 export * from "./with-org";
 export * from "./support-access";
+export * from "./playground";

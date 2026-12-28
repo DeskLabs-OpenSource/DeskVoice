@@ -6,14 +6,16 @@ import type { ToolDeps } from "../deps";
 export function createAgendaRemarcar(deps: ToolDeps = {}) {
   return defineTool({
     name: "agenda_remarcar",
+    effect: "outside",
     available: deps.agenda !== undefined,
+    needsAgenda: true,
     description:
-      "Troca o horário de um compromisso que já existe na agenda, depois que a pessoa confirmou o novo dia e a nova hora em voz alta. Use só com o identificador do agendamento que agenda_marcar devolveu ou que o operador informou. Chame só depois de ler o novo dia e a nova hora e ouvir o sim dela: sem `confirmed: true` nada é alterado. NÃO use para marcar um compromisso novo (use agenda_marcar) nem para desmarcar. NÃO remarque para um horário que já passou.",
+      "Troca o horário de um compromisso que já existe na agenda, depois que a pessoa confirmou o novo dia e a nova hora em voz alta. Use só com o identificador do agendamento que agenda_marcar ou agenda_compromissos devolveu, ou que o operador informou. Chame só depois de ler o novo dia e a nova hora e ouvir o sim dela: sem `confirmed: true` nada é alterado. NÃO use para marcar um compromisso novo (use agenda_marcar) nem para desmarcar. NÃO remarque para um horário que já passou.",
     inputSchema: z.object({
       appointment_id: z
         .string()
         .min(1)
-        .describe("O identificador do compromisso que vai ser remarcado, como veio de agenda_marcar ou das instruções do agente."),
+        .describe("O identificador do compromisso que vai ser remarcado, como veio de agenda_marcar, de agenda_compromissos ou das instruções do agente."),
       starts_at: z.iso
         .datetime({ offset: true })
         .describe("O novo horário, em ISO 8601 com fuso, exatamente como veio de agenda_horarios_livres."),
@@ -32,7 +34,7 @@ export function createAgendaRemarcar(deps: ToolDeps = {}) {
         };
       }
 
-      const client = deps.agenda;
+      const client = ctx.agenda ?? deps.agenda;
       if (!client) return { ok: false, noEffect: true, message: agendaNotWired("o horário não foi remarcado") };
 
       if (new Date(input.starts_at).getTime() <= ctx.clock.now().getTime()) {

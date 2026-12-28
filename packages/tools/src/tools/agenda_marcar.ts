@@ -1,28 +1,15 @@
-import { toE164 } from "@deskvoice/core";
 import { z } from "zod";
 import { agendaFailure, agendaNoCallerNumber, agendaNotWired, agendaWaitLine } from "../agenda-speech";
+import { callerOf } from "../agenda-caller";
 import { defineTool } from "../define-tool";
 import type { ToolDeps } from "../deps";
-import type { ToolContext } from "../types";
-
-/**
- * Quem será atendido: o número do registro da ligação (quem ligou, na recebida; quem foi chamado, na
- * feita), em E.164. Nunca um argumento do modelo. O que não se normaliza (número oculto, o `@lid` da
- * ligação pelo WhatsApp) volta `null`.
- */
-async function callerOf(ctx: ToolContext): Promise<string | null> {
-  const call = await ctx.q.one<{ direction: "inbound" | "outbound"; from_e164: string | null; to_e164: string | null }>(
-    "select direction, from_e164, to_e164 from calls where id = $1",
-    [ctx.callId],
-  );
-  const raw = call === null ? null : call.direction === "inbound" ? call.from_e164 : call.to_e164;
-  return raw === null ? null : toE164(raw);
-}
 
 export function createAgendaMarcar(deps: ToolDeps = {}) {
   return defineTool({
     name: "agenda_marcar",
+    effect: "outside",
     available: deps.agenda !== undefined,
+    needsAgenda: true,
     description:
       "Marca um horário na agenda, depois que a pessoa confirmou o dia e a hora em voz alta. Chame só depois de ler o dia e a hora e ouvir o sim dela: sem `confirmed: true` nada é gravado. Use o horário exato que agenda_horarios_livres devolveu. NÃO use para trocar um horário já marcado (use agenda_remarcar), nem para marcar sem a confirmação da pessoa, nem para um horário que já passou. NÃO chame duas vezes para o mesmo pedido.",
     inputSchema: z.object({
@@ -45,7 +32,7 @@ export function createAgendaMarcar(deps: ToolDeps = {}) {
         };
       }
 
-      const client = deps.agenda;
+      const client = ctx.agenda ?? deps.agenda;
       if (!client) return { ok: false, noEffect: true, message: agendaNotWired("o horário não foi marcado") };
 
       if (new Date(input.starts_at).getTime() <= ctx.clock.now().getTime()) {

@@ -3,6 +3,7 @@ import {
   DEFAULT_SPOKEN_LANGUAGE,
   organizationGone,
   organizationSuspended,
+  outsideBusinessHours,
   recordCallToDeletedOrganization,
   recordEvent,
   SPEND_CAP_REACHED,
@@ -192,7 +193,7 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
   };
 }
 
-type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached";
+type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached" | "outside_hours";
 
 const NOTICE: Record<Refusal, (from: string, to: string, limit: number) => string> = {
   no_agent: (from, to) =>
@@ -201,6 +202,8 @@ const NOTICE: Record<Refusal, (from: string, to: string, limit: number) => strin
     `Uma ligação pelo WhatsApp de ${from} para ${to} não foi atendida pelo agente porque o agente desse número está desligado. Ela continuou tocando no celular. Ligue o agente ou escolha outro em Linha telefônica, no bloco Ligação pelo WhatsApp.`,
   inbound_limit_reached: (from, to, limit) =>
     `Uma ligação pelo WhatsApp de ${from} para ${to} não foi atendida pelo agente porque já havia ${limit} ligações recebidas em andamento, pela operadora e pelo WhatsApp, o limite definido em Configurações. Ela continuou tocando no celular. Outras pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
+  outside_hours: (from, to) =>
+    `Uma ligação pelo WhatsApp de ${from} para ${to} não foi atendida pelo agente porque chegou fora do horário de atendimento definido em Configurações → Ligações. Ela continuou tocando no celular. Para atender fora do horário, desligue o horário de atendimento. Outras pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
 };
 
 /**
@@ -341,10 +344,17 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
    * A ligação atendida pelo agente terminou: se ficou conectada 10 s ou mais sem nenhuma amostra
    * diferente de zero de quem ligou, grava `caller_audio_missing`. Sem isto, o caso de 30/11 (o áudio
    * de quem liga parou de chegar, e a gravação ficou em zero exato) não deixava rastro nenhum.
+   * Se a mídia nunca conectou, grava `media_not_connected` (DESA-666, #761), de qualquer duração:
+   * não houve medição nenhuma. Os dois eventos são exclusivos.
    */
   async function callerAudioMissing(organizationId: string, callId: string, heard: CallerAudio): Promise<void> {
-    if (heard.connectedMs === null || heard.connectedMs < CALLER_AUDIO_MIN_CONNECTED_MS || heard.nonZero > 0) return;
     const { messages, samples } = heard;
+    if (heard.connectedMs === null) {
+      log("warn", "WhatsApp call ended without the media connecting", { callId, messages, samples });
+      await withOrg(db, organizationId, (q) => recordEvent(q, callId, "media_not_connected", { channel: "whatsapp", messages, samples }, clock.now()));
+      return;
+    }
+    if (heard.connectedMs < CALLER_AUDIO_MIN_CONNECTED_MS || heard.nonZero > 0) return;
     const connectedSeconds = Math.round(heard.connectedMs / 1000);
     log("warn", "WhatsApp call ended without any caller audio", { callId, messages, samples, connectedSeconds });
     await withOrg(db, organizationId, (q) => recordEvent(q, callId, "caller_audio_missing", { channel: "whatsapp", messages, samples, connectedSeconds }, clock.now()));
@@ -393,8 +403,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
         const unavailable: UnavailableJob = { language: spokenLanguageOf(spoken?.language) };
         return { callId: call.id, agentId, refusal: null, unavailable, unavailableReason: reason };
       }
-      const agent = agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [agentId]) : null;
-      let refusal: Refusal | null = !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
+      // Fora do horário de atendimento da organização (#824) a ligação não vai para o agente, como
+      // na ligação pela operadora (`inbound.ts`); pelo WhatsApp não há caixa postal: ela segue
+      // tocando no celular, como a ligação sem agente.
+      const outsideHours = await outsideBusinessHours(q, clock.now());
+      const agent = !outsideHours && agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [agentId]) : null;
+      let refusal: Refusal | null = outsideHours ? "outside_hours" : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
       let limit = 0;
       if (!refusal) {
         const checked = await inboundLimitReached(q, clock);
@@ -410,7 +424,8 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
       if (refusal) {
         const overLimit = refusal === "inbound_limit_reached";
         await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, channel: "whatsapp", ...(overLimit && { limit }) }, clock.now());
-        if (!(overLimit && (await limitNoticedLately(q, clock)))) await panelNotice(q, clock, call.id, NOTICE[refusal](from ?? "um número que o WhatsApp não informou", to, limit));
+        const echoed: "inbound_limit_reached" | "outside_hours" | null = refusal === "inbound_limit_reached" || refusal === "outside_hours" ? refusal : null;
+        if (!(echoed !== null && (await limitNoticedLately(q, clock, echoed)))) await panelNotice(q, clock, call.id, NOTICE[refusal](from ?? "um número que o WhatsApp não informou", to, limit));
       }
       return { callId: call.id, agentId, refusal, unavailable: null, unavailableReason: null };
     });
@@ -435,9 +450,13 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
     const { callId, agentId } = outcome;
 
     let transport: WhatsAppTransport;
+    // A perna solta antes de o atendimento terminar (o WaCalls recusou, ou quem ligou desligou antes)
+    // é de ligação não atendida: não grava `media_not_connected` (DESA-666).
+    let answered = false;
     try {
       // Só aqui, no atendimento pelo agente: a fala de indisponível não espera ouvir ninguém.
       transport = await answer(event, entry, callId, (heard) => {
+        if (!answered) return;
         callerAudioMissing(organizationId, callId, heard).catch((error: unknown) => {
           log("error", "could not record that a WhatsApp call had no caller audio", { callId, error: messageOf(error) });
         });
@@ -453,6 +472,7 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
       );
       return false;
     }
+    answered = true;
     const conversation = startCallSession(deps.session, { organizationId, callId, agentId, transport, started: { channel: "whatsapp" } });
     deps.onSession(conversation);
     void conversation.done.finally(() => live.delete(event.id));

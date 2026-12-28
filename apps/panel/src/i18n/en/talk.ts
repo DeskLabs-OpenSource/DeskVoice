@@ -15,6 +15,8 @@ const talk: TalkDictionary = {
     keyMissing: "The key of this engine is missing. Without it the agent does not answer.",
     keyLink: "Add the key",
     simulated: "This agent uses the simulated engine, which follows a script and does not hold a conversation.",
+    pipelineReady: "Pipeline selected. Its pieces will be checked when the call starts.",
+    pipelineUnavailable: "Pipeline is not available yet. Check the agent’s pieces.",
     simulatedLink: "Change the agent's engine",
     micOk: "The browser will ask for access to the microphone when you call.",
     insecure: "This address does not use HTTPS, and the browser only allows the microphone on HTTPS or on localhost. Open the panel at the address that starts with https://.",

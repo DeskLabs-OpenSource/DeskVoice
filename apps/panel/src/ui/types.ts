@@ -29,6 +29,8 @@ export interface Agent {
   instructions: string;
   greeting: string | null;
   engine: string;
+  /** Peças gravadas: quando não nulo, o Pipeline é o motor efetivo. */
+  pipeline?: unknown;
   voiceId: string | null;
   language: string;
   tools: string[];
@@ -111,6 +113,8 @@ export interface Call {
   analysisScore: number | null;
   /** Atendida pela caixa postal (decisão 0018): não há pessoa do time na linha. */
   voicemail: boolean;
+  /** O nome do número discado na hora em que a ligação chegou (issue 801): "Perfil do Google". `null` sem nome. */
+  sourceLabel: string | null;
   costCeilingCents?: number | null;
 }
 
@@ -231,6 +235,11 @@ export interface Trunk {
    * (`status`/`lastError`): as conferências da linha não o apagam.
    */
   inboundWarning: string | null;
+  /**
+   * De onde vieram as ligações que o filtro de entrada da linha recusou, na mesma forma. Só a linha
+   * por registro grava.
+   */
+  inboundRefused?: InboundSeen;
   status: string;
   lastCheckAt: string | null;
   lastError: string | null;
@@ -247,6 +256,8 @@ export interface PhoneNumber {
   /** `ai`: atende o agente. `ivr`: atende o menu por teclas `ivrMenuId`. */
   mode?: "ai" | "ivr";
   ivrMenuId?: string | null;
+  /** De onde vem a ligação deste número (issue 801), como o operador escreveu. */
+  sourceLabel?: string | null;
 }
 
 export interface IvrOption {
@@ -298,6 +309,8 @@ export interface Engine {
   keyCheck: KeyCheck | null;
   priceCheckedOn: string;
   priceSource: string;
+  /** Centavos de dólar por minuto, quando a tabela do motor traz; `null` quando cobra só por token. */
+  centsPerMinute?: number | null;
   /**
    * Só o pipeline (fatia 5b-1): o motor que monta as peças de `agents.pipeline`. Nunca é o motor de um
    * agente: a tela o mostra desligado, e a API recusa gravá-lo em `engine`.

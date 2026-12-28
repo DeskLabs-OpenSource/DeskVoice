@@ -6,7 +6,7 @@ const timeline: TimelineDictionary = {
   liveHint: "La línea de tiempo se actualiza sola mientras ocurre la llamada.",
   temperatureBadge: "Temperatura {score} de 5",
   temperatureBadgeHint: "La última temperatura que el analista leyó en esta llamada, de 1 (fría: quiere terminar o no tiene interés) a 5 (caliente: quiere seguir adelante).",
-  facts: { agent: "Agente", engine: "Motor de voz", duration: "Duración", cost: "Costo estimado", ceiling: "tope de {value}", byAgent: "Por agente:", deletedAgent: "Agente borrado", byPiece: "Por pieza:", started: "Inicio", direction: "Sentido" },
+  facts: { agent: "Agente", engine: "Motor de voz", duration: "Duración", cost: "Costo estimado", ceiling: "tope de {value}", byAgent: "Por agente:", deletedAgent: "Agente borrado", byPiece: "Por pieza:", started: "Inicio", direction: "Sentido", source: "Origen" },
   direction: { inbound: "Recibida", outbound: "Hecha por el agente" },
   callBackOf: "Devolución de la llamada del {time}",
   callBackOfUnknown: "Devolución de una llamada que se cortó",
@@ -117,6 +117,7 @@ const timeline: TimelineDictionary = {
   },
   events: {
     call_started: "Entró la llamada",
+    call_started_source: "Origen: {source}",
     call_started_whatsapp: "Entró la llamada por WhatsApp",
     call_started_web: "Empezó la llamada desde el navegador",
     call_started_simulated: "Empezó la llamada simulada",
@@ -366,6 +367,7 @@ const timeline: TimelineDictionary = {
     },
     transcript_discarded: "Una transcripción solo repetía el vocabulario del agente ({words} palabras) y se descartó: no era quien llamó hablando.",
     caller_audio_missing: "La llamada estuvo {seconds} s conectada por WhatsApp y no llegó ningún sonido de quien llamó. Puede ser solo que quien llamó estuvo callado todo ese tiempo.",
+    media_not_connected: "La llamada fue atendida por WhatsApp, pero el audio nunca llegó a conectar: ni quien llamó ni el agente se oyeron. Si quien llamó colgó justo después de que se atendiera, es solo eso.",
     memory_loaded: "El agente recibió la memoria del número: {notes} notas y {followUps} pendientes, {chars} caracteres.",
     drop_follow_up: {
       engine_failed: "La llamada se cortó porque el sistema falló.",
@@ -496,6 +498,7 @@ const timeline: TimelineDictionary = {
     process_restarted: "El proceso de voz se reinició en medio de la llamada.",
     no_agent: "Ningún agente atiende este número.",
     agent_disabled: "El agente de este número está apagado.",
+    outside_hours: "La llamada llegó fuera del horario de atención de la organización, definido en Configuración → Llamadas.",
     voicemail: "La llamada fue atendida por el buzón de voz.",
     voicemail_failed: "El buzón de voz atendió la llamada, pero el mensaje no se pudo grabar.",
     inbound_limit_reached: "Se alcanzó el límite de llamadas recibidas al mismo tiempo. Quien llamó recibió señal de ocupado. El límite se ajusta en Configuración → Llamadas.",

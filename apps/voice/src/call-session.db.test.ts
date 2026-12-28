@@ -7,7 +7,7 @@ import { encryptSecret, recordingPath, withSystem } from "@deskvoice/core";
 import type { SimulatedScript } from "@deskvoice/voice-engine";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { openTestDbs } from "../../../packages/core/test/helpers";
-import { notificationsOf, putSetting, tasksOf } from "../../../packages/tools/test/helpers";
+import { fakeFetch, fakeLookup, notificationsOf, putSetting, tasksOf } from "../../../packages/tools/test/helpers";
 import { crmSimulado } from "../../../packages/tools/test/agenda";
 import { createAgendaHorariosLivres } from "../../../packages/tools/src/tools/agenda_horarios_livres";
 import { createAgendaMarcar } from "../../../packages/tools/src/tools/agenda_marcar";
@@ -276,6 +276,54 @@ describe("motor sem chave ao atender (Review Focus 2)", { timeout: 120_000 }, ()
     await waitFor(() => wired.toolResults.length === 1, "the tool result");
     expect(wired.toolResults[0]?.result).toMatchObject({ ok: true, data: { timezone: "America/Sao_Paulo" } });
     expect(crm.pedidos.horarios).toHaveLength(1);
+    made.transport.callerHangup();
+    await session.done;
+  });
+
+  it("a agenda da organização (fatia 1b da #330): com o CRM ligado no conector, as marcadas chegam ao motor e falam com o CRM dela", async () => {
+    const agenda = ["agenda_horarios_livres", "agenda_marcar", "agenda_remarcar"];
+    for (const [label, host, token] of [
+      ["agenda-org-a", "crm-a.example.com", "dsk_token_a"],
+      ["agenda-org-b", "crm-b.example.com", "dsk_token_b"],
+    ] as const) {
+      const manual = manualEngine({ keyless: true });
+      const made = await scene(label, { engine: "manual", tools: [...agenda, "notify_human"] }, manual);
+      await putSetting(app, made.organizationId, "whatsapp.connector", {
+        type: "deskcomm",
+        url: "https://crm.example.com/api/v1/whatsapp/send",
+        token: encryptSecret(token, secretKey),
+        crmUrl: `https://${host}`,
+      });
+      // O CRM responde 500: a ferramenta diz que a agenda não respondeu, e o teste lê para onde o pedido foi.
+      const net = fakeFetch(() => new Response("erro", { status: 500 }));
+      made.harness.deps.agendaNet = { fetch: net.fetch, lookup: fakeLookup() };
+      const session = made.start();
+      await waitFor(() => manual.configs.length === 1, "the engine to connect");
+      // As instaladas continuam sem cliente no processo: quem as liga é a organização.
+      expect(made.harness.deps.tools.get("agenda_horarios_livres")?.available).toBe(false);
+      expect(manual.configs[0]?.tools.map((tool) => tool.name)).toEqual([...agenda, "notify_human"]);
+      manual.emit("toolCall", { id: "t1", name: "agenda_horarios_livres", args: { service_type: "Visita" } });
+      await waitFor(() => manual.toolResults.length === 1, "the tool result");
+      expect(manual.toolResults[0]?.result).toMatchObject({ ok: false });
+      expect(net.requests.length).toBeGreaterThan(0);
+      for (const request of net.requests) {
+        expect(new URL(request.url).host).toBe(host);
+        expect(request.headers.authorization).toBe(`Bearer ${token}`);
+      }
+      made.transport.callerHangup();
+      await session.done;
+    }
+  });
+
+  it("a agenda da organização que não abre (conector malformado) não derruba a ligação: ela segue sem agenda", async () => {
+    const agenda = ["agenda_horarios_livres", "agenda_marcar", "agenda_remarcar"];
+    const manual = manualEngine({ keyless: true });
+    const made = await scene("agenda-malformada", { engine: "manual", tools: [...agenda, "notify_human"] }, manual);
+    await putSetting(app, made.organizationId, "whatsapp.connector", { type: "deskcomm", crmUrl: "https://crm.example.com" });
+    const session = made.start();
+    await waitFor(() => manual.configs.length === 1, "the engine to connect");
+    expect(manual.configs[0]?.tools.map((tool) => tool.name)).toEqual(["notify_human"]);
+    expect(made.harness.logs.some((entry) => entry.message === "could not read the CRM agenda; the call goes on without it")).toBe(true);
     made.transport.callerHangup();
     await session.done;
   });
@@ -1852,5 +1900,23 @@ describe("o eco do vocabulário na transcrição de quem ligou (DESA-588), com o
     );
     expect(read.filter((row) => row.kind === "transcript_user")).toEqual([{ kind: "transcript_user", text: "Helena, botox?" }]);
     expect(read.some((row) => row.text?.includes("Clínica Aurélia"))).toBe(false);
+  });
+});
+
+describe("de onde veio a ligação na linha do tempo (#801)", { timeout: 120_000 }, () => {
+  const started = async (label: string, source: string | null) => {
+    const manual = manualEngine({ keyless: true });
+    const made = await scene(label, { engine: "manual" }, manual);
+    if (source !== null) await withSystem(app, (q) => q.exec("update calls set source_label = $2 where id = $1", [made.callId, source]));
+    const session = made.start();
+    await waitFor(async () => (await kindsOf(app, made.callId)).includes("call_answered"), "the call to be answered");
+    made.transport.callerHangup();
+    await session.done;
+    return (await eventsOf(app, made.callId)).find((event) => event.kind === "call_started")?.payload;
+  };
+
+  it("a ligação com o nome do número leva a origem no começo; sem nome, o começo é o de antes", async () => {
+    expect(await started("source-started-named", "Perfil do Google")).toMatchObject({ direction: "inbound", source: "Perfil do Google" });
+    expect(await started("source-started-unnamed", null)).not.toHaveProperty("source");
   });
 });
