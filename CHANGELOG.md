@@ -3,6 +3,12 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.74.0] - 2026-12-28
+
+### Alterado
+
+- **O fuso horário é escolhido de uma lista do mundo inteiro** O campo de fuso horário dos padrões da instalação e dos limites das ligações de saída deixou de ser texto livre: abre uma lista agrupada por região, com busca por cidade, país ou deslocamento (GMT-3), e a escolha é um clique. O valor guardado continua sendo o nome IANA, e quem já tem um fuso salvo o vê pelo nome da cidade. Crédito: @webtecnica.
+
 ## [0.73.3] - 2026-12-27
 
 ### Corrigido
