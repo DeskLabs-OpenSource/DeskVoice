@@ -1,7 +1,7 @@
 // A ligação recebida pelo WhatsApp, de ponta a ponta no processo de voz: um WaCalls falso (HTTP, SSE
 // e um par WebRTC de verdade no papel do dele, com o canal `pcm` a 16 kHz), o motor nas mãos do
 // teste e o banco real.
-import { encryptSecret, INBOUND_LIMIT_SETTING, whatsappCallsWanted, withSystem } from "@deskvoice/core";
+import { BUSINESS_HOURS_ENABLED_SETTING, BUSINESS_HOURS_SCHEDULE_SETTING, encryptSecret, INBOUND_LIMIT_SETTING, whatsappCallsWanted, withSystem } from "@deskvoice/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { notificationsOf, putSetting } from "../../../packages/tools/test/helpers";
@@ -306,6 +306,42 @@ describe("ligação pelo WhatsApp: quando o agente não atende, ela segue tocand
     const second = ring();
     await refusedBy(organizationId, second);
     expect(callPaths(first)).toEqual(["POST webrtc", "POST accept"]);
+  });
+
+  // Horário de atendimento (#824, #829). O relógio de fábrica dos testes é sexta, 09:00 em São Paulo.
+  const businessHoursOn = async (organizationId: string, open: string, close: string): Promise<void> => {
+    await putSetting(app, organizationId, BUSINESS_HOURS_ENABLED_SETTING, true, false);
+    await putSetting(app, organizationId, BUSINESS_HOURS_SCHEDULE_SETTING, { periods: [{ weekdays: [1, 2, 3, 4, 5], open, close }] }, false);
+  };
+
+  it("fora do horário: o agente não atende, ela segue tocando, com o motivo próprio, o evento e um aviso por janela de 10 minutos", async () => {
+    const { organizationId, ring } = await connected("wa-hours-closed");
+    await businessHoursOn(organizationId, "10:00", "18:00");
+    const { refused, events, notices } = await refusedBy(organizationId, ring());
+    expect(refused).toMatchObject({ end_reason: "outside_hours", from_e164: CALLER, to_e164: NUMBER });
+    expect(events).toEqual([{ kind: "call_refused", payload: { reason: "outside_hours", from: CALLER, to: NUMBER, channel: "whatsapp" } }]);
+    expect(notices).toMatchObject([{ channel: "panel", call_id: refused?.id }]);
+    expect(notices[0]?.body).toBe(
+      `Uma ligação pelo WhatsApp de ${CALLER} para ${NUMBER} não foi atendida pelo agente porque chegou fora do horário de atendimento definido em Configurações → Ligações. Ela continuou tocando no celular. Para atender fora do horário, desligue o horário de atendimento. Outras pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
+    );
+
+    // A segunda, na mesma janela de 10 minutos, também é recusada, mas não gera outro aviso.
+    const second = ring();
+    await waitFor(async () => (await callsOf(app, organizationId)).filter((row) => row.end_reason === "outside_hours").length === 2, "the second refusal");
+    expect(callPaths(second)).toEqual([]);
+    expect(await notificationsOf(app, organizationId)).toHaveLength(1);
+    expect(engine.configs).toHaveLength(0);
+  });
+
+  it("dentro do horário: o agente atende como sempre", async () => {
+    const { organizationId, ring } = await connected("wa-hours-open");
+    await businessHoursOn(organizationId, "09:00", "10:00");
+    const call = ring();
+    const callId = await answeredCall(organizationId);
+    expect(callPaths(call)).toEqual(["POST webrtc", "POST accept"]);
+    expect(await callOf(app, callId)).toMatchObject({ status: "in_progress", end_reason: null });
+    expect(engine.configs).toHaveLength(1);
+    wacalls.connectMedia(call);
   });
 });
 

@@ -60,6 +60,8 @@ const line = {
   needLine: "Salve uma linha antes de cadastrar números.",
   number: "Número",
   numberHint: "Em qualquer formato, como (31) 3222-1100.",
+  source: "Origem",
+  sourceHint: "Opcional. Onde este número aparece, como Perfil do Google, Site ou Anúncio. O nome fica marcado nas chamadas que ele recebe.",
   onLine: "Linha",
   answeredBy: "Quem atende",
   nobody: "Ninguém: a chamada é recusada com aviso",

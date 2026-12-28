@@ -15,17 +15,30 @@ import type { CallTransport } from "./transport";
  *
  * A chamada já nasce `refused`, com `end_reason = organization_suspended`, antes de a fala tocar:
  * tocar não muda nada no banco, e quem liga desligar no meio também não.
+ *
+ * O mesmo caminho toca a fala de fora do horário (#827), quando a ligação pela operadora chega fora do
+ * horário de atendimento e não há caixa postal para ela: "Estamos fora do horário de atendimento. Por
+ * favor, ligue mais tarde." (`scripts/fala-de-fora-do-horario/gerar.sh`). Essa chamada nasce `refused`
+ * com `end_reason = outside_hours`.
  */
 const NOTICE_DIR = new URL("../assets/unavailable-notice/", import.meta.url);
+const OUTSIDE_HOURS_DIR = new URL("../assets/outside-hours-notice/", import.meta.url);
 
-/** O que a chamada recusada carrega até o áudio conectar: só o idioma da fala. */
+/** O que a chamada recusada carrega até o áudio conectar: o idioma e qual das falas tocar. */
 export interface UnavailableJob {
   language: SpokenLanguage;
+  /** Qual fala tocar. Ausente, a de indisponível. */
+  notice?: "outside_hours";
 }
 
-/** A fala gravada, no formato em que a linha toca. */
+/** A fala de indisponível gravada, no formato em que a linha toca. */
 export function unavailableNotice(language: SpokenLanguage): Promise<Buffer> {
   return readRecordedSpeech(NOTICE_DIR, "unavailable notice", language);
+}
+
+/** A fala de fora do horário gravada, no mesmo formato. */
+export function outsideHoursNotice(language: SpokenLanguage): Promise<Buffer> {
+  return readRecordedSpeech(OUTSIDE_HOURS_DIR, "outside hours notice", language);
 }
 
 /**
@@ -34,9 +47,9 @@ export function unavailableNotice(language: SpokenLanguage): Promise<Buffer> {
  */
 export async function playUnavailable(transport: CallTransport, job: UnavailableJob & { callId: string }, log: Logger): Promise<void> {
   try {
-    transport.sendAudio(await unavailableNotice(job.language));
+    transport.sendAudio(await (job.notice === "outside_hours" ? outsideHoursNotice(job.language) : unavailableNotice(job.language)));
   } catch (error) {
-    log("error", "could not play the unavailable notice; hanging up", { callId: job.callId, language: job.language, error: messageOf(error) });
+    log("error", "could not play the unavailable notice; hanging up", { callId: job.callId, notice: job.notice ?? "unavailable", language: job.language, error: messageOf(error) });
   }
   try {
     await transport.hangup();

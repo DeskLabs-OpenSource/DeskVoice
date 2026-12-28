@@ -18,6 +18,7 @@ import { useDict, useLocale } from "../../../i18n/provider";
 import { ApiFailure, api, useApi } from "../../../ui/api";
 import { formatDateTime, formatDuration, formatMoney, secondsBetween } from "../../../ui/format";
 import { Badge, Button, EmptyState, Field, Notice, Panel, Select, Skeleton, Switch, TextArea, TextInput } from "../../../ui/kit";
+import { agentEngineId, browserVoiceIssue } from "../../../ui/agent-engine";
 import { useLive, useNow } from "../../../ui/live";
 import { useCanConfigure } from "../../../ui/me";
 import { Timeline } from "../../../ui/timeline";
@@ -404,13 +405,13 @@ export default function PlaygroundPage() {
 
   const enabled = (agents.data ?? []).filter((candidate) => candidate.enabled);
   const agent = enabled.find((candidate) => candidate.id === agentId) ?? enabled[0];
-  const engine = engines.data?.find((candidate) => candidate.id === agent?.engine);
-  const blocked = !agent || !engine || !secure || !engine.requiresKey || !engine.keyConfigured;
+  const engine = engines.data?.find((candidate) => candidate.id === (agent && agentEngineId(agent)));
+  const blocked = !agent || !secure || browserVoiceIssue(agent, engine) !== null;
   const scenario = (scenarios.data ?? []).find((candidate) => candidate.id === scenarioId) ?? null;
   const perMinute = engine?.centsPerMinute != null ? new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 3, maximumFractionDigits: 4 }).format(engine.centsPerMinute / 100) : null;
 
   const start = async (): Promise<void> => {
-    if (!agent) return;
+    if (!agent || blocked) return;
     setPhase("starting");
     setProblem("");
     setMuted(false);

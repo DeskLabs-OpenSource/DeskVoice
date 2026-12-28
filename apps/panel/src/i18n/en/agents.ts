@@ -144,6 +144,7 @@ const agents: AgentsDictionary = {
   tools: "Tools",
   toolsLead: "What this agent can do during the call.",
   toolsEmpty: "No tool available in this installation.",
+  agendaNotTrusted: "\"Find and reschedule appointments by the caller's number\" is off: on an incoming call, this tool does not check the schedule, and the agent asks for the day and time and leaves the request to the team. On a call the agent places, it does check it.",
   webhooksAllowed: "Integrations this agent can call",
   webhooksAllowedLead: "Only the ones checked here. An integration added later is not included on its own: check it here.",
   webhooksAllowedEmpty: "No integration registered.",

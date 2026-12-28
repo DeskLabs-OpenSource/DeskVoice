@@ -12,6 +12,7 @@ import { ReadOnlyNotice, useErrorText } from "../../../ui/errors";
 import { formatPhone } from "../../../ui/format";
 import { Badge, EmptyState, Notice, PageHeader, Skeleton, buttonClass } from "../../../ui/kit";
 import { useCanConfigure } from "../../../ui/me";
+import { agentEngineId } from "../../../ui/agent-engine";
 import type { Agent, Engine } from "../../../ui/types";
 
 export default function AgentsPage() {
@@ -47,7 +48,7 @@ export default function AgentsPage() {
                 <span className="truncate text-muted">{agent.roleLabel}</span>
               </span>
               <span className="hidden min-w-0 text-muted md:grid">
-                <span className="truncate">{engines.data?.find((engine) => engine.id === agent.engine)?.label ?? agent.engine}</span>
+                <span className="truncate">{engines.data?.find((engine) => engine.id === agentEngineId(agent))?.label ?? agentEngineId(agent)}</span>
                 <span className="data truncate">{formatPhone(agent.transferTo)}</span>
               </span>
               <span className="hidden text-muted md:block">{fill(t.toolsCount, { n: agent.tools.length })}</span>

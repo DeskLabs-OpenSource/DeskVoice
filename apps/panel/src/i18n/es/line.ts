@@ -62,6 +62,8 @@ const line: LineDictionary = {
   needLine: "Guarda una línea antes de registrar números.",
   number: "Número",
   numberHint: "En cualquier formato, como (31) 3222-1100.",
+  source: "Origen",
+  sourceHint: "Opcional. Dónde aparece este número, como Perfil de Google, Sitio web o Anuncio. El nombre se muestra en las llamadas que recibe.",
   onLine: "Línea",
   answeredBy: "Quién atiende",
   nobody: "Nadie: la llamada se rechaza con aviso",

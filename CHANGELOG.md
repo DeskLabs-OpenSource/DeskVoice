@@ -3,6 +3,120 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.75.0] - 2026-12-28
+
+### Adicionado
+
+- **O TrustedRouter entra na lista de Cérebros** Em Configurações → Cérebros, quem configura agora pode colar uma chave do TrustedRouter, ver o resultado do teste e a lista de modelos de texto, com o preço que o próprio TrustedRouter publica. O cérebro serve às mesmas funções do OpenRouter: ler a ligação para o desfecho e a análise, e conversar no motor Pipeline. O modelo cujo preço muda com o tamanho do pedido, ou que escolhe outro modelo a cada pedido, aparece como "sem preço conhecido". Nada muda para quem não salvar uma chave dele, e nenhum pedido foi feito ainda com uma chave real. Crédito: @jperla.
+
+## [0.74.0] - 2026-12-28
+
+### Alterado
+
+- **O fuso horário é escolhido de uma lista do mundo inteiro** O campo de fuso horário dos padrões da instalação e dos limites das ligações de saída deixou de ser texto livre: abre uma lista agrupada por região, com busca por cidade, país ou deslocamento (GMT-3), e a escolha é um clique. O valor guardado continua sendo o nome IANA, e quem já tem um fuso salvo o vê pelo nome da cidade. Crédito: @webtecnica.
+
+## [0.73.3] - 2026-12-27
+
+### Corrigido
+
+- **O agente sabe quando a consulta dos compromissos não leu tudo** Com a agenda do DeskcommCRM ligada, o agente lê até 10 compromissos de quem está na linha. Quando
+  todos os lidos estavam desmarcados, realizados ou com falta, e havia outros depois deles, o agente
+  recebia que não havia compromisso marcado e podia oferecer um horário novo. Agora ele fica sabendo
+  que há outros que não foram lidos, pergunta o dia e a hora e anota o pedido para a equipe. Nada a
+  configurar. Crédito: @felipe1fan.
+- **A aba Ferramentas diz quando o agente não consulta os compromissos de quem liga** Com `agenda_compromissos` marcada no agente e a opção "Achar e remarcar os compromissos pelo número
+  de quem liga" desligada, a ferramenta não consulta a agenda na ligação recebida: o agente só anota o
+  pedido para a equipe. Até aqui, a página do agente não dizia isso. Agora uma frase junto da ferramenta
+  diz, com o caminho para a opção. Nada muda na ligação. Crédito: @felipe1fan.
+
+## [0.73.2] - 2026-12-25
+
+### Corrigido
+
+- **Chamadas pelo navegador e a simulação reconhecem o Pipeline do agente** A tela Falar com o agente e o Playground passam a considerar o Pipeline gravado, mesmo se o motor direto anterior era simulado: antes, esse agente aparecia como simulado e não ligava. A lista de agentes mostra o motor efetivo, e o botão Simular uma chamada só usa um agente que é de fato simulado; um agente com Pipeline não é mais escolhido para a simulação. Não há nada a configurar: basta atualizar. Crédito: @tandicell.
+
+## [0.73.1] - 2026-12-23
+
+### Corrigido
+
+- **Atualizamos o Node das imagens e as bibliotecas do painel e da voz** As imagens do painel, da voz e das rotinas passam a usar o Node 22.24.0, e o painel e a voz usam versões mais novas
+  do next (16.5.3) e do ws (8.23.4), que trazem correções de segurança publicadas pelos próprios
+  projetos. O funcionamento das ligações, do painel e das rotinas não muda, e não há nada a configurar:
+  basta atualizar. Crédito: @dependabot.
+
+## [0.73.0] - 2026-12-22
+
+### Alterado
+
+- **Quem liga fora do horário de atendimento ouve que a empresa está fechada** Com o horário de atendimento ligado e a caixa postal desligada, a ligação que chega pela operadora fora
+  das faixas não cai mais em silêncio: quem liga ouve "Estamos fora do horário de atendimento. Por favor,
+  ligue mais tarde.", no idioma do menu ou do agente do número, e a ligação é encerrada. O mesmo vale
+  quando a caixa postal está ligada, mas a gravação das chamadas não. Atenção: essa ligação passa a ser
+  atendida por alguns segundos, e a operadora pode cobrar de quem liga. Não há chave para desligar só a
+  fala. Ela não abre motor de voz e não gera custo de IA, e a chamada continua aparecendo como recusada,
+  com o motivo "fora do horário". A ligação pelo WhatsApp, a caixa postal e quem não usa o horário de
+  atendimento ficam como estão. Crédito: @melgarafael e @webtecnica (#825).
+
+### Corrigido
+
+- **Ligação que cai porque a conta da ElevenLabs ficou sem crédito agora diz isso** Quando os créditos da ElevenLabs acabam, ela não recusa a voz de imediato: aceita a fala e corta a
+  conexão quando chega o texto. Antes, a linha do tempo da chamada mostrava "Voz (elevenlabs): o
+  fornecedor não respondeu a tempo, ou está fora do ar", e não dava para saber que o problema era de
+  saldo. Agora mostra que falta crédito ou que o teto de gasto da conta foi atingido. A ligação continua
+  falhando do mesmo jeito; o que muda é o motivo. Nada a fazer na instalação. Crédito: @melgarafael.
+
+## [0.72.0] - 2026-12-21
+
+### Adicionado
+
+- **Horário de atendimento: fora do expediente a IA não atende** Em Configurações → Ligações agora dá para definir o horário de atendimento da organização: as
+  faixas por dia da semana, no fuso da organização, com ligar/desligar. Fora das faixas, a ligação
+  recebida não vai para o agente nem para o menu por teclas — vai para a caixa postal, se ela
+  estiver ligada, ou é recusada com o motivo "fora do horário". Vale também para a ligação pelo
+  WhatsApp: como ela não tem caixa postal, o agente não atende e a ligação continua tocando no
+  celular. Ligado sem nenhuma faixa salva, o horário não vale e as ligações seguem sendo atendidas a
+  qualquer hora. Vem desligado: nada muda em quem não configurar. Crédito: @webtecnica.
+
+## [0.71.0] - 2026-12-19
+
+### Adicionado
+
+- **A lista de Chamadas filtra pela origem da ligação** Quando alguma ligação da lista veio de um número com nome de origem, o histórico de Chamadas ganha, ao lado do filtro por estado, um seletor de origem: "Todas as origens", onde ele começa, uma origem só (como "Perfil do Google") ou "Sem origem". As opções são os nomes que aparecem nas ligações carregadas, que são as 200 mais recentes, e o filtro vale só sobre elas. Dar nome a um número não basta: o seletor surge com a primeira ligação recebida por ele e some quando nenhuma das 200 tem origem; sem ele, a tela fica como antes. Nada a fazer em instalações existentes. Crédito: @edgariamaguti.
+
+## [0.70.0] - 2026-12-19
+
+### Adicionado
+
+- **Cada número pode ter um nome de origem, e a ligação recebida mostra de onde veio** Em Linha, ao cadastrar ou corrigir um número, dá para dar a ele um nome de origem, como "Perfil do Google", "Site" ou "Anúncio", com até 60 caracteres. A ligação recebida por esse número guarda o nome que ele tinha quando ela chegou, então renomear o número depois não muda o histórico. O nome aparece na lista de Chamadas, no detalhe da ligação e, nas ligações que o agente atende, no começo da linha do tempo. Número sem nome segue como antes, e as ligações antigas, as de saída, as do navegador e as do WhatsApp ficam sem origem. Nada a fazer em instalações existentes. Crédito: @edgariamaguti.
+
+## [0.69.0] - 2026-12-19
+
+### Adicionado
+
+- **O agente confere e marca numa ida só o dia e a hora que a pessoa disse** Nova ferramenta de agenda, `agenda_marcar_pedido`, pela `crm_find_and_book_appointment` do DeskcommCRM. Quando a pessoa já diz o dia e a hora ("quinta às duas da tarde"), o agente lê de volta o que entendeu e, depois do sim, confere e marca numa chamada só, em vez de consultar a lista, ler as opções e marcar em outra volta. Ao telefone isso tira uma espera da conversa. O dia vai como dia civil e a hora como hora local, sem o modelo converter fuso. Se o horário estiver ocupado, nada é gravado e voltam os horários livres do mesmo dia para oferecer. Dia que já passou tem fala própria. O teto por ligação é o mesmo da `agenda_marcar`, contado à parte. Como a `agenda_marcar`, ela marca para o número da ligação mesmo com a opção "Achar e remarcar os compromissos pelo número de quem liga" desligada: só cria o compromisso (e o contato, se o número for novo no CRM) e não lê nada que a pessoa já tenha na agenda. Crédito: @edgariamaguti.
+
+## [0.68.0] - 2026-12-19
+
+### Adicionado
+
+- **O agente acha os compromissos de quem está na linha para remarcar** Nova ferramenta de agenda, `agenda_compromissos`, ao lado das outras três: com a agenda do DeskcommCRM ligada, o agente lê os compromissos marcados ou à espera de confirmação de quem está na linha, do agora em diante, pelo número da ligação. É o que faltava para remarcar quando a pessoa liga outro dia: `agenda_remarcar` pede o identificador do compromisso, e até aqui ele só existia na ligação em que o horário foi marcado. A ferramenta só lê. Número que o CRM não conhece devolve a lista vazia e não cria contato, e o agente não afirma que a pessoa não tem horário, porque ela pode ter marcado por outro telefone. Compromisso desmarcado, realizado ou com falta fica de fora. Na ligação recebida, a ferramenta só consulta com a opção "Achar e remarcar os compromissos pelo número de quem liga" ligada, no bloco do CRM em Configurações › WhatsApp. A opção vem desligada, porque o número exibido numa ligação pode ser forjado. Desligada, o agente pergunta o dia e a hora e anota o pedido para a equipe. Na ligação feita pelo agente, ele sempre consulta. Quem já instalou e quer o recurso liga a opção. Crédito: @edgariamaguti.
+
+## [0.67.2] - 2026-12-18
+
+### Corrigido
+
+- **O botão Copiar diz quando não conseguiu copiar** Com o painel aberto por http sem domínio, fora do `localhost`, o navegador não deixa copiar, e o
+  botão Copiar não fazia nada nem avisava. Agora, quando a cópia não acontece, o valor fica
+  selecionado no campo e uma frase diz para copiar à mão. Vale para o link de compartilhamento da
+  ligação, o convite da equipe, o convite do primeiro dono na Instalação e o token do servidor MCP.
+  Nada a configurar. Crédito: @felipe1fan.
+
+## [0.67.1] - 2026-12-18
+
+### Corrigido
+
+- **A linha da agenda do CRM na Saúde só manda colar o token quando o problema é o token** Até aqui, qualquer falha ao conferir a agenda do DeskcommCRM aparecia como "token não abre", inclusive configuração do conector malformada, e mandava colar o token de novo. Agora só o token que não decifra com a chave da instalação dá esse aviso. As outras falhas aparecem como "não deu para conferir agora", e o motivo fica no registro do painel. Crédito: @edgariamaguti.
+
 ## [0.67.0] - 2026-12-17
 
 ### Adicionado

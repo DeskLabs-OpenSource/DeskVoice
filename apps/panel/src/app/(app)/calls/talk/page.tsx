@@ -15,6 +15,7 @@ import { useDict } from "../../../../i18n/provider";
 import { ApiFailure, api, useApi } from "../../../../ui/api";
 import { formatDuration } from "../../../../ui/format";
 import { Badge, Button, EmptyState, Field, Notice, Panel, Select, Skeleton, buttonClass, type Tone } from "../../../../ui/kit";
+import { agentEngineId, browserVoiceIssue } from "../../../../ui/agent-engine";
 import { useLive, useNow } from "../../../../ui/live";
 import { Timeline } from "../../../../ui/timeline";
 import { Amount } from "../../costs/amount-view";
@@ -70,8 +71,9 @@ export default function TalkPage() {
 
   const enabled = (agents.data ?? []).filter((candidate) => candidate.enabled);
   const agent = enabled.find((candidate) => candidate.id === agentId) ?? enabled[0];
-  const engine = engines.data?.find((candidate) => candidate.id === agent?.engine);
-  const blocked = !agent || !engine || !secure || !engine.requiresKey || !engine.keyConfigured;
+  const engine = engines.data?.find((candidate) => candidate.id === (agent && agentEngineId(agent)));
+  const voiceIssue = agent ? browserVoiceIssue(agent, engine) : "missing";
+  const blocked = !agent || !secure || voiceIssue !== null;
 
   useEffect(() => {
     setSecure(window.isSecureContext);
@@ -81,7 +83,7 @@ export default function TalkPage() {
   }, []);
 
   const start = async (): Promise<void> => {
-    if (!agent) return;
+    if (!agent || blocked) return;
     setPhase("starting");
     setProblem("");
     setMuted(false);
@@ -194,20 +196,27 @@ export default function TalkPage() {
               <div className="grid gap-2.5">
                 <h2 className="text-[0.87rem] font-bold">{t.ready.title}</h2>
                 <ul className="grid gap-2">
-                  {engine && !engine.requiresKey ? (
+                  {voiceIssue === "simulated" ? (
                     <Check ok={false}>
                       <p>{t.ready.simulated}</p>
                       <FixLink href={`/agents/${agent.id}`}>{t.ready.simulatedLink}</FixLink>
                     </Check>
+                  ) : voiceIssue === "missing" || voiceIssue === "pipeline_unavailable" ? (
+                    <Check ok={false}>
+                      <p>{voiceIssue === "missing" ? t.errors.engine_not_installed : t.ready.pipelineUnavailable}</p>
+                      <FixLink href={`/agents/${agent.id}`}>{t.fix.agent}</FixLink>
+                    </Check>
                   ) : (
                     <>
                       <Check ok>
-                        {t.ready.engine}: <span className="text-ink">{engine?.label ?? agent.engine}</span>
+                        {t.ready.engine}: <span className="text-ink">{engine?.label ?? agentEngineId(agent)}</span>
                       </Check>
-                      <Check ok={engine?.keyConfigured === true}>
-                        <p>{engine?.keyConfigured ? t.ready.keyOk : t.ready.keyMissing}</p>
-                        {engine?.keyConfigured ? null : <FixLink href="/settings/ai">{t.ready.keyLink}</FixLink>}
-                      </Check>
+                      {engine?.assembled === true ? <Check ok>{t.ready.pipelineReady}</Check> : engine?.requiresKey ? (
+                        <Check ok={engine.keyConfigured}>
+                          <p>{engine.keyConfigured ? t.ready.keyOk : t.ready.keyMissing}</p>
+                          {engine.keyConfigured ? null : <FixLink href="/settings/ai">{t.ready.keyLink}</FixLink>}
+                        </Check>
+                      ) : null}
                     </>
                   )}
                   <Check ok={secure}>{secure ? t.ready.micOk : t.ready.insecure}</Check>

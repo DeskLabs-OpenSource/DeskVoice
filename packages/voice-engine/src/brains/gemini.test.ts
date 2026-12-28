@@ -7,6 +7,7 @@ import anthropic from "./anthropic";
 import deepseek from "./deepseek";
 import openai from "./openai";
 import openrouter from "./openrouter";
+import trustedrouter from "./trustedrouter";
 import type { Brain, BrainChat, BrainChatMessage, BrainChatRequest } from "../brain";
 import type { ToolSpec, Usage } from "../types";
 import { estimateCostMicrocents } from "../pricing";
@@ -791,7 +792,7 @@ describe("brains/gemini: chat em streaming", () => {
   });
 });
 
-describe("providerState: os outros quatro cérebros não emitem e ignoram", () => {
+describe("providerState: os outros cinco cérebros não emitem e ignoram", () => {
   const withState: BrainChatMessage[] = [
     { role: "user", content: "Oi" },
     { role: "assistant", content: "", toolCalls: [{ id: "call_a", name: "agendar", args: '{"dia":"terça"}', providerState: "ESTADO_OPACO" }] },
@@ -815,6 +816,7 @@ describe("providerState: os outros quatro cérebros não emitem e ignoram", () =
   it.each([
     ["openai", openai, completions],
     ["openrouter", openrouter, completions],
+    ["trustedrouter", trustedrouter, completions],
     ["deepseek", deepseek, completions],
     ["anthropic", anthropic, messages],
   ] as const)("%s: o toolCall sai sem providerState, e o campo recebido não vai no corpo", async (_id, target, pieces) => {

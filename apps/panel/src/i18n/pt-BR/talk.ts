@@ -13,6 +13,8 @@ const talk = {
     keyMissing: "Falta a chave deste motor. Sem ela o agente não atende.",
     keyLink: "Cadastrar a chave",
     simulated: "Este agente usa o motor simulado, que segue um roteiro e não conversa.",
+    pipelineReady: "Pipeline selecionado. As peças serão conferidas ao iniciar a chamada.",
+    pipelineUnavailable: "O Pipeline ainda não está disponível. Confira as peças do agente.",
     simulatedLink: "Trocar o motor do agente",
     micOk: "O navegador vai pedir acesso ao microfone quando você ligar.",
     insecure: "Este endereço não usa HTTPS, e o navegador só libera o microfone em HTTPS ou em localhost. Abra o painel pelo endereço que começa com https://.",

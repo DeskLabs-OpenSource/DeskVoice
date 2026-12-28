@@ -3,6 +3,7 @@ import {
   DEFAULT_SPOKEN_LANGUAGE,
   organizationGone,
   organizationSuspended,
+  outsideBusinessHours,
   recordCallToDeletedOrganization,
   recordEvent,
   SPEND_CAP_REACHED,
@@ -192,7 +193,7 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
   };
 }
 
-type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached";
+type Refusal = "no_agent" | "agent_disabled" | "inbound_limit_reached" | "outside_hours";
 
 const NOTICE: Record<Refusal, (from: string, to: string, limit: number) => string> = {
   no_agent: (from, to) =>
@@ -201,6 +202,8 @@ const NOTICE: Record<Refusal, (from: string, to: string, limit: number) => strin
     `Uma ligação pelo WhatsApp de ${from} para ${to} não foi atendida pelo agente porque o agente desse número está desligado. Ela continuou tocando no celular. Ligue o agente ou escolha outro em Linha telefônica, no bloco Ligação pelo WhatsApp.`,
   inbound_limit_reached: (from, to, limit) =>
     `Uma ligação pelo WhatsApp de ${from} para ${to} não foi atendida pelo agente porque já havia ${limit} ligações recebidas em andamento, pela operadora e pelo WhatsApp, o limite definido em Configurações. Ela continuou tocando no celular. Outras pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
+  outside_hours: (from, to) =>
+    `Uma ligação pelo WhatsApp de ${from} para ${to} não foi atendida pelo agente porque chegou fora do horário de atendimento definido em Configurações → Ligações. Ela continuou tocando no celular. Para atender fora do horário, desligue o horário de atendimento. Outras pelo mesmo motivo nos próximos 10 minutos aparecem só em Chamadas.`,
 };
 
 /**
@@ -400,8 +403,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
         const unavailable: UnavailableJob = { language: spokenLanguageOf(spoken?.language) };
         return { callId: call.id, agentId, refusal: null, unavailable, unavailableReason: reason };
       }
-      const agent = agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [agentId]) : null;
-      let refusal: Refusal | null = !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
+      // Fora do horário de atendimento da organização (#824) a ligação não vai para o agente, como
+      // na ligação pela operadora (`inbound.ts`); pelo WhatsApp não há caixa postal: ela segue
+      // tocando no celular, como a ligação sem agente.
+      const outsideHours = await outsideBusinessHours(q, clock.now());
+      const agent = !outsideHours && agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [agentId]) : null;
+      let refusal: Refusal | null = outsideHours ? "outside_hours" : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
       let limit = 0;
       if (!refusal) {
         const checked = await inboundLimitReached(q, clock);
@@ -417,7 +424,8 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
       if (refusal) {
         const overLimit = refusal === "inbound_limit_reached";
         await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, channel: "whatsapp", ...(overLimit && { limit }) }, clock.now());
-        if (!(overLimit && (await limitNoticedLately(q, clock)))) await panelNotice(q, clock, call.id, NOTICE[refusal](from ?? "um número que o WhatsApp não informou", to, limit));
+        const echoed: "inbound_limit_reached" | "outside_hours" | null = refusal === "inbound_limit_reached" || refusal === "outside_hours" ? refusal : null;
+        if (!(echoed !== null && (await limitNoticedLately(q, clock, echoed)))) await panelNotice(q, clock, call.id, NOTICE[refusal](from ?? "um número que o WhatsApp não informou", to, limit));
       }
       return { callId: call.id, agentId, refusal, unavailable: null, unavailableReason: null };
     });

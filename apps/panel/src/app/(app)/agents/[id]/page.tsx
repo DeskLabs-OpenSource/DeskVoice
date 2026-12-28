@@ -154,6 +154,8 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   // O pré-requisito da mensagem no WhatsApp para quem ligou: conector e confiança no número exibido.
   const whatsAppConnector = useApi<Setting<unknown>>("/settings/whatsapp.connector");
   const trustCaller = useApi<Setting<boolean>>("/settings/whatsapp.trust_caller_id");
+  // Sem esta opção, `agenda_compromissos` não consulta a agenda na ligação recebida: só anota o pedido.
+  const agendaTrustCaller = useApi<Setting<boolean>>("/settings/agenda.trust_caller_id");
   // O pré-requisito da religação: as ligações de saída ligadas (`outbound_policy.enabled`).
   const outboundPolicy = useApi<{ enabled: boolean }>("/outbound-policy");
   // O nome da organização entra no texto padrão da mensagem para quem ligou.
@@ -550,6 +552,14 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
                         <span className="data font-medium">{tool.name}</span>
                         <span className="col-start-2 text-[0.87rem] text-muted">{tool.description}</span>
                       </label>
+                      {tool.name === "agenda_compromissos" && checked && agendaTrustCaller.data && agendaTrustCaller.data.value !== true ? (
+                        <p className="py-2.5 pr-3 pl-10 text-[0.87rem] text-muted">
+                          {t.agendaNotTrusted}{" "}
+                          <Link href="/settings/whatsapp#avancado" className="font-bold text-ink underline-offset-4 hover:underline">
+                            {t.dropFollowUpFixLink}
+                          </Link>
+                        </p>
+                      ) : null}
                     </li>
                   );
                 })}
