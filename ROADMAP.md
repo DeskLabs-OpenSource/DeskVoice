@@ -76,7 +76,7 @@ Tamanhos: **P** cabe em um PR pequeno. **M** pede alguns PRs ou um PR com teste 
 | Traduções | P | A tela nasce em português, inglês e espanhol, e os documentos ainda não acompanham tudo | Dicionários em `apps/panel/src/i18n/` e os documentos da raiz |
 | Bancada de latência e qualidade em pt-BR | M | Escolher motor por medida, e não por impressão | `packages/voice-engine`, com o motor simulado como referência de roteiro |
 | Guias e curso no site | M | Quem não programa precisa de um lugar para aprender. O site está no ar, só em português, e os guias dele vêm das skills | Os textos em `docs/guides/` e o repositório do site, [`deskvoice-site`](https://github.com/DeskLabs-OpenSource/deskvoice-site) |
-| Ramais internos | G | Transferir para a recepção, a triagem ou a enfermagem dentro da própria central, sem tarifa de celular. Proposta de @webtecnica na [#222](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/222) | A transferência em `apps/voice` (`asterisk-transport.ts`) e a ferramenta `transfer_to_human` em `packages/tools`. Pede desenho antes |
+| Ramais internos | G | Transferir para a recepção, a triagem ou a enfermagem dentro da própria central, sem tarifa de celular. Proposta de @webtecnica na [#222](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/222) | A transferência em `apps/voice` (`asterisk-transport.ts`) e a ferramenta `transfer_to_human` em `packages/tools`; a discagem em `deploy/asterisk/extensions.conf` (`[deskvoice-transfer]`, que hoje sai sempre pelo tronco) e os endpoints em `apps/voice/src/trunks.ts`. Pede desenho antes |
 
 ## Como uma frente entra aqui
 
