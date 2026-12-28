@@ -214,6 +214,28 @@ const common: CommonDictionary = {
     transcription_no_speech: "No se encontró habla en la grabación. No se agregó nada a la línea de tiempo.",
     transcription_failed: "El proveedor no transcribió la grabación. Lo que cobró está en el costo de la llamada. Intente de nuevo en unos instantes; si continúa, pruebe la clave en Configuración → Inteligencia artificial.",
   },
+
+  /** El campo de huso horario (valores de la instalación y límites de las llamadas salientes). */
+  timezone: {
+    choose: "Elija el huso horario",
+    search: "Buscar huso horario",
+    searchPlaceholder: "Buscar ciudad, región o GMT-3",
+    noMatch: "Ningún huso coincide con \"{query}\".",
+    useMine: "Usar el huso de este equipo",
+    noDefault: "Sin predeterminado (America/Sao_Paulo)",
+    regions: {
+      America: "América",
+      Europe: "Europa",
+      Africa: "África",
+      Asia: "Asia",
+      Australia: "Australia",
+      Pacific: "Pacífico",
+      Atlantic: "Atlántico",
+      Indian: "Índico",
+      Antarctica: "Antártida",
+      Arctic: "Ártico",
+    },
+  },
 };
 
 export default common;

@@ -71,7 +71,7 @@ const installation = {
     defaultsLead: "Os limites, o fuso e o idioma com que cada organização nova nasce. Vale só para as organizações criadas daqui em diante: as que já existem continuam como estão.",
     defaultsOutboundHint: "Bloqueadas: a organização nova não liga para fora até alguém desbloquear nos limites dela.",
     defaultsTimezone: "Fuso",
-    defaultsTimezoneHint: "Nome IANA, como America/Sao_Paulo. É o fuso da janela de ligações e do mês de custo da organização nova, e ela pode trocar depois. Vazio: America/Sao_Paulo, como sempre.",
+    defaultsTimezoneHint: "O fuso da janela de ligações e do mês de custo da organização nova, e ela pode trocar depois. Escolha pela cidade, pela região ou pelo GMT; vazio: America/Sao_Paulo, como sempre.",
     defaultsLanguage: "Idioma",
     defaultsLanguageHint: "O idioma que o agente novo e o menu novo da organização propõem. Não muda a língua da tela, que é de cada navegador. Sem padrão: português, como sempre.",
     defaultsLanguageNone: "Sem padrão (português)",

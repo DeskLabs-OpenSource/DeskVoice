@@ -23,6 +23,7 @@ const outbound: OutboundDictionary = {
   windowStart: "Llamar desde",
   windowEnd: "Llamar hasta",
   timezone: "Zona horaria",
+  timezoneHint: "La ventana de llamadas se lee en esta zona horaria. Fuera de ella, la llamada se rechaza.",
   attempts: "Intentos por persona",
   saveLimits: "Guardar límites",
   dncTitle: "Lista de no llamar",

@@ -22,6 +22,7 @@ const outbound = {
   windowStart: "Ligar a partir de",
   windowEnd: "Ligar até",
   timezone: "Fuso horário",
+  timezoneHint: "A janela de ligação é lida neste fuso. Fora dela, a ligação é recusada.",
   attempts: "Tentativas por pessoa",
   saveLimits: "Salvar limites",
   dncTitle: "Lista de não ligar",

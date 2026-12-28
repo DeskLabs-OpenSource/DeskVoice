@@ -216,6 +216,28 @@ const common = {
     transcription_no_speech: "Não foi encontrada fala na gravação. Nada foi gravado na linha do tempo.",
     transcription_failed: "O provedor não transcreveu a gravação. O que ele cobrou está no custo da chamada. Tente de novo em instantes; se continuar, teste a chave em Configurações → Inteligência artificial.",
   },
+
+  /** O campo de fuso horário (padrões da instalação e limites das ligações de saída). */
+  timezone: {
+    choose: "Escolher o fuso horário",
+    search: "Buscar fuso horário",
+    searchPlaceholder: "Buscar cidade, região ou GMT-3",
+    noMatch: "Nenhum fuso bate com \"{query}\".",
+    useMine: "Usar o fuso deste computador",
+    noDefault: "Sem padrão (America/Sao_Paulo)",
+    regions: {
+      America: "América",
+      Europe: "Europa",
+      Africa: "África",
+      Asia: "Ásia",
+      Australia: "Austrália",
+      Pacific: "Pacífico",
+      Atlantic: "Atlântico",
+      Indian: "Índico",
+      Antarctica: "Antártida",
+      Arctic: "Ártico",
+    },
+  },
 };
 
 export default common;
