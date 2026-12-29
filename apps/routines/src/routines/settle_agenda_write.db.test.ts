@@ -17,8 +17,9 @@ let crm: Awaited<ReturnType<typeof startCrm>>;
 let children: ChildProcess[] = [];
 beforeEach(async () => {
   crm = await startCrm();
-  // A fila é uma só: as sobras de 2031 dos outros testes não podem acordar os runners daqui.
-  await withSystem(app, (q) => q.exec("delete from tasks where run_at >= '2031-01-01' and run_at < '2032-01-01'"));
+  // A fila é uma só, e os runners daqui vivem em 2031: tudo o que os outros arquivos deixaram já venceu
+  // para eles, e viria antes. Os arquivos rodam em série, então ninguém espera por essas sobras.
+  await withSystem(app, (q) => q.exec("delete from tasks where run_at < '2032-01-01'"));
 });
 afterEach(async () => {
   for (const child of children) child.kill("SIGKILL");

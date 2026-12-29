@@ -164,8 +164,9 @@ describe("runner", () => {
   });
 
   it("com o runner de pé, a tarefa que outro processo reivindicou e largou volta à fila 10 minutos depois", async () => {
-    await start([{ kind: "greet", run: async () => undefined }]);
+    // Entra antes da partida: o NOTIFY dela com o runner no ar acordaria uma volta a mais no meio do teste.
     const id = await enqueue("later", new Date(t0.getTime() + 60_000));
+    await start([{ kind: "greet", run: async () => undefined }]);
     await until(() => liveTimer()?.delayMs === 60_000, "a timer armed for the scheduled task");
     // Outro processo a pega na hora dela e morre: ninguém mais vai dizer como ela terminou.
     expect((await claimTask(app, new Date(t0.getTime() + 60_000)))?.id).toBe(id);

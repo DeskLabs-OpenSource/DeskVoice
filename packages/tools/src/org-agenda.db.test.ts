@@ -7,6 +7,7 @@ import { createCall, createOrganization, openTestDbs } from "../../core/test/hel
 import { createAgent, fakeFetch, fakeLookup, putSetting, secretKey } from "../test/helpers";
 import { AgendaError } from "./connectors/agenda";
 import { ConnectorTokenUnreadableError, hasOrgAgenda, loadOrgAgenda } from "./connectors/org-agenda";
+import { autoCommitOrgQuery } from "./org-query";
 
 const { app, owner } = openTestDbs();
 afterAll(async () => {
@@ -79,7 +80,7 @@ describe("a agenda da organização", () => {
         const result = rpc.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} } : { content: [{ type: "text", text: "{}" }] };
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), { headers: { "content-type": "application/json" } });
       });
-      const client = await read(id, (q) => loadOrgAgenda(q, secretKey, { clock, net: { fetch: net.fetch, lookup: fakeLookup() } }));
+      const client = await loadOrgAgenda(autoCommitOrgQuery(app, id), secretKey, { clock, net: { fetch: net.fetch, lookup: fakeLookup() } });
       await expect(client?.reschedule({ appointmentId: "a", startsAt: "2030-05-11T12:00:00Z", callId, agentId })).rejects.toBeInstanceOf(AgendaError);
     }
     const contexto = { "desklabs.protocol/context": expect.objectContaining({ correlation_id: callId, actor: { product: "deskvoice", installation_id: installationIdOf(secretKey), agent: agentId } }) };
