@@ -111,6 +111,18 @@ marcar e para remarcar:
   consulta segue pelo caminho acima.
 - Recusa na repetição de uma escrita incerta não é negativa: "horário ocupado" pode ser a própria marcação.
 
+**O que permite dizer "está marcado" (29/12/2026).** A resposta de `crm_find_and_book_appointment` com
+`agenda_externa_nunca_lida: false` e sem `aguarda_confirmacao`. Sem o campo, o CRM não sabe o que valia
+quando marcou, e a fala é "a equipe ainda confirma". `crm_book_appointment` e `crm_reschedule_appointment`
+não trazem o campo: ali só vale o mesmo horário, do mesmo atendimento, consultado na mesma ligação com a
+agenda conferida. Consulta de outro atendimento ou de outro horário não prova nada.
+
+**O tamanho das respostas (29/12/2026).** Num serviço com salas, o CRM manda uma linha por horário da
+grade, livre ou não, fora do `limite`: com duas salas e grade de 30 minutos, 16 KB num dia e 75 KB em sete.
+O cliente da agenda lê até 128 KB por resposta (o teto geral segue em 16 KB), pede a partir do dia em que a
+janela começa e, se não couber, pede menos dias e junta os pedaços, em até seis pedidos. O que ficar de fora
+sai como "há mais horários", nunca como agenda cheia. Um dia só que passe de 128 KB continua sem resposta.
+
 **Fatias:** a ordem e o que cada uma entrega estão na issue
 [#330](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/330). Este registro só fixa a porta e
 a fronteira.

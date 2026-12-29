@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Clock, toE164 } from "@deskvoice/core";
 import { z } from "zod";
-import { callTool, McpHttpError, type McpEndpoint, type McpNet } from "../mcp/client";
+import { callTool, McpHttpError, McpResponseTooLargeError, type McpEndpoint, type McpNet } from "../mcp/client";
 import { safeFetch, SafeFetchTimeoutError } from "../net/safe-fetch";
 import {
   AgendaError,
@@ -10,6 +10,7 @@ import {
   type AgendaFailure,
   type AgendaFreeSlots,
   type AgendaRefusal,
+  type AgendaSlot,
   type BookRequest,
   type FreeSlotsRequest,
   type RescheduleRequest,
@@ -97,7 +98,16 @@ const MAX_DAYS_AHEAD = 62;
 const MAX_SLOTS = 50;
 /** Quantas páginas da busca de contato são lidas antes de desistir de escolher. */
 const MAX_CONTACT_PAGES = 3;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/**
+ * O teto de cada resposta do CRM, no lugar dos 16 KB da `safeFetch`. Num serviço com salas, o CRM manda,
+ * além dos horários pedidos, uma linha por horário da grade, livre ou não, e o `limite` não a encurta: com
+ * duas salas e grade de 30 minutos, 16 KB num dia e 75 KB em sete (medido em 29/12/2026).
+ */
+const MAX_RESPONSE_BYTES = 128 * 1024;
+/** Quantas vezes uma consulta de horários vai ao CRM: a que não coube volta com menos dias, e o resto vem em pedaços. */
+const MAX_WINDOW_REQUESTS = 6;
 
 // As formas que o CRM devolve. `looseObject`: campo novo do lado de lá não quebra o cliente; campo
 // que falta, sim.
@@ -133,7 +143,7 @@ const bookedShape = z.looseObject({
 const rescheduledShape = z.looseObject({
   remarcado: z.literal(true),
   // Remarcar para o mesmo horário devolve só `{ id, inalterado: true }`.
-  compromisso: z.union([appointmentShape, z.looseObject({ id: z.uuid(), inalterado: z.literal(true) })]),
+  compromisso: z.union([appointmentShape.extend({ status: z.string().optional() }), z.looseObject({ id: z.uuid(), inalterado: z.literal(true) })]),
 });
 
 /** As situações em que o compromisso ainda vai acontecer. `cancelled`, `completed` e `no_show` ficam de fora. */
@@ -154,6 +164,7 @@ const upcomingShape = z.looseObject({
       fim: z.iso.datetime({ offset: true }),
       fuso: z.string().min(1),
       situacao: z.string(),
+      tipo: z.looseObject({ slug: z.string() }).nullish().catch(undefined),
     }),
   ),
   proximo: z.string().nullable().optional(),
@@ -169,7 +180,10 @@ const notFreeShape = z.looseObject({
   agenda_externa_nunca_lida: z.boolean(),
 });
 
-/** A marcação de `crm_find_and_book_appointment` traz o aviso de agenda externa nunca lida. */
+/**
+ * A marcação de `crm_find_and_book_appointment` diz se a agenda externa nunca foi lida quando marcou. Sem o
+ * campo, o CRM não sabe (a repetição de uma marcação gravada por uma versão anterior dele): não é `false`.
+ */
 const bookedAtShape = bookedShape.extend({ agenda_externa_nunca_lida: z.boolean().optional() });
 
 const openedShape = z.looseObject({ data: z.looseObject({ contact_id: z.uuid() }) });
@@ -235,13 +249,16 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     headerName: "Authorization",
     secret: `Bearer ${config.token}`,
   };
-  const net = deps.net ?? {};
+  const net: McpNet = { ...deps.net, maxBytes: MAX_RESPONSE_BYTES };
   const newKey = deps.newIdempotencyKey ?? randomUUID;
   /**
-   * A última consulta de cada ligação foi provisória? A marcação que vem dela é dita como
-   * "a equipe confirma". Guardado pela ligação, com teto, porque o cliente é da organização.
+   * Os horários que esta agenda ofereceu com ela conferida por inteiro, por ligação, atendimento e instante.
+   * A marcação e a remarcação não dizem se a agenda externa já foi lida: só este horário, deste atendimento,
+   * consultado nesta ligação, permite dizer que está reservado. Sem isso, "a equipe confirma".
    */
-  const provisionalByCall = new Map<string, boolean>();
+  const checkedSlots = new Set<string>();
+  /** O atendimento de cada compromisso que esta agenda marcou ou listou, para conferir a remarcação dele. */
+  const serviceByAppointment = new Map<string, string>();
   /**
    * A última escrita de resultado incerto, por ligação e por alvo. Repetir o MESMO pedido enquanto ele
    * está incerto é a mesma operação: leva a mesma chave e o mesmo corpo, e o CRM devolve o recibo em vez
@@ -262,10 +279,23 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     return remaining;
   };
 
-  const rememberProvisional = (callId: string, provisional: boolean): void => {
-    provisionalByCall.delete(callId);
-    provisionalByCall.set(callId, provisional);
-    if (provisionalByCall.size > 500) provisionalByCall.delete(provisionalByCall.keys().next().value as string);
+  const slotKey = (callId: string, slug: string, startsAt: string): string => `${callId}|${slug}|${new Date(startsAt).getTime()}`;
+  const rememberSlots = (callId: string, slug: string, slots: readonly { startsAt: string }[], provisional: boolean): void => {
+    for (const { startsAt } of slots) {
+      const key = slotKey(callId, slug, startsAt);
+      checkedSlots.delete(key);
+      if (!provisional) checkedSlots.add(key);
+    }
+    while (checkedSlots.size > 5000) checkedSlots.delete(checkedSlots.values().next().value as string);
+  };
+  const rememberService = (appointmentId: string, slug: string): void => {
+    serviceByAppointment.set(appointmentId, slug);
+    if (serviceByAppointment.size > 500) serviceByAppointment.delete(serviceByAppointment.keys().next().value as string);
+  };
+  /** O horário novo de um compromisso foi conferido nesta ligação, para o atendimento dele? */
+  const rescheduleChecked = (request: RescheduleRequest): boolean => {
+    const slug = serviceByAppointment.get(request.appointmentId);
+    return slug !== undefined && checkedSlots.has(slotKey(request.callId, slug, request.startsAt));
   };
 
   /**
@@ -527,28 +557,51 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         const { slug } = await serviceOf(deadline, request.serviceType);
         const from = new Date(request.from).getTime();
         const to = new Date(request.to).getTime();
-        // O CRM conta os dias a partir de agora, no fuso da agenda. O cliente nunca monta `dia` a
-        // partir de um instante em UTC: pede os dias que cobrem a janela e filtra pelo instante.
-        const days = Math.min(MAX_DAYS_AHEAD, Math.max(1, Math.ceil((to - deps.clock.now().getTime()) / DAY_MS)));
-        const payload = await call(deadline, "crm_find_free_slots", {
-          event_type_slug: slug,
-          dias_a_frente: days,
-          limite: MAX_SLOTS,
-        });
-        const parsed = freeSlotsShape.safeParse(payload);
-        if (!parsed.success) throw refusalOf("crm_find_free_slots", payload, false);
-        const agenda = parsed.data;
-        if (!agenda.publicou_horarios) throw new AgendaError("refused", "schedule not published", "not_published");
-
-        const slots = agenda.horarios
-          .filter((slot) => {
+        const now = deps.clock.now().getTime();
+        const found = new Map<number, AgendaSlot>();
+        let timezone: string | undefined;
+        let provisional = false;
+        let hasMore = false;
+        let start = Math.max(from, now);
+        let maxDays = MAX_DAYS_AHEAD;
+        for (let requests = 1; ; requests += 1) {
+          const { period, until } = periodOf(now, start, to, maxDays);
+          let agenda: z.infer<typeof freeSlotsShape>;
+          try {
+            const payload = await call(deadline, "crm_find_free_slots", { event_type_slug: slug, ...period, limite: MAX_SLOTS - found.size });
+            const parsed = freeSlotsShape.safeParse(payload);
+            if (!parsed.success) throw refusalOf("crm_find_free_slots", payload, false);
+            agenda = parsed.data;
+          } catch (error) {
+            const tooLarge = error instanceof McpResponseTooLargeError;
+            if (tooLarge && period.dias_a_frente > 1 && requests < MAX_WINDOW_REQUESTS) {
+              maxDays = Math.ceil(period.dias_a_frente / 3);
+              continue;
+            }
+            // O que já veio vale, e a lista diz que não está completa.
+            if (timezone === undefined) throw error;
+            hasMore = true;
+            break;
+          }
+          if (!agenda.publicou_horarios) throw new AgendaError("refused", "schedule not published", "not_published");
+          timezone = agenda.fuso_da_regra;
+          provisional ||= agenda.fuso_suposto || agenda.agenda_externa_nunca_lida;
+          hasMore ||= agenda.ha_mais;
+          for (const slot of agenda.horarios) {
             const at = new Date(slot.inicio).getTime();
-            return at >= from && at < to;
-          })
-          .map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim }));
-        const provisional = agenda.fuso_suposto || agenda.agenda_externa_nunca_lida;
-        rememberProvisional(request.callId, provisional);
-        return { timezone: agenda.fuso_da_regra, slots, hasMore: agenda.ha_mais, provisional };
+            if (at >= from && at < to) found.set(at, { startsAt: slot.inicio, endsAt: slot.fim });
+          }
+          if (until >= to) break;
+          if (found.size >= MAX_SLOTS || requests >= MAX_WINDOW_REQUESTS) {
+            hasMore = true;
+            break;
+          }
+          // Uma hora de sobra: o "agora" do CRM pode estar um pouco atrás do nosso.
+          start = until - HOUR_MS;
+        }
+        const slots = [...found.values()];
+        rememberSlots(request.callId, slug, slots, provisional);
+        return { timezone, slots, hasMore, provisional };
       });
     },
 
@@ -569,14 +622,18 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
           const parsed = bookedShape.safeParse(payload);
           if (!parsed.success) throw refusalOf("crm_book_appointment", payload, true);
           trace.appointmentId = parsed.data.compromisso.id;
-          const provisional = provisionalByCall.get(request.callId) === true;
+          rememberService(parsed.data.compromisso.id, service.slug);
           return {
             id: parsed.data.compromisso.id,
             startsAt: parsed.data.compromisso.starts_at,
-            awaitingConfirmation: parsed.data.aguarda_confirmacao || provisional,
+            awaitingConfirmation: parsed.data.aguarda_confirmacao || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)),
           };
         },
-        (id) => (id === undefined ? null : { id, startsAt: request.startsAt, awaitingConfirmation: service.needsConfirmation || provisionalByCall.get(request.callId) === true }),
+        (id) => {
+          if (id === undefined) return null;
+          rememberService(id, service.slug);
+          return { id, startsAt: request.startsAt, awaitingConfirmation: service.needsConfirmation || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)) };
+        },
       );
     },
 
@@ -596,12 +653,13 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
           const booked = bookedAtShape.safeParse(payload);
           if (booked.success) {
             trace.appointmentId = booked.data.compromisso.id;
+            rememberService(booked.data.compromisso.id, service.slug);
             return {
               booked: true,
               appointment: {
                 id: booked.data.compromisso.id,
                 startsAt: booked.data.compromisso.starts_at,
-                awaitingConfirmation: booked.data.aguarda_confirmacao || booked.data.agenda_externa_nunca_lida === true,
+                awaitingConfirmation: booked.data.aguarda_confirmacao || booked.data.agenda_externa_nunca_lida !== false,
               },
             };
           }
@@ -610,29 +668,20 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
           // própria marcação que gravou: oferecer outro horário deixaria a pessoa com dois compromissos.
           if (notFree.success && inDoubt()) throw new AgendaError("uncertain", "slot taken after an uncertain booking of the same slot");
           if (notFree.success) {
-            // A resposta de ocupado é uma consulta: a marcação ou a remarcação da alternativa, na mesma ligação, herda o aviso.
-            rememberProvisional(request.callId, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
-            return {
-              booked: false,
-              timezone: notFree.data.fuso_da_regra,
-              alternatives: notFree.data.horarios.map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim })),
-            };
+            // A resposta de ocupado é uma consulta destes horários: a marcação de um deles, na mesma ligação, se apoia nela.
+            const alternatives = notFree.data.horarios.map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim }));
+            rememberSlots(request.callId, service.slug, alternatives, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
+            return { booked: false, timezone: notFree.data.fuso_da_regra, alternatives };
           }
           throw refusalOf("crm_find_and_book_appointment", payload, true);
         },
-        // O recibo não traz o instante nem o aviso de agenda externa nunca lida. O horário é o local que a
-        // pessoa disse, sem fuso, e, sem uma consulta desta ligação que diga o contrário, a equipe confirma (0025, item 9).
-        (id) =>
-          id === undefined
-            ? null
-            : {
-                booked: true,
-                appointment: {
-                  id,
-                  startsAt: `${request.day}T${request.time.padStart(5, "0")}:00`,
-                  awaitingConfirmation: service.needsConfirmation || provisionalByCall.get(request.callId) !== false,
-                },
-              },
+        // O recibo não traz o instante nem o aviso de agenda externa nunca lida: o horário é o local que a pessoa
+        // disse, sem fuso, e a equipe confirma, ainda que a ligação tenha consultado outros horários (0025, item 9).
+        (id) => {
+          if (id === undefined) return null;
+          rememberService(id, service.slug);
+          return { booked: true, appointment: { id, startsAt: `${request.day}T${request.time.padStart(5, "0")}:00`, awaitingConfirmation: true } };
+        },
       );
     },
 
@@ -652,12 +701,12 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
             const appointment = parsed.data.compromisso;
             trace.appointmentId = appointment.id;
             const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
-            return { id: appointment.id, startsAt, awaitingConfirmation: provisionalByCall.get(request.callId) === true };
+            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status === "pending" || !rescheduleChecked(request) };
           },
           (id) =>
             id !== undefined && id !== request.appointmentId
               ? null
-              : { id: request.appointmentId, startsAt: request.startsAt, awaitingConfirmation: provisionalByCall.get(request.callId) === true },
+              : { id: request.appointmentId, startsAt: request.startsAt, awaitingConfirmation: !rescheduleChecked(request) },
         );
       } catch (error) {
         if (!(error instanceof AgendaError) || error.kind !== "uncertain") throw error;
@@ -666,7 +715,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         uncertainWrites.delete(`crm_reschedule_appointment|${request.callId}|${request.appointmentId}`);
         return {
           ...confirmed,
-          awaitingConfirmation: confirmed.awaitingConfirmation || provisionalByCall.get(request.callId) === true,
+          awaitingConfirmation: confirmed.awaitingConfirmation || !rescheduleChecked(request),
           ...(error.trace !== undefined && { trace: { ...error.trace, appointmentId: confirmed.id, settledBy: "agenda" } }),
         };
       }
@@ -688,6 +737,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         const parsed = upcomingShape.safeParse(payload);
         // A recusa do CRM vem como lista vazia com `motivo`: não é "não tem compromisso".
         if (!parsed.success || refusalShape.safeParse(payload).success) throw refusalOf("crm_list_appointments", payload, false);
+        for (const { id, tipo } of parsed.data.compromissos) if (tipo) rememberService(id, tipo.slug);
         const appointments = parsed.data.compromissos
           .filter((appointment) => STILL_ON.has(appointment.situacao))
           .map((appointment) => ({
@@ -731,4 +781,22 @@ async function guard<T>(writing: boolean, run: () => Promise<T>): Promise<T> {
     }
     throw new AgendaError("unavailable", error instanceof McpHttpError ? `HTTP ${error.status}` : `request failed: ${name}`, "other", undefined, failureOf(error));
   }
+}
+
+/**
+ * O período de um pedido de horários, e até que instante a resposta o cobre por inteiro. Começando já, são
+ * os dias a partir de agora. Mais adiante, é o dia civil do começo e os dias seguintes, para não pedir o que
+ * vem antes. O CRM aplica o fuso da agenda, que aqui não se sabe: o dia é o de 12 horas antes, que em nenhum
+ * fuso passa do começo. A cobertura vai até 14 horas depois do último dia em UTC, que é até onde o CRM lê.
+ */
+function periodOf(now: number, start: number, end: number, maxDays: number): { period: { dia?: string; dias_a_frente: number }; until: number } {
+  if (start - now < 12 * HOUR_MS) {
+    const days = Math.min(maxDays, Math.max(1, Math.ceil((end - now) / DAY_MS)));
+    return { period: { dias_a_frente: days }, until: now + days * DAY_MS };
+  }
+  const dia = new Date(start - 12 * HOUR_MS).toISOString().slice(0, 10);
+  const covered = new Date(`${dia}T00:00:00.000Z`).getTime() + 14 * HOUR_MS;
+  // O CRM recusa mais de 62 dias, contadas as bordas que ele abre dos dois lados: 60 cabe em qualquer fuso.
+  const days = Math.min(maxDays, 60, Math.max(1, Math.ceil((end - covered) / DAY_MS)));
+  return { period: { dia, dias_a_frente: days }, until: covered + days * DAY_MS };
 }

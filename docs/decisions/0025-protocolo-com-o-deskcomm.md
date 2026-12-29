@@ -51,10 +51,13 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
 8. **O que falha antes da escrita não desfaz a dúvida da escrita anterior.** Se a leitura do tipo ou do
    contato falha e a mesma ferramenta já tem uma marcação incerta para aquele horário, na mesma ligação, o
    resultado é incerto, com a chave dela no rastro.
-9. **A marcação do dia e da hora ditos, provada só pelo recibo, é dita como "a equipe ainda confirma"**, a não
-   ser que uma consulta da mesma ligação já tenha dito que a agenda estava conferida. O recibo informa se
-   falta aprovação (`approval`), e não se a agenda externa já foi lida, que é o outro motivo dessa fala. A
-   pessoa pode ouvir que falta confirmar um horário já confirmado; o contrário seria uma promessa sem base.
+9. **A marcação do dia e da hora ditos, provada só pelo recibo, é dita como "a equipe ainda confirma".** O
+    recibo informa se falta aprovação (`approval`), e não se a agenda externa já tinha sido lida, que é o outro
+    motivo dessa fala. Consulta de outro horário, de outro atendimento ou de outro profissional, na mesma
+    ligação, não supre o que o recibo não diz. A mesma regra vale para a resposta do CRM: só
+    `agenda_externa_nunca_lida: false`, da própria operação, permite dizer que está marcado, e o campo ausente
+    é "não sei". A pessoa pode ouvir que falta confirmar um horário já confirmado; o contrário seria uma
+    promessa sem base. O que vale para as outras duas escritas está na 0022.
 10. **A falha técnica diz o motivo ao operador** (`reason` no `tool_result`): credencial recusada, limite de
     chamadas, erro do outro sistema, prazo ou rede. É uma lista fechada, sem nada do que o CRM escreveu.
 
