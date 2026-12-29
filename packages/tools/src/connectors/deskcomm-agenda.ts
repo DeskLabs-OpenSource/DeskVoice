@@ -197,8 +197,11 @@ interface UncertainWrite {
   unanswered?: boolean;
 }
 
-/** Recusas em que a escrita pode ter acontecido: a mesma chave ainda corre, ou outro sistema não confirmou. */
-const UNCERTAIN = new Set(["idempotency_in_progress", "agenda_amigo_unconfirmed"]);
+/**
+ * Recusas em que a escrita pode ter acontecido: a mesma chave ainda corre, já foi usada (cada operação tem a
+ * sua, então quem a usou foi uma entrega anterior deste pedido), ou outro sistema não confirmou.
+ */
+const UNCERTAIN = new Set(["idempotency_in_progress", "idempotency_conflict", "agenda_amigo_unconfirmed"]);
 
 /** Tira acento e caixa: "Visita de Orçamento" e "visita de orcamento" são o mesmo atendimento. */
 const fold = (text: string): string =>
@@ -292,18 +295,21 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
    *
    * A ausência do recibo só prova que nada foi gravado se o CRM o declara E já tinha respondido a toda
    * tentativa da escrita: a que ficou sem resposta pode ainda estar a caminho, e gravar depois da consulta.
+   * Pelo mesmo motivo, com uma tentativa sem resposta, o `not_applied` que veio na recusa de outra não
+   * basta: ele fala da que foi recusada. O que a consulta acha é da chave, e vale para todas.
    */
   async function settle(deadline: number, operation: UncertainWrite, trace: AgendaWriteTrace): Promise<"applied" | "not_applied" | "absent" | null> {
     const answered = provenOutcome(trace.receipt);
-    if (answered !== undefined) return answered;
+    if (answered === "applied" || (answered === "not_applied" && operation.unanswered !== true)) return answered;
     try {
       const lookupDeadline = Math.min(deadline, deps.clock.now().getTime() + RECEIPT_LOOKUP_MS);
       const lookup = receiptLookupShape.safeParse(await call(lookupDeadline, GET_RECEIPT_TOOL, { idempotency_key: trace.idempotencyKey }));
       if (!lookup.success) return null;
       speaksProtocol.add(endpoint.url);
       if (!lookup.data.found) return lookup.data.absence_is_proof === true && operation.unanswered !== true ? "absent" : null;
-      noteReceipt(trace, parseReceipt(lookup.data.receipt, trace.idempotencyKey));
-      return provenOutcome(trace.receipt) ?? null;
+      const found = parseReceipt(lookup.data.receipt, trace.idempotencyKey);
+      noteReceipt(trace, found);
+      return provenOutcome(found?.receipt) ?? null;
     } catch {
       // A consulta é o melhor esforço: quem chama já tem o erro da escrita, e é ele que vale.
       return null;
@@ -326,7 +332,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     identity: string,
     request: { callId: string; agentId: string },
     args: Record<string, unknown>,
-    read: (payload: unknown, repeated: boolean, trace: AgendaWriteTrace) => T,
+    read: (payload: unknown, inDoubt: () => boolean, trace: AgendaWriteTrace) => T,
     applied: (appointmentId: string | undefined) => T | null,
   ): Promise<T & { trace: AgendaWriteTrace }> {
     const slot = `${name}|${target}`;
@@ -339,20 +345,24 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       operation = { identity, key, args, meta: callContextMeta({ idempotencyKey: key, callId: request.callId, agentId: request.agentId, installationId: config.installationId }) };
     }
     const trace: AgendaWriteTrace = { idempotencyKey: operation.key };
+    /**
+     * Uma recusa desta tentativa deixa em aberto se a operação gravou? Sim, se uma anterior ficou sem
+     * resposta (o CRM a recusou antes de ver a outra gravar), ou se há uma anterior, ou um recibo, e o
+     * recibo não prova que esta chave nada gravou.
+     */
+    const inDoubt = (): boolean => operation.unanswered === true || ((repeated || trace.receipt !== undefined) && provenOutcome(trace.receipt) !== "not_applied");
     const reserved = speaksProtocol.has(endpoint.url) ? Math.min(RECEIPT_LOOKUP_MS, (deadline - deps.clock.now().getTime()) / 2) : 0;
     try {
-      const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, { operation, trace }), repeated, trace));
+      const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, { operation, trace }), inDoubt, trace));
       uncertainWrites.delete(slot);
       return { ...result, trace };
     } catch (error) {
       if (!(error instanceof AgendaError)) throw error;
-      // Recusa cujo recibo não prova `not_applied` também é incerta: o CRM recusou esta tentativa, e não
-      // sabe dizer se uma anterior, com a mesma chave, gravou.
-      const doubtful = error.kind === "refused" && trace.receipt !== undefined && provenOutcome(trace.receipt) !== "not_applied";
+      const doubtful = error.kind === "refused" && inDoubt();
       // `unavailable` diz que esta tentativa não gravou. A anterior, incerta, continua incerta.
       const stillUncertain = error.kind === "unavailable" && repeated;
       if (error.kind !== "uncertain" && !doubtful && !stillUncertain) throw new AgendaError(error.kind, error.message, error.refusal, trace);
-      if (trace.requestId === undefined) operation.unanswered = true;
+      if (trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
       const settled = await settle(deadline, operation, trace);
       const result = settled === "applied" ? applied(trace.appointmentId) : null;
       if (result !== null) {
@@ -369,6 +379,21 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       if (uncertainWrites.size > 500) uncertainWrites.delete(uncertainWrites.keys().next().value as string);
       if (settled === "absent") throw new AgendaError("refused", `${name} left no receipt, and the CRM says that proves it did not happen`, "other", { ...trace, settledBy: "absence" });
       throw new AgendaError("uncertain", error.message, error.refusal, trace);
+    }
+  }
+
+  /**
+   * As leituras que vêm antes de uma marcação. A falha delas diz que esta tentativa não gravou; se a mesma
+   * marcação já está incerta nesta ligação, ela continua incerta. Sem as leituras não há contato nem tipo
+   * para comparar, e a operação é reconhecida pela ferramenta, pela ligação e pelo horário (`when`).
+   */
+  async function beforeBooking(deadline: number, name: string, when: string, request: { serviceType: string; callerE164: string; callId: string }) {
+    try {
+      return await guard(false, async () => ({ service: await serviceOf(deadline, request.serviceType), contactId: await contactOf(deadline, request.callerE164) }));
+    } catch (error) {
+      const pending = [...uncertainWrites].find(([slot, operation]) => slot.startsWith(`${name}|${request.callId}|`) && operation.identity.endsWith(`|${when}`))?.[1];
+      if (!(error instanceof AgendaError) || pending === undefined) throw error;
+      throw new AgendaError("uncertain", error.message, error.refusal, { idempotencyKey: pending.key });
     }
   }
 
@@ -507,17 +532,17 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     async book(request: BookRequest): Promise<AgendaAppointment> {
       // Um relógio só para a marcação inteira: cada pedido herda o que sobra dele.
       const deadline = startOperation();
-      const service = await guard(false, () => serviceOf(deadline, request.serviceType));
-      const contactId = await guard(false, () => contactOf(deadline, request.callerE164));
+      const when = String(new Date(request.startsAt).getTime());
+      const { service, contactId } = await beforeBooking(deadline, "crm_book_appointment", when, request);
       // Daqui em diante o pedido de escrita sai: falha que não é recusa é resultado incerto.
       return write(
         deadline,
         "crm_book_appointment",
         `${request.callId}|${contactId}`,
-        `${service.slug}|${new Date(request.startsAt).getTime()}`,
+        `${service.slug}|${when}`,
         request,
         { event_type_slug: service.slug, starts_at: request.startsAt, contact_id: contactId },
-        (payload, _repeated, trace) => {
+        (payload, _inDoubt, trace) => {
           const parsed = bookedShape.safeParse(payload);
           if (!parsed.success) throw refusalOf("crm_book_appointment", payload, true);
           trace.appointmentId = parsed.data.compromisso.id;
@@ -534,17 +559,17 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
 
     async bookAt(request: BookAtRequest): Promise<BookAtResult> {
       const deadline = startOperation();
-      const service = await guard(false, () => serviceOf(deadline, request.serviceType));
-      const contactId = await guard(false, () => contactOf(deadline, request.callerE164));
+      const when = `${request.day}|${request.time}`;
+      const { service, contactId } = await beforeBooking(deadline, "crm_find_and_book_appointment", when, request);
       // A consulta e a marcação são uma chamada só do lado do CRM: daqui em diante é escrita.
       return write<BookAtResult>(
         deadline,
         "crm_find_and_book_appointment",
         `${request.callId}|${contactId}`,
-        `${service.slug}|${request.day}|${request.time}`,
+        `${service.slug}|${when}`,
         request,
         { event_type_slug: service.slug, dia: request.day, horario: request.time, contact_id: contactId },
-        (payload, repeated, trace) => {
+        (payload, inDoubt, trace) => {
           const booked = bookedAtShape.safeParse(payload);
           if (booked.success) {
             trace.appointmentId = booked.data.compromisso.id;
@@ -559,9 +584,8 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
           }
           const notFree = notFreeShape.safeParse(payload);
           // O CRM confere a vaga antes de olhar a chave. Depois de um resultado incerto, "ocupado" pode ser a
-          // própria marcação que gravou: oferecer outro horário deixaria a pessoa com dois compromissos. Só o
-          // recibo que prova que esta chave nada gravou desfaz a dúvida.
-          if (notFree.success && repeated && provenOutcome(trace.receipt) !== "not_applied") throw new AgendaError("uncertain", "slot taken after an uncertain booking of the same slot");
+          // própria marcação que gravou: oferecer outro horário deixaria a pessoa com dois compromissos.
+          if (notFree.success && inDoubt()) throw new AgendaError("uncertain", "slot taken after an uncertain booking of the same slot");
           if (notFree.success) {
             // A resposta de ocupado é uma consulta: a marcação ou a remarcação da alternativa, na mesma ligação, herda o aviso.
             rememberProvisional(request.callId, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
@@ -599,7 +623,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
           String(new Date(request.startsAt).getTime()),
           request,
           { appointment_id: request.appointmentId, new_starts_at: request.startsAt },
-          (payload, _repeated, trace) => {
+          (payload, _inDoubt, trace) => {
             const parsed = rescheduledShape.safeParse(payload);
             if (!parsed.success) throw refusalOf("crm_reschedule_appointment", payload, true);
             const appointment = parsed.data.compromisso;
