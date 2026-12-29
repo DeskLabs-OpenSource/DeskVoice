@@ -32,15 +32,16 @@ export class McpInvalidParams extends Error {}
 interface JsonRpcError {
   code: number;
   message: string;
+  data?: Record<string, string>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const rpcError = (id: unknown, code: number, message: string) => ({
+const rpcError = (id: unknown, code: number, message: string, data?: Record<string, string>) => ({
   jsonrpc: "2.0" as const,
   id: typeof id === "string" || typeof id === "number" ? id : null,
-  error: { code, message } satisfies JsonRpcError,
+  error: { code, message, ...(data !== undefined && { data }) } satisfies JsonRpcError,
 });
 
 /**
@@ -67,9 +68,24 @@ export async function touchMcpToken(deps: ServerDeps, principal: McpPrincipal): 
  * O catálogo. `additionalProperties: false` em todas: o cliente do produto recusa esquema aberto ao
  * liberar ferramenta (`packages/tools/src/mcp/schema.ts`), então o nosso servidor fala a mesma língua.
  */
-export const MCP_TOOLS = [
+interface McpServerTool {
+  name: string;
+  /** O escopo que o token precisa ter. Obrigatório: ferramenta nova não nasce sem dizer o seu. */
+  scope: "read" | "write";
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * Cada ferramenta vale só para o token que tem o escopo dela, por igualdade: `write` não inclui `read`.
+ * Os tokens já emitidos têm todos `read` (é o único que a tela cria e o padrão da coluna), e por isso
+ * seguem com as três ferramentas de leitura. Nenhum deles alcança uma ferramenta `write` que venha a
+ * existir: quem precisar dela cria um token novo.
+ */
+export const MCP_TOOLS: readonly McpServerTool[] = [
   {
     name: "listar_ligacoes",
+    scope: "read",
     description:
       "Lista as ligações da organização no período, da mais recente para a mais antiga, com desfecho, duração, custo e o agente que atendeu.",
     inputSchema: {
@@ -84,6 +100,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "ler_ligacao",
+    scope: "read",
     description:
       "Lê uma ligação pelo id: o registro completo e a linha do tempo dela (transcrição e eventos), na ordem em que aconteceram.",
     inputSchema: {
@@ -95,10 +112,11 @@ export const MCP_TOOLS = [
   },
   {
     name: "listar_agentes",
+    scope: "read",
     description: "Lista os agentes da organização com o que cada um usa: papel, idioma, teto de duração e ferramentas.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
-] as const;
+];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -196,13 +214,18 @@ export async function handleMcpMessage(deps: ServerDeps, principal: McpPrincipal
   }
   if (method === "ping") return { status: 200, body: { jsonrpc: "2.0", id: id ?? null, result: {} } };
   if (method === "tools/list") {
-    return { status: 200, body: { jsonrpc: "2.0", id: id ?? null, result: { tools: MCP_TOOLS } } };
+    const tools = MCP_TOOLS.filter((tool) => principal.scopes.includes(tool.scope)).map(({ scope: _scope, ...tool }) => tool);
+    return { status: 200, body: { jsonrpc: "2.0", id: id ?? null, result: { tools } } };
   }
   if (method === "tools/call") {
     const params = isRecord(raw.params) ? raw.params : {};
     const name = params.name;
     const args = isRecord(params.arguments) ? params.arguments : {};
     if (typeof name !== "string") return { status: 200, body: rpcError(id, -32602, "Esperava \"params.name\" com o nome da ferramenta.") };
+    const scope = MCP_TOOLS.find((tool) => tool.name === name)?.scope;
+    if (scope !== undefined && !principal.scopes.includes(scope)) {
+      return { status: 200, body: rpcError(id, -32003, `O token não tem o escopo "${scope}", que esta ferramenta exige.`, { code: "insufficient_scope", scope }) };
+    }
     try {
       // O rastro da leitura vai na mesma transação: argumento recusado desfaz os dois, e leitura
       // atendida nunca fica sem registro de qual token leu o quê.

@@ -130,6 +130,37 @@ describe("rota MCP: credencial", () => {
   });
 });
 
+describe("rota MCP: o escopo do token", () => {
+  it("token sem o escopo da ferramenta não a vê nem a chama, e a recusa não lê nada nem deixa rastro de leitura", async () => {
+    const { org, callId } = await scene("escopo");
+    for (const scopes of [[], ["write"], ["READ"]]) {
+      const token = await newToken(org, { scopes });
+      const list = (await rpc(token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).json?.result as { tools: unknown[] };
+      expect(list.tools).toEqual([]);
+      for (const body of [toolCall("listar_ligacoes"), toolCall("ler_ligacao", { id: callId }), toolCall("listar_agentes")]) {
+        const answer = await rpc(token, body);
+        expect(answer.json?.error).toMatchObject({ code: -32003, data: { code: "insufficient_scope", scope: "read" } });
+        expect(answer.json?.result).toBeUndefined();
+      }
+      // Ferramenta que não existe continua sendo argumento ruim, e não falta de escopo.
+      expect((await rpc(token, toolCall("ligar"))).json?.error?.code).toBe(-32602);
+    }
+    const trail = await withOrg(panel.app, org, (q) => q.many("select 1 from organization_events where kind = 'mcp_tool_called'"));
+    expect(trail).toEqual([]);
+  });
+
+  it("o token que já existia, com o escopo de fábrica do banco, segue lendo tudo", async () => {
+    const { org } = await scene("escopo-antigo");
+    const token = `dvm_${randomBytes(18).toString("base64url")}`;
+    await withOrg(panel.app, org, (q) => q.exec("insert into mcp_server_tokens (organization_id, name, token_hash) values ($1, 'antigo', $2)", [org, hashToken(token)]));
+    const list = (await rpc(token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).json?.result as { tools: object[] };
+    expect(list.tools).toHaveLength(3);
+    // O escopo é regra nossa: não faz parte do formato de ferramenta do protocolo.
+    for (const tool of list.tools) expect(tool).not.toHaveProperty("scope");
+    expect(payloadOf(await rpc(token, toolCall("listar_ligacoes"))) as unknown[]).toHaveLength(1);
+  });
+});
+
 describe("rota MCP: o protocolo", () => {
   it("initialize devolve versão, capacidades e o nome do serviço", async () => {
     const { token } = await scene("initialize");

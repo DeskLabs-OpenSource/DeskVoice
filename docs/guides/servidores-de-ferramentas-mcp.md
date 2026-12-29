@@ -150,3 +150,20 @@ Cada token lê só a organização em que foi criado. A lista mostra quando cada
 usado pela última vez. **Revogar** pede confirmação com o nome do token; o sistema que o usa perde
 o acesso na hora, e o token fica na lista, marcado como revogado. A sessão de suporte da
 instalação vê **Criar token** e **Revogar** desativados.
+
+## O sentido contrário: o DeskVoice como servidor
+
+Em **Configurações → Integrações**, "O DeskVoice como servidor MCP" cria os tokens com que um sistema
+de fora lê as ligações e os agentes. Cada ferramenta exige um escopo, e o token só vê e só chama as
+ferramentas do escopo que ele tem:
+
+| Escopo | Ferramentas |
+|---|---|
+| `read` | `listar_ligacoes`, `ler_ligacao`, `listar_agentes` |
+| `write` | nenhuma, por enquanto |
+
+- **Tokens já criados** têm todos o escopo `read`, e continuam funcionando sem mudança.
+- Um escopo não inclui o outro. Se um dia houver ferramenta que escreve, os tokens já criados não a
+  alcançam: será preciso criar um token novo para ela.
+- Sem o escopo, a ferramenta não aparece em `tools/list`, e chamá-la devolve o erro `-32003`
+  (`insufficient_scope`).
