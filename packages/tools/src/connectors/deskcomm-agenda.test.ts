@@ -8,7 +8,7 @@ import { createDeskcommAgendaClient, type DeskcommAgendaConfig } from "./deskcom
 /** Terça, 17/11/2026, 12h em São Paulo. */
 const AGORA = new Date("2026-11-17T15:00:00.000Z");
 const CRM = "https://crm.exemplo.com";
-const CHAVE = "5f0c1c1e-8a52-4c7e-9a43-2f6d0f2b9e10";
+const CHAVE = "00000000-0000-4000-8000-000000000001";
 const QUEM_LIGOU = "+14155550123";
 const CONTATO = "0b6f6d38-3c7e-4f7e-9d0a-1f1d6c0f5e11";
 const OUTRO_CONTATO = "7c1e2a90-55d4-4b0b-8f3e-6a0d2b9c4e22";
