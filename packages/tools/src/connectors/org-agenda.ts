@@ -1,4 +1,4 @@
-import { WHATSAPP_CONNECTOR_KEY, type Clock, type OrgQuery } from "@deskvoice/core";
+import { installationIdOf, WHATSAPP_CONNECTOR_KEY, type Clock, type OrgQuery } from "@deskvoice/core";
 import type { McpNet } from "../mcp/client";
 import { readSetting } from "../settings";
 import type { AgendaClient } from "./agenda";
@@ -45,7 +45,7 @@ export async function loadOrgAgenda(q: OrgQuery, secretKey: Buffer, deps: OrgAge
   const connector = await loadWhatsAppConnector(q, secretKey);
   if (connector === null || connector.type !== "deskcomm" || !connector.crmUrl) return null;
   return createDeskcommAgendaClient(
-    { baseUrl: connector.crmUrl, token: connector.token, ...(connector.channelSessionId !== undefined && { channelSessionId: connector.channelSessionId }) },
+    { baseUrl: connector.crmUrl, token: connector.token, installationId: installationIdOf(secretKey), ...(connector.channelSessionId !== undefined && { channelSessionId: connector.channelSessionId }) },
     { clock: deps.clock, ...(deps.net !== undefined && { net: deps.net }) },
   );
 }

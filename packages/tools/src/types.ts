@@ -1,6 +1,6 @@
 import type { ApprovalOutcome, Clock, OrgQuery } from "@deskvoice/core";
 import type { ZodType } from "zod";
-import type { AgendaClient } from "./connectors/agenda";
+import type { AgendaClient, AgendaWriteTrace } from "./connectors/agenda";
 
 export interface ToolContext {
   organizationId: string;
@@ -111,6 +111,11 @@ export interface ToolResult {
    * que para o modelo têm a mesma resposta.
    */
   reason?: "unknown_name" | "not_allowed_for_agent";
+  /**
+   * O rastro da escrita em outro sistema (a chave, o recibo, o id do que foi gravado), só para o operador:
+   * o `runTool` grava no `tool_result`, no sucesso e na falha, e tira do que devolve ao modelo.
+   */
+  trace?: AgendaWriteTrace;
   /**
    * Quanto o servidor de fora levou para responder, medido por quem fala com ele (o MCP), sem contar a
    * espera da aprovação humana. Só existe quando o servidor respondeu: aprovação negada, teto, prazo

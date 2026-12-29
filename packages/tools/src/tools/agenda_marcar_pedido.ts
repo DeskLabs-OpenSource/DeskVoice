@@ -48,7 +48,7 @@ export function createAgendaMarcarPedido(deps: ToolDeps = {}) {
 
       ctx.say(agendaWaitLine("booking", ctx.language));
       try {
-        const result = await client.bookAt({ serviceType: input.service_type, day: input.day, time: input.time, callerE164, callId: ctx.callId });
+        const result = await client.bookAt({ serviceType: input.service_type, day: input.day, time: input.time, callerE164, callId: ctx.callId, agentId: ctx.agentId });
         if (!result.booked) {
           const data = { booked: false, timezone: result.timezone, alternatives: result.alternatives };
           if (result.alternatives.length === 0) {
@@ -59,6 +59,7 @@ export function createAgendaMarcarPedido(deps: ToolDeps = {}) {
                 `${input.time} não está livre em ${input.day}, e nada foi marcado. A agenda não tem outro horário livre nesse dia: ` +
                 "pergunte outro dia e consulte com agenda_horarios_livres, ou anote o pedido para a equipe (create_task).",
               data,
+              trace: result.trace,
             };
           }
           const spoken = result.alternatives
@@ -72,6 +73,7 @@ export function createAgendaMarcarPedido(deps: ToolDeps = {}) {
               `${input.time} não está livre em ${input.day}, e nada foi marcado. Ofereça os horários livres desse mesmo dia, um por vez: ${spoken}. ` +
               "Depois que ela escolher e confirmar em voz alta, chame agenda_marcar com o horário exato de data.alternatives e confirmed=true.",
             data,
+            trace: result.trace,
           };
         }
 
@@ -85,6 +87,7 @@ export function createAgendaMarcarPedido(deps: ToolDeps = {}) {
             : "Horário marcado. Confirme com a pessoa o dia e a hora e diga que o horário está reservado. " +
               "Guarde o identificador do agendamento para uma remarcação.",
           data: { appointmentId: appointment.id, startsAt: appointment.startsAt, awaitingConfirmation: appointment.awaitingConfirmation },
+          trace: result.trace,
         };
       } catch (error) {
         return agendaFailure(error, "o horário não foi marcado", "o horário");
