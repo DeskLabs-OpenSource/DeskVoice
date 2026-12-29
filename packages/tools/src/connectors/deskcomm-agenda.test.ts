@@ -559,6 +559,28 @@ describe("cliente da agenda do DeskcommCRM", () => {
       await rejeita(agenda.bookAt(pedido), "uncertain");
       expect(await agenda.bookAt({ ...pedido, time: "15:00" })).toMatchObject({ booked: false });
     });
+
+    // A escrita caiu sem resposta, e o CRM parou de vez: a repetição nem chega à escrita.
+    it.each(["crm_list_event_types", "crm_search_contacts"])("a repetição que falha em %s, antes da escrita, não desfaz a dúvida da primeira", async (leitura) => {
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
+      let caiu = false;
+      const crm = crmFalso({
+        quebra: (tool) => {
+          if (tool === "crm_book_appointment" || tool === "crm_find_and_book_appointment") return json({}, 502);
+          return caiu && tool === leitura ? json({}, 401) : undefined;
+        },
+      });
+      const agenda = comChaves(crm);
+      await rejeita(agenda.book(MARCAR), "uncertain");
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      caiu = true;
+
+      expect((await rejeita(agenda.book({ ...MARCAR, startsAt: "2026-11-19T17:00:00Z" }), "uncertain")).trace).toEqual({ idempotencyKey: "chave-1" });
+      expect((await rejeita(agenda.bookAt(pedido), "uncertain")).trace).toEqual({ idempotencyKey: "chave-2" });
+      // Outro horário e outra ligação não têm escrita em dúvida: nada foi marcado.
+      await rejeita(agenda.bookAt({ ...pedido, time: "15:00" }), "unavailable");
+      await rejeita(agenda.book({ ...MARCAR, callId: "call-2" }), "unavailable");
+    });
   });
 
   // Os dois lados do protocolo da DeskLabs (decisão 0025): o contexto que vai, o recibo que volta e a
@@ -734,12 +756,76 @@ describe("cliente da agenda do DeskcommCRM", () => {
       let quedas = 1;
       const crm = crmFalso({
         tools: { crm_find_and_book_appointment: () => ocupado },
-        quebra: (tool) => (tool === "crm_find_and_book_appointment" && quedas-- > 0 ? json({}, 502) : undefined),
+        // A primeira tentativa terminou: o CRM respondeu a ela, com o id do pedido.
+        quebra: (tool) => (tool === "crm_find_and_book_appointment" && quedas-- > 0 ? new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } }) : undefined),
         meta: () => ({ _meta: { "desklabs.protocol/receipt": recibo({ state: "rejected", outcome: "not_applied", resource: undefined }) } }),
       });
       const agenda = cliente(crm);
       await rejeita(agenda.bookAt(DITO), "uncertain");
       expect(await agenda.bookAt(DITO)).toMatchObject({ booked: false, trace: { receipt: { outcome: "not_applied" } } });
+    });
+
+    /** `tool` some na primeira vez, sem resposta nenhuma; da segunda em diante devolve `corpo` com o recibo `extra`. */
+    const repeteERecusa = (tool: string, corpo: unknown, extra: Record<string, unknown>, consulta: () => unknown, primeira: () => Reply = () => json({}, 502)) => {
+      let quedas = 1;
+      return crmFalso({
+        requestId: "req-2",
+        tools: { [tool]: () => corpo, desklabs_get_receipt: consulta, crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (name) => (name === tool && quedas-- > 0 ? primeira() : undefined),
+        meta: (name) => (name === tool ? { _meta: { "desklabs.protocol/receipt": recibo({ state: "rejected", outcome: "not_applied", resource: undefined, ...extra }) } } : undefined),
+      });
+    };
+    const LIVRES = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
+    const SEM_RECIBO = () => ({ found: false, absence_is_proof: true });
+
+    it("a repetição recusada com not_applied, e a primeira tentativa sem resposta: ela ainda pode gravar, e nada vira negativa", async () => {
+      const dito = cliente(repeteERecusa("crm_find_and_book_appointment", LIVRES, {}, SEM_RECIBO));
+      await rejeita(dito.bookAt(DITO), "uncertain");
+      await rejeita(dito.bookAt(DITO), "uncertain");
+
+      const marcou = cliente(repeteERecusa("crm_book_appointment", { marcado: false, motivo: "agenda_horario_indisponivel" }, {}, SEM_RECIBO));
+      await rejeita(marcou.book(MARCAR), "uncertain");
+      await rejeita(marcou.book(MARCAR), "uncertain");
+
+      const remarcou = cliente(repeteERecusa("crm_reschedule_appointment", { remarcado: false, motivo: "horario_indisponivel" }, {}, SEM_RECIBO));
+      await rejeita(remarcou.reschedule(REMARCAR), "uncertain");
+      await rejeita(remarcou.reschedule(REMARCAR), "uncertain");
+    });
+
+    it("a mesma repetição, quando o recibo guardado diz que a primeira gravou: marcado, sem oferecer outro horário", async () => {
+      let consultas = 0;
+      const crm = repeteERecusa("crm_find_and_book_appointment", LIVRES, {}, () => ((consultas += 1) === 1 ? SEM_RECIBO() : achado()()));
+      const agenda = cliente(crm);
+      await rejeita(agenda.bookAt(DITO), "uncertain");
+      expect(await agenda.bookAt(DITO)).toMatchObject({ booked: true, appointment: { id: COMPROMISSO }, trace: { settledBy: "receipt" } });
+    });
+
+    it("idempotency_conflict na repetição diz que a chave já foi usada, e não que nada gravou: o recibo dele não prova", async () => {
+      const conflito = { marcado: false, motivo: "idempotency_conflict", mensagem: "x" };
+      const respondida = () => new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } });
+      const error = { code: "idempotency_conflict", retry: "never" };
+      for (const primeira of [() => json({}, 502), respondida]) {
+        const incerta = cliente(repeteERecusa("crm_find_and_book_appointment", conflito, { error }, () => ({ found: false }), primeira));
+        await rejeita(incerta.bookAt(DITO), "uncertain");
+        const falha = await rejeita(incerta.bookAt(DITO), "uncertain");
+        expect(falha.trace).not.toHaveProperty("receipt");
+
+        let consultas = 0;
+        const gravou = cliente(repeteERecusa("crm_find_and_book_appointment", conflito, { error }, () => ((consultas += 1) === 1 ? { found: false } : achado()()), primeira));
+        await rejeita(gravou.bookAt(DITO), "uncertain");
+        expect(await gravou.bookAt(DITO)).toMatchObject({ booked: true, appointment: { id: COMPROMISSO } });
+      }
+    });
+
+    it("recusa com recibo not_applied na primeira tentativa continua recusa, ainda que a resposta não traga o X-Request-Id", async () => {
+      const crm = crmFalso({
+        quebra: (tool) =>
+          tool === "crm_book_appointment"
+            ? { result: { content: [{ type: "text", text: "x" }], isError: true, _meta: { "desklabs.protocol/receipt": recibo({ state: "rejected", outcome: "not_applied", resource: undefined, error: { code: "rate_limited" } }) } } }
+            : undefined,
+      });
+      expect((await rejeita(cliente(crm).book(MARCAR), "refused", "other")).trace).toMatchObject({ settledBy: "receipt" });
+      expect(nomes(crm)).not.toContain("desklabs_get_receipt");
     });
 
     /** A primeira remarcação estoura o prazo; a segunda recebe `resposta`. */

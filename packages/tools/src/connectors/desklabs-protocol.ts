@@ -10,6 +10,7 @@ import type { AgendaReceipt } from "./agenda";
 const PROTOCOL_VERSION = "0.1.0";
 const CONTEXT_KEY = "desklabs.protocol/context";
 const RECEIPT_KEY = "desklabs.protocol/receipt";
+const ERROR_KEY = "desklabs.protocol/error";
 export const GET_RECEIPT_TOOL = "desklabs_get_receipt";
 
 /**
@@ -51,7 +52,19 @@ export function parseReceipt(value: unknown, key: string): { receipt: AgendaRece
   return { receipt: { id: receipt_id, state, outcome, deduplicated, occurredAt: occurred_at }, ...(appointmentId !== undefined && { appointmentId }) };
 }
 
-export const receiptInMeta = (meta: Record<string, unknown> | undefined, key: string) => parseReceipt(meta?.[RECEIPT_KEY], key);
+const errorShape = z.object({ code: z.string() });
+
+/** O código do erro do protocolo numa resposta: em `_meta`, quando não há recibo, ou dentro do recibo. */
+export function errorCodeInMeta(meta: Record<string, unknown> | undefined): string | undefined {
+  return errorShape.safeParse(meta?.[ERROR_KEY]).data?.code ?? z.object({ error: errorShape }).safeParse(meta?.[RECEIPT_KEY]).data?.error.code;
+}
+
+/**
+ * O recibo que veio com a resposta à escrita. O de um conflito de chave é ignorado: ele fala do pedido
+ * recusado, e a chave já foi usada por uma entrega anterior, que pode ter gravado.
+ */
+export const receiptInMeta = (meta: Record<string, unknown> | undefined, key: string) =>
+  errorCodeInMeta(meta) === "idempotency_conflict" ? undefined : parseReceipt(meta?.[RECEIPT_KEY], key);
 
 /** O que o recibo prova. `not_applied` só vale de um trabalho que terminou: o que ainda corre pode aplicar. */
 export function provenOutcome(receipt: AgendaReceipt | undefined): "applied" | "not_applied" | undefined {
