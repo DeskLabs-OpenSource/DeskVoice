@@ -66,6 +66,13 @@ export function errorCodeInMeta(meta: Record<string, unknown> | undefined): stri
 export const receiptInMeta = (meta: Record<string, unknown> | undefined, key: string) =>
   errorCodeInMeta(meta) === "idempotency_conflict" ? undefined : parseReceipt(meta?.[RECEIPT_KEY], key);
 
+/**
+ * O CRM recusou antes de haver recibo, e o erro diz que nada foi gravado? Havendo recibo, quem fala é ele. O
+ * conflito de chave fica de fora pelo mesmo motivo de `receiptInMeta`.
+ */
+export const refusedInMeta = (meta: Record<string, unknown> | undefined): boolean =>
+  meta?.[RECEIPT_KEY] === undefined && errorCodeInMeta(meta) !== "idempotency_conflict" && errorShape.extend({ outcome: z.literal("not_applied") }).safeParse(meta?.[ERROR_KEY]).success;
+
 /** O que o recibo prova. `not_applied` só vale de um trabalho que terminou: o que ainda corre pode aplicar. */
 export function provenOutcome(receipt: AgendaReceipt | undefined): "applied" | "not_applied" | undefined {
   if (receipt?.outcome === "applied") return "applied";

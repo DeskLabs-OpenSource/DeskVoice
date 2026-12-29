@@ -828,6 +828,58 @@ describe("cliente da agenda do DeskcommCRM", () => {
       expect(nomes(crm)).not.toContain("desklabs_get_receipt");
     });
 
+    /** A resposta do CRM que recusa sem recibo: só o erro do protocolo em `_meta`. */
+    const erroSemRecibo = (code: string, outcome = "not_applied", extra: Record<string, unknown> = {}) => ({
+      result: { content: [{ type: "text", text: "x" }], isError: true, _meta: { "desklabs.protocol/error": { code, outcome, retry: "never" }, ...extra } },
+    });
+    const NAO_PROVA = () => ({ found: false, absence_is_proof: false });
+    const ESCRITAS: [string, (agenda: ReturnType<typeof cliente>) => Promise<unknown>][] = [
+      ["crm_book_appointment", (agenda) => agenda.book(MARCAR)],
+      ["crm_find_and_book_appointment", (agenda) => agenda.bookAt(DITO)],
+      ["crm_reschedule_appointment", (agenda) => agenda.reschedule(REMARCAR)],
+    ];
+    /** `tool` responde `respostas` na ordem, e a última se repete; a consulta do recibo nada prova. */
+    const responde = (tool: string, ...respostas: (() => Reply)[]) => {
+      let vez = 0;
+      return crmFalso({
+        tools: { desklabs_get_receipt: NAO_PROVA, crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (name) => (name === tool ? respostas[Math.min(vez++, respostas.length - 1)]?.() : undefined),
+      });
+    };
+
+    describe.each(ESCRITAS)("erro do protocolo sem recibo em %s", (tool, escreve) => {
+      it.each([["forbidden", "unauthorized"], ["rate_limited", "rate_limited"], ["invalid_request", undefined]])("%s com not_applied: recusa, sem consultar o recibo, e a seguinte também", async (code, motivo) => {
+        const crm = responde(tool, () => erroSemRecibo(code));
+        const agenda = cliente(crm);
+        for (let vez = 0; vez < 2; vez += 1) {
+          const error = await rejeita(escreve(agenda), "refused", "other");
+          expect(error.failure).toBe(motivo);
+          expect(error.trace).toEqual({ idempotencyKey: CHAVE });
+        }
+        expect(nomes(crm)).not.toContain("desklabs_get_receipt");
+      });
+
+      it("com uma tentativa anterior sem resposta, ela ainda pode gravar: continua incerto", async () => {
+        const agenda = cliente(responde(tool, () => json({}, 502), () => erroSemRecibo("forbidden")));
+        for (let vez = 0; vez < 3; vez += 1) await rejeita(escreve(agenda), "uncertain");
+      });
+
+      it("a anterior respondida, embora incerta, não segura a recusa", async () => {
+        const agenda = cliente(responde(tool, () => new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } }), () => erroSemRecibo("forbidden")));
+        await rejeita(escreve(agenda), "uncertain");
+        await rejeita(escreve(agenda), "refused", "other");
+      });
+
+      it.each<[string, () => Reply]>([
+        ["idempotency_conflict só no erro: a chave já foi usada, e quem a usou pode ter gravado", () => erroSemRecibo("idempotency_conflict")],
+        ["outcome unknown", () => erroSemRecibo("forbidden", "unknown")],
+        ["erro sem outcome", () => ({ result: { content: [], isError: true, _meta: { "desklabs.protocol/error": { code: "forbidden" } } } })],
+        ["um recibo que diz que não se sabe vale mais que o erro", () => erroSemRecibo("forbidden", "not_applied", { "desklabs.protocol/receipt": recibo({ state: "working", outcome: "unknown" }) })],
+      ])("%s: incerto", async (_label, resposta) => {
+        await rejeita(escreve(cliente(responde(tool, resposta))), "uncertain");
+      });
+    });
+
     /** A primeira remarcação estoura o prazo; a segunda recebe `resposta`. */
     const depoisDoSilencio = (resposta: () => Reply, consulta: () => unknown) => {
       let tentativas = 0;

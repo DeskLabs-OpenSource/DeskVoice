@@ -19,7 +19,7 @@ import {
   type BookAtResult,
   type AgendaWriteTrace,
 } from "./agenda";
-import { callContextMeta, errorCodeInMeta, GET_RECEIPT_TOOL, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape } from "./desklabs-protocol";
+import { callContextMeta, errorCodeInMeta, GET_RECEIPT_TOOL, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape, refusedInMeta } from "./desklabs-protocol";
 
 /**
  * O cliente da agenda do DeskcommCRM, pelo MCP do CRM (decisão
@@ -198,6 +198,13 @@ interface UncertainWrite {
   unanswered?: boolean;
 }
 
+/** Uma tentativa de escrita: a operação, o rastro e se o CRM a recusou com um erro que diz que nada foi gravado. */
+interface WriteAttempt {
+  operation: UncertainWrite;
+  trace: AgendaWriteTrace;
+  refused?: boolean;
+}
+
 /**
  * Recusas em que a escrita pode ter acontecido: a mesma chave ainda corre, já foi usada (cada operação tem a
  * sua, então quem a usou foi uma entrega anterior deste pedido), ou outro sistema não confirmou.
@@ -266,9 +273,9 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
    * `unavailable` numa leitura e `uncertain` numa escrita: o CRM pode ter gravado antes de falhar. Na
    * escrita (`writing`), o que a resposta traz de rastro entra em `trace` antes de qualquer conferência.
    */
-  async function call(deadline: number, name: string, args: Record<string, unknown>, writing?: { operation: UncertainWrite; trace: AgendaWriteTrace }): Promise<unknown> {
+  async function call(deadline: number, name: string, args: Record<string, unknown>, writing?: WriteAttempt): Promise<unknown> {
     const server = { ...endpoint, timeoutSeconds: remainingMs(deadline, name) / 1000 };
-    const result = await (writing === undefined ? callTool(server, name, args, net) : callWriting(server, name, args, writing.operation, writing.trace));
+    const result = await (writing === undefined ? callTool(server, name, args, net) : callWriting(server, name, args, writing));
     const failed = writing !== undefined ? "uncertain" : "unavailable";
     if (result.isError) throw new AgendaError(failed, `${name} answered isError`, "other", undefined, FAILURE_BY_CODE.get(errorCodeInMeta(result.meta) ?? ""));
     try {
@@ -278,11 +285,14 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     }
   }
 
-  async function callWriting(server: McpEndpoint, name: string, args: Record<string, unknown>, operation: UncertainWrite, trace: AgendaWriteTrace) {
+  async function callWriting(server: McpEndpoint, name: string, args: Record<string, unknown>, attempt: WriteAttempt) {
+    const { operation, trace } = attempt;
     try {
       const result = await callTool(server, name, args, net, { "Idempotency-Key": operation.key }, operation.meta);
       trace.requestId = result.requestId;
       noteReceipt(trace, receiptInMeta(result.meta, operation.key));
+      attempt.refused = result.isError && refusedInMeta(result.meta);
+      if (attempt.refused) speaksProtocol.add(endpoint.url);
       return result;
     } catch (error) {
       if (error instanceof McpHttpError) trace.requestId = error.requestId;
@@ -353,6 +363,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       operation = { identity, key, args, meta: callContextMeta({ idempotencyKey: key, callId: request.callId, agentId: request.agentId, installationId: config.installationId }) };
     }
     const trace: AgendaWriteTrace = { idempotencyKey: operation.key };
+    const attempt: WriteAttempt = { operation, trace };
     /**
      * Uma recusa desta tentativa deixa em aberto se a operação gravou? Sim, se uma anterior ficou sem
      * resposta (o CRM a recusou antes de ver a outra gravar), ou se há uma anterior, ou um recibo, e o
@@ -361,7 +372,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     const inDoubt = (): boolean => operation.unanswered === true || ((repeated || trace.receipt !== undefined) && provenOutcome(trace.receipt) !== "not_applied");
     const reserved = speaksProtocol.has(endpoint.url) ? Math.min(RECEIPT_LOOKUP_MS, (deadline - deps.clock.now().getTime()) / 2) : 0;
     try {
-      const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, { operation, trace }), inDoubt, trace));
+      const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, attempt), inDoubt, trace));
       uncertainWrites.delete(slot);
       return { ...result, trace };
     } catch (error) {
@@ -370,6 +381,10 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       // `unavailable` diz que esta tentativa não gravou. A anterior, incerta, continua incerta.
       const stillUncertain = error.kind === "unavailable" && repeated;
       if (error.kind !== "uncertain" && !doubtful && !stillUncertain) throw new AgendaError(error.kind, error.message, error.refusal, trace, error.failure);
+      if (attempt.refused === true && operation.unanswered !== true) {
+        uncertainWrites.delete(slot);
+        throw new AgendaError("refused", `${name} was refused before it was applied`, "other", trace, error.failure);
+      }
       if (trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
       const settled = await settle(deadline, operation, trace);
       const result = settled === "applied" ? applied(trace.appointmentId) : null;
