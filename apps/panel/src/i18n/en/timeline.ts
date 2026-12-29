@@ -128,6 +128,7 @@ const timeline: TimelineDictionary = {
     tool: "Tool",
     tool_running: "Running.",
     tool_args: "Data sent",
+    tool_trace: "Trace in the other system",
     tool_operator_detail: "Detail for the operator",
     tool_not_allowed_for_agent: "Integration not on this agent's list",
     tool_remote: "The server {server} answered in {seconds} s (not counting the approval wait).",
