@@ -89,8 +89,20 @@ continua como a 0001 descreve.
 - **O CRM precisa ser alcançado por endereço público.** O `safeFetch` recusa destino privado, e esta
   decisão não o afrouxa. Um CRM no mesmo servidor, por endereço privado, volta a ser pergunta.
 - **O que falta no CRM fica com o CRM:** nota de conversa por token (resumo da ligação), origem do
-  contato por token, criação de contato sem afirmar WhatsApp, e a chave de idempotência também na
-  remarcação. O DeskVoice não contorna nenhuma dessas faltas.
+  contato por token e criação de contato sem afirmar WhatsApp. O DeskVoice não contorna nenhuma
+  dessas faltas. A chave de idempotência na remarcação, que estava nesta lista, chegou no CRM 1.128.0.
+
+**Resultado incerto (29/12/2026).** Quando o pedido de escrita sai e a resposta não volta, vale para
+marcar e para remarcar:
+
+- Repetir o mesmo pedido, na mesma ligação, leva a mesma `Idempotency-Key` e o mesmo corpo. Depois de
+  gravado, ou se o pedido muda, a chave é nova: voltar a um horário anterior é outra intenção.
+- A chave vai só no cabeçalho. Um CRM anterior à 1.128.0 a ignora na remarcação, e por isso o cliente
+  nunca repete uma escrita por conta própria.
+- Na remarcação, o cliente confere a agenda por leitura com o que sobrou do prazo. Achou o compromisso
+  no horário novo: remarcado. Não achou: continua incerto, porque a escrita pode ainda estar correndo.
+  Se o prazo inteiro foi gasto esperando a resposta, não há conferência, e a equipe confere.
+- "Horário ocupado" na repetição de uma marcação incerta não é recusa: pode ser a própria marcação.
 
 **Fatias:** a ordem e o que cada uma entrega estão na issue
 [#330](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/330). Este registro só fixa a porta e

@@ -53,7 +53,7 @@ export interface DeskcommAgendaConfig {
 export interface DeskcommAgendaDeps {
   clock: Clock;
   net?: McpNet;
-  /** A chave de idempotência de cada marcação. Em teste, fixa. */
+  /** A chave de idempotência de cada escrita nova. O CRM só aceita UUID. Em teste, fixa. */
   newIdempotencyKey?: () => string;
 }
 
@@ -189,6 +189,14 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
    * "a equipe confirma". Guardado pela ligação, com teto, porque o cliente é da organização.
    */
   const provisionalByCall = new Map<string, boolean>();
+  /**
+   * A última escrita de resultado incerto, por ligação e por alvo. Repetir o MESMO pedido enquanto ele
+   * está incerto é a mesma operação: leva a mesma chave e o mesmo corpo, e o CRM devolve o recibo em vez
+   * de gravar duas vezes. Gravou, ou o pedido mudou: é operação nova, com chave nova. Por isso a chave
+   * não sai de um hash dos argumentos: sexta, segunda e sexta de novo são três intenções, e a terceira
+   * receberia o recibo da primeira sem mover nada.
+   */
+  const uncertainWrites = new Map<string, { identity: string; key: string; args: Record<string, unknown> }>();
   /** O relógio de uma operação: o instante em que ela acaba, pelo `Clock`. */
   const startOperation = (): number => deps.clock.now().getTime() + operationMs;
   /**
@@ -220,6 +228,64 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       return JSON.parse(result.text) as unknown;
     } catch {
       throw new AgendaError(failed, `${name} answered something that is not JSON`);
+    }
+  }
+
+  /**
+   * Uma escrita, com a identidade dela. `target` é o que a operação muda, dentro da ligação; `identity`
+   * é o pedido, sem depender de como o instante foi escrito.
+   *
+   * A chave vai só no cabeçalho. Um CRM anterior à 1.128.0 a aceita e a ignora na remarcação: lá a
+   * repetição não tem proteção do servidor, e por isso o cliente nunca repete por conta própria.
+   */
+  async function write<T>(
+    deadline: number,
+    name: string,
+    target: string,
+    identity: string,
+    args: Record<string, unknown>,
+    read: (payload: unknown, repeated: boolean) => T,
+  ): Promise<T> {
+    const slot = `${name}|${target}`;
+    const pending = uncertainWrites.get(slot);
+    const repeated = pending?.identity === identity;
+    const operation = repeated ? pending : { identity, key: newKey(), args };
+    try {
+      const result = await guard(true, async () => read(await call(deadline, name, operation.args, true, { "Idempotency-Key": operation.key }), repeated));
+      uncertainWrites.delete(slot);
+      return result;
+    } catch (error) {
+      if (error instanceof AgendaError && error.kind === "uncertain") {
+        uncertainWrites.delete(slot);
+        uncertainWrites.set(slot, operation);
+        if (uncertainWrites.size > 500) uncertainWrites.delete(uncertainWrites.keys().next().value as string);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * O compromisso já está no horário pedido? Só uma leitura, com o que sobrou do prazo: serve em qualquer
+   * versão do CRM e não repete efeito. Achou: a remarcação aconteceu. Não achou, ou a leitura falhou: não
+   * prova nada (a escrita pode ainda estar correndo), e o resultado segue incerto.
+   */
+  async function rescheduledTo(deadline: number, appointmentId: string, startsAt: string): Promise<AgendaAppointment | null> {
+    const at = new Date(startsAt).getTime();
+    try {
+      const payload = await call(deadline, "crm_list_appointments", {
+        de: new Date(at).toISOString(),
+        ate: new Date(at + 60_000).toISOString(),
+        limite: MAX_SLOTS,
+      });
+      const parsed = upcomingShape.safeParse(payload);
+      if (!parsed.success) return null;
+      const found = parsed.data.compromissos.find(
+        (appointment) => appointment.id === appointmentId && new Date(appointment.inicio).getTime() === at && STILL_ON.has(appointment.situacao),
+      );
+      return found === undefined ? null : { id: found.id, startsAt: found.inicio, awaitingConfirmation: found.situacao === "pending" };
+    } catch {
+      // A conferência é o melhor esforço: quem chama já tem o erro da escrita, e é ele que vale.
+      return null;
     }
   }
 
@@ -336,23 +402,23 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       const service = await guard(false, () => serviceOf(deadline, request.serviceType));
       const contactId = await guard(false, () => contactOf(deadline, request.callerE164));
       // Daqui em diante o pedido de escrita sai: falha que não é recusa é resultado incerto.
-      return guard(true, async () => {
-        const payload = await call(
-          deadline,
-          "crm_book_appointment",
-          { event_type_slug: service.slug, starts_at: request.startsAt, contact_id: contactId },
-          true,
-          { "Idempotency-Key": newKey() },
-        );
-        const parsed = bookedShape.safeParse(payload);
-        if (!parsed.success) throw refusalOf("crm_book_appointment", payload, true);
-        const provisional = provisionalByCall.get(request.callId) === true;
-        return {
-          id: parsed.data.compromisso.id,
-          startsAt: parsed.data.compromisso.starts_at,
-          awaitingConfirmation: parsed.data.aguarda_confirmacao || provisional,
-        };
-      });
+      return write(
+        deadline,
+        "crm_book_appointment",
+        `${request.callId}|${contactId}`,
+        `${service.slug}|${new Date(request.startsAt).getTime()}`,
+        { event_type_slug: service.slug, starts_at: request.startsAt, contact_id: contactId },
+        (payload) => {
+          const parsed = bookedShape.safeParse(payload);
+          if (!parsed.success) throw refusalOf("crm_book_appointment", payload, true);
+          const provisional = provisionalByCall.get(request.callId) === true;
+          return {
+            id: parsed.data.compromisso.id,
+            startsAt: parsed.data.compromisso.starts_at,
+            awaitingConfirmation: parsed.data.aguarda_confirmacao || provisional,
+          };
+        },
+      );
     },
 
     async bookAt(request: BookAtRequest): Promise<BookAtResult> {
@@ -360,50 +426,66 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       const service = await guard(false, () => serviceOf(deadline, request.serviceType));
       const contactId = await guard(false, () => contactOf(deadline, request.callerE164));
       // A consulta e a marcação são uma chamada só do lado do CRM: daqui em diante é escrita.
-      return guard(true, async () => {
-        const payload = await call(
-          deadline,
-          "crm_find_and_book_appointment",
-          { event_type_slug: service.slug, dia: request.day, horario: request.time, contact_id: contactId },
-          true,
-          { "Idempotency-Key": newKey() },
-        );
-        const booked = bookedAtShape.safeParse(payload);
-        if (booked.success) {
-          return {
-            booked: true,
-            appointment: {
-              id: booked.data.compromisso.id,
-              startsAt: booked.data.compromisso.starts_at,
-              awaitingConfirmation: booked.data.aguarda_confirmacao || booked.data.agenda_externa_nunca_lida === true,
-            },
-          };
-        }
-        const notFree = notFreeShape.safeParse(payload);
-        if (notFree.success) {
-          // A resposta de ocupado é uma consulta: a marcação ou a remarcação da alternativa, na mesma ligação, herda o aviso.
-          rememberProvisional(request.callId, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
-          return {
-            booked: false,
-            timezone: notFree.data.fuso_da_regra,
-            alternatives: notFree.data.horarios.map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim })),
-          };
-        }
-        throw refusalOf("crm_find_and_book_appointment", payload, true);
-      });
+      return write<BookAtResult>(
+        deadline,
+        "crm_find_and_book_appointment",
+        `${request.callId}|${contactId}`,
+        `${service.slug}|${request.day}|${request.time}`,
+        { event_type_slug: service.slug, dia: request.day, horario: request.time, contact_id: contactId },
+        (payload, repeated) => {
+          const booked = bookedAtShape.safeParse(payload);
+          if (booked.success) {
+            return {
+              booked: true,
+              appointment: {
+                id: booked.data.compromisso.id,
+                startsAt: booked.data.compromisso.starts_at,
+                awaitingConfirmation: booked.data.aguarda_confirmacao || booked.data.agenda_externa_nunca_lida === true,
+              },
+            };
+          }
+          const notFree = notFreeShape.safeParse(payload);
+          // O CRM confere a vaga antes de olhar a chave. Depois de um resultado incerto, "ocupado" pode ser a
+          // própria marcação que gravou: oferecer outro horário deixaria a pessoa com dois compromissos.
+          if (notFree.success && repeated) throw new AgendaError("uncertain", "slot taken after an uncertain booking of the same slot");
+          if (notFree.success) {
+            // A resposta de ocupado é uma consulta: a marcação ou a remarcação da alternativa, na mesma ligação, herda o aviso.
+            rememberProvisional(request.callId, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
+            return {
+              booked: false,
+              timezone: notFree.data.fuso_da_regra,
+              alternatives: notFree.data.horarios.map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim })),
+            };
+          }
+          throw refusalOf("crm_find_and_book_appointment", payload, true);
+        },
+      );
     },
 
     async reschedule(request: RescheduleRequest): Promise<AgendaAppointment> {
-      // O CRM não repassa a chave de idempotência na remarcação: ela não é repetida em caso nenhum.
       const deadline = startOperation();
-      return guard(true, async () => {
-        const payload = await call(deadline, "crm_reschedule_appointment", { appointment_id: request.appointmentId, new_starts_at: request.startsAt }, true);
-        const parsed = rescheduledShape.safeParse(payload);
-        if (!parsed.success) throw refusalOf("crm_reschedule_appointment", payload, true);
-        const appointment = parsed.data.compromisso;
-        const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
-        return { id: appointment.id, startsAt, awaitingConfirmation: provisionalByCall.get(request.callId) === true };
-      });
+      try {
+        return await write(
+          deadline,
+          "crm_reschedule_appointment",
+          `${request.callId}|${request.appointmentId}`,
+          String(new Date(request.startsAt).getTime()),
+          { appointment_id: request.appointmentId, new_starts_at: request.startsAt },
+          (payload) => {
+            const parsed = rescheduledShape.safeParse(payload);
+            if (!parsed.success) throw refusalOf("crm_reschedule_appointment", payload, true);
+            const appointment = parsed.data.compromisso;
+            const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
+            return { id: appointment.id, startsAt, awaitingConfirmation: provisionalByCall.get(request.callId) === true };
+          },
+        );
+      } catch (error) {
+        if (!(error instanceof AgendaError) || error.kind !== "uncertain") throw error;
+        const confirmed = await rescheduledTo(deadline, request.appointmentId, request.startsAt);
+        if (confirmed === null) throw error;
+        uncertainWrites.delete(`crm_reschedule_appointment|${request.callId}|${request.appointmentId}`);
+        return { ...confirmed, awaitingConfirmation: confirmed.awaitingConfirmation || provisionalByCall.get(request.callId) === true };
+      }
     },
 
     async upcoming(request: UpcomingRequest): Promise<AgendaUpcoming> {

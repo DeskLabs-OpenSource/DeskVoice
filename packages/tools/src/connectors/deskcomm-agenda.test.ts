@@ -391,15 +391,16 @@ describe("cliente da agenda do DeskcommCRM", () => {
   });
 
   describe("remarcar", () => {
-    it("move o compromisso, sem chave de idempotência (o CRM não a repassa na remarcação)", async () => {
+    it("move o compromisso com a chave de idempotência no cabeçalho, e nunca como argumento", async () => {
       const crm = crmFalso();
 
       const remarcado = await cliente(crm).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" });
 
       expect(remarcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-20T17:00:00+00:00", awaitingConfirmation: false });
       const [chamada] = crm.chamadas();
-      expect(chamada).toMatchObject({ tool: "crm_reschedule_appointment", args: { appointment_id: COMPROMISSO, new_starts_at: "2026-11-20T14:00:00-03:00" } });
-      expect(chamada?.headers).not.toHaveProperty("idempotency-key");
+      // Só o cabeçalho: um CRM anterior à 1.128.0 o ignora, e um argumento novo é contrato que ele não tem.
+      expect(chamada?.args).toEqual({ appointment_id: COMPROMISSO, new_starts_at: "2026-11-20T14:00:00-03:00" });
+      expect(chamada?.headers["idempotency-key"]).toBe(CHAVE);
     });
 
     it("remarcar para o mesmo horário: o CRM devolve só o id, e o horário é o pedido", async () => {
@@ -417,6 +418,135 @@ describe("cliente da agenda do DeskcommCRM", () => {
       ["resposta fora da forma", { tools: { crm_reschedule_appointment: () => ({ remarcado: true }) } }, "uncertain"],
     ])("%s: rejeita", async (_label, options, kind, refusal) => {
       await rejeita(cliente(crmFalso(options), { timeoutSeconds: 0.2 }).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" }), kind, refusal);
+    });
+  });
+
+  describe("resultado incerto: a mesma operação guarda a identidade", () => {
+    const SEXTA = "2026-11-20T14:00:00-03:00";
+    const SEXTA_EM_UTC = "2026-11-20T17:00:00Z";
+    const SEGUNDA = "2026-11-23T14:00:00-03:00";
+    const VAZIA = { compromissos: [], proximo: null };
+
+    /** Um cliente com uma chave nova por operação, para ver quando ela se repete. */
+    function comChaves(crm: ReturnType<typeof crmFalso>, timeoutSeconds?: number) {
+      let next = 0;
+      return createDeskcommAgendaClient(
+        { baseUrl: CRM, token: "dsk_teste", ...(timeoutSeconds !== undefined && { timeoutSeconds }) },
+        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(next += 1)}` },
+      );
+    }
+    const escritas = (crm: ReturnType<typeof crmFalso>, tool: string) =>
+      crm.chamadas().filter((chamada) => chamada.tool === tool).map((chamada) => ({ key: chamada.headers["idempotency-key"], args: chamada.args }));
+    const remarcar = (startsAt: string, callId = "call-1") => ({ appointmentId: COMPROMISSO, startsAt, callId });
+    const remarcado = (args: Record<string, unknown>) => ({ remarcado: true, compromisso: { ...MARCADO.compromisso, starts_at: args.new_starts_at } });
+    /** Falha com HTTP 502 nas primeiras `times` chamadas da ferramenta, e depois responde. */
+    const cai = (target: string, times: number) => {
+      let failed = 0;
+      return (tool: string): Reply | undefined => (tool === target && (failed += 1) <= times ? json({}, 502) : undefined);
+    };
+
+    it("repetir o pedido leva a mesma chave e o mesmo corpo, ainda que o instante venha escrito de outro jeito", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado, crm_list_appointments: () => VAZIA }, quebra: cai("crm_reschedule_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.reschedule(remarcar(SEXTA)), "uncertain");
+      await agenda.reschedule(remarcar(SEXTA_EM_UTC));
+
+      const args = { appointment_id: COMPROMISSO, new_starts_at: SEXTA };
+      expect(escritas(crm, "crm_reschedule_appointment")).toEqual([{ key: "chave-1", args }, { key: "chave-1", args }]);
+    });
+
+    it("mudar de ideia é outra operação: sexta, segunda e sexta de novo levam três chaves", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado } });
+      const agenda = comChaves(crm);
+
+      for (const quando of [SEXTA, SEGUNDA, SEXTA]) await agenda.reschedule(remarcar(quando));
+
+      expect(escritas(crm, "crm_reschedule_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-2", "chave-3"]);
+    });
+
+    it("incerto, outro horário gravado e o primeiro de novo: a chave antiga não volta", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado, crm_list_appointments: () => VAZIA }, quebra: cai("crm_reschedule_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.reschedule(remarcar(SEXTA)), "uncertain");
+      await agenda.reschedule(remarcar(SEGUNDA));
+      await agenda.reschedule(remarcar(SEXTA));
+
+      expect(escritas(crm, "crm_reschedule_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-2", "chave-3"]);
+    });
+
+    it("outra ligação não herda a operação incerta", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado, crm_list_appointments: () => VAZIA }, quebra: cai("crm_reschedule_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.reschedule(remarcar(SEXTA)), "uncertain");
+      await agenda.reschedule(remarcar(SEXTA, "call-2"));
+
+      expect(escritas(crm, "crm_reschedule_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-2"]);
+    });
+
+    it("a resposta se perdeu e a agenda já mostra o horário novo: remarcado, sem segunda escrita", async () => {
+      const [compromisso] = COMPROMISSOS.compromissos;
+      const crm = crmFalso({
+        tools: { crm_list_appointments: () => ({ compromissos: [{ ...compromisso, id: COMPROMISSO, inicio: SEXTA_EM_UTC, situacao: "confirmed" }], proximo: null }) },
+        quebra: cai("crm_reschedule_appointment", 99),
+      });
+
+      expect(await comChaves(crm).reschedule(remarcar(SEXTA))).toEqual({ id: COMPROMISSO, startsAt: SEXTA_EM_UTC, awaitingConfirmation: false });
+
+      expect(crm.chamadas().map((chamada) => chamada.tool)).toEqual(["crm_reschedule_appointment", "crm_list_appointments"]);
+      expect(crm.chamadas()[1]?.args).toEqual({ de: "2026-11-20T17:00:00.000Z", ate: "2026-11-20T17:01:00.000Z", limite: 50 });
+    });
+
+    it.each<[string, () => unknown]>([
+      ["o compromisso não está no horário novo", () => VAZIA],
+      ["está lá outro compromisso", () => ({ compromissos: [{ ...COMPROMISSOS.compromissos[0], id: OUTRO_CONTATO, inicio: SEXTA_EM_UTC }], proximo: null })],
+      ["a conferência também falha", () => ({ motivo: "erro_interno" })],
+    ])("a conferência não prova a remarcação (%s): continua incerto, e nunca vira negativa", async (_label, listar) => {
+      const crm = crmFalso({ tools: { crm_list_appointments: listar }, quebra: cai("crm_reschedule_appointment", 99) });
+
+      await rejeita(comChaves(crm).reschedule(remarcar(SEXTA)), "uncertain");
+    });
+
+    it("recusa é resposta: não há o que conferir", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: () => ({ remarcado: false, motivo: "horario_indisponivel" }) } });
+
+      await rejeita(comChaves(crm).reschedule(remarcar(SEXTA)), "refused", "slot_unavailable");
+      expect(crm.chamadas().map((chamada) => chamada.tool)).toEqual(["crm_reschedule_appointment"]);
+    });
+
+    it("marcar de novo depois de um resultado incerto leva a mesma chave; depois de marcado, uma nova", async () => {
+      const crm = crmFalso({ quebra: cai("crm_book_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.book(MARCAR), "uncertain");
+      await agenda.book(MARCAR);
+      await agenda.book(MARCAR);
+
+      expect(escritas(crm, "crm_book_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-1", "chave-2"]);
+    });
+
+    it("marcar o dia e a hora ditos, de novo, depois de um resultado incerto: a mesma chave", async () => {
+      const crm = crmFalso({ quebra: cai("crm_find_and_book_appointment", 1) });
+      const agenda = comChaves(crm);
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      await agenda.bookAt(pedido);
+
+      expect(escritas(crm, "crm_find_and_book_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-1"]);
+    });
+
+    it("\"ocupado\" na repetição pode ser a própria marcação: continua incerto, e não oferece outro horário", async () => {
+      const ocupado = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
+      const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ocupado }, quebra: cai("crm_find_and_book_appointment", 1) });
+      const agenda = comChaves(crm);
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      expect(await agenda.bookAt({ ...pedido, time: "15:00" })).toMatchObject({ booked: false });
     });
   });
 
