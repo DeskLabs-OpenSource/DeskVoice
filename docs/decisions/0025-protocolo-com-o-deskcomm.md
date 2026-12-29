@@ -30,14 +30,30 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
    `not_applied` num estado terminal é recusa. Todo o resto (`unknown`, recibo de outra operação, resposta
    fora da forma, ferramenta que não existe, erro) segue pelo caminho da 0022, e nunca vira negativa.
 5. **A ausência do recibo só vira recusa com duas condições:** o CRM declara `absence_is_proof: true` e já
-   tinha respondido, com `X-Request-Id`, a toda tentativa da escrita. A ausência prova o instante da consulta. Uma escrita que
+   tinha respondido, com `X-Request-Id` ou recibo, a toda tentativa da escrita. A ausência prova o instante da consulta. Uma escrita que
    ficou sem resposta pode estar a caminho e gravar depois dele. Nesse caso, a repetição mantém a chave.
+   A mesma regra vale para a **recusa de uma repetição**: com uma tentativa anterior sem resposta, o recibo
+   `not_applied` que vem na recusa não basta, e o cliente consulta o recibo guardado. Sem ele, a fala é "a
+   equipe confere", mesmo que o horário seja de outra pessoa: custa uma conferência, e o erro contrário
+   deixaria a pessoa com dois compromissos.
 6. **A consulta tem 2 s, e a escrita os deixa guardados só com um CRM que já falou o protocolo.** A consulta
    é uma sessão MCP (três pedidos) e uma leitura por chave. Uma marcação usa de três a seis sessões dentro
    dos 10 s da operação, o que dá de 1,7 a 3,3 s para cada: 2 s é a parte de uma. O número é proposta, a
    confirmar com a latência medida. Com pouco prazo, a escrita guarda no máximo a metade do que resta. Com
    um CRM antigo, ou na primeira escrita depois de o processo subir, ela fica com o prazo inteiro, como
    antes: cortá-la cedo sem ter a quem perguntar só criaria incerteza.
+7. **`idempotency_conflict` é incerto, e o recibo dele é ignorado.** Cada operação tem a própria chave e
+   repete o mesmo corpo: se o CRM diz que a chave já foi usada, foi por uma entrega anterior, que pode ter
+   gravado.
+8. **O que falha antes da escrita não desfaz a dúvida da escrita anterior.** Se a leitura do tipo ou do
+   contato falha e a mesma ferramenta já tem uma marcação incerta para aquele horário, na mesma ligação, o
+   resultado é incerto, com a chave dela no rastro.
+9. **A marcação do dia e da hora ditos, provada só pelo recibo, é dita como "a equipe ainda confirma"**, a não
+   ser que uma consulta da mesma ligação já tenha dito que a agenda estava conferida. O recibo informa se
+   falta aprovação (`approval`), e não se a agenda externa já foi lida, que é o outro motivo dessa fala. A
+   pessoa pode ouvir que falta confirmar um horário já confirmado; o contrário seria uma promessa sem base.
+10. **A falha técnica diz o motivo ao operador** (`reason` no `tool_result`): credencial recusada, limite de
+    chamadas, erro do outro sistema, prazo ou rede. É uma lista fechada, sem nada do que o CRM escreveu.
 
 ## Alternativas descartadas
 
@@ -51,7 +67,16 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
 
 ## O que falta
 
-- A chave e o corpo de uma escrita incerta vivem na memória do processo. Se ele cair no meio da ligação, a
-  ligação cai junto, e a chave se perde: o requisito `ACTIONS-CALLER-08` do protocolo não é cumprido.
+- **O requisito `ACTIONS-CALLER-08` do protocolo não é cumprido.** A chave e o corpo de uma escrita incerta
+  vivem na memória do processo, e a chave só chega à linha do tempo com o `tool_result`, depois da resposta
+  ou do prazo. Se o processo cair com a escrita em curso, a ligação cai junto, e ficam gravados só a
+  ferramenta e os argumentos (`tool_called`): a equipe acha o compromisso pelo id da ligação, que o CRM
+  guarda como correlação, ou pela agenda. Se cair depois do `tool_result` incerto, a chave está no rastro,
+  mas nada a consulta sozinho. Quem ligar de novo abre outra operação, com outra chave. Reaproveitar pede
+  gravar a chave antes do envio e um trabalho que a consulte depois: reabre se a queda no meio da escrita
+  for medida.
+- O limite de chamadas que o CRM responde dentro do MCP a uma leitura vem sem código, só com texto: a linha
+  do tempo fica sem o motivo. No HTTP 429 e no recibo da escrita, ele aparece.
 - As leituras, a criação do contato pela REST, a mensagem e a nota não levam contexto.
-- Nada disto rodou contra um DeskcommCRM real. Os testes usam o CRM simulado.
+- Os testes do repositório usam o CRM simulado. A conversa com o código real do CRM, por HTTP e com Postgres,
+  foi exercitada uma vez, à parte, em 29/12/2026, antes dos itens 7 a 10. Nenhuma ligação com voz a exercitou.

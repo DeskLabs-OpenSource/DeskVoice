@@ -109,7 +109,7 @@ marcar e para remarcar:
   Se o prazo inteiro foi gasto esperando a resposta, não há conferência, e a equipe confere.
 - Antes da leitura da agenda, o cliente consulta o recibo da operação no CRM (0025). Um CRM sem essa
   consulta segue pelo caminho acima.
-- "Horário ocupado" na repetição de uma marcação incerta não é recusa: pode ser a própria marcação.
+- Recusa na repetição de uma escrita incerta não é negativa: "horário ocupado" pode ser a própria marcação.
 
 **Fatias:** a ordem e o que cada uma entrega estão na issue
 [#330](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/330). Este registro só fixa a porta e
