@@ -178,6 +178,12 @@ export type AgendaRefusal =
  */
 export type AgendaErrorKind = "refused" | "unavailable" | "uncertain";
 
+/**
+ * O motivo técnico da falha, para o operador saber onde mexer: credencial recusada, limite de chamadas,
+ * erro do outro sistema, prazo estourado, rede. Lista fechada: nunca o texto do outro sistema.
+ */
+export type AgendaFailure = "unauthorized" | "rate_limited" | "server_error" | "timeout" | "network";
+
 export class AgendaError extends Error {
   override name = "AgendaError";
   constructor(
@@ -187,6 +193,8 @@ export class AgendaError extends Error {
     readonly refusal: AgendaRefusal = "other",
     /** O rastro da escrita que falhou. Ausente: nenhuma escrita saiu. */
     readonly trace?: AgendaWriteTrace,
+    /** Ausente: a falha não tem motivo técnico conhecido (recusa de negócio, resposta fora da forma). */
+    readonly failure?: AgendaFailure,
   ) {
     super(detail);
   }

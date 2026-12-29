@@ -1,6 +1,6 @@
 import type { ApprovalOutcome, Clock, OrgQuery } from "@deskvoice/core";
 import type { ZodType } from "zod";
-import type { AgendaClient, AgendaWriteTrace } from "./connectors/agenda";
+import type { AgendaClient, AgendaFailure, AgendaWriteTrace } from "./connectors/agenda";
 
 export interface ToolContext {
   organizationId: string;
@@ -108,9 +108,9 @@ export interface ToolResult {
    * Por que a ferramenta recusou, só para o operador: o `runTool` grava no `tool_result` e tira do que
    * devolve, e o modelo nunca o recebe. `call_webhook` usa para separar o nome que não existe na central
    * (`unknown_name`) do que existe mas está fora da lista do agente (`not_allowed_for_agent`), recusas
-   * que para o modelo têm a mesma resposta.
+   * que para o modelo têm a mesma resposta. As ferramentas de agenda dizem o motivo técnico da falha.
    */
-  reason?: "unknown_name" | "not_allowed_for_agent";
+  reason?: "unknown_name" | "not_allowed_for_agent" | AgendaFailure;
   /**
    * O rastro da escrita em outro sistema (a chave, o recibo, o id do que foi gravado), só para o operador:
    * o `runTool` grava no `tool_result`, no sucesso e na falha, e tira do que devolve ao modelo.

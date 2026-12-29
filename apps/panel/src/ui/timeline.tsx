@@ -255,6 +255,8 @@ export function Timeline({
       case "tool_result": {
         const outcome = event.kind === "tool_result" ? event : result;
         const failed = outcome?.payload.ok === false;
+        const reason = text(outcome?.payload.reason);
+        const failure = reason === "not_allowed_for_agent" ? e.tool_not_allowed_for_agent : Object.hasOwn(e.tool_failures, reason) ? e.tool_failures[reason] : undefined;
         // Quem respondeu de fora (o servidor MCP) e quanto levou: só com `serverMs`, gravado quando o
         // servidor respondeu, sem a espera da aprovação. O `durationMs` conta essa espera e existe também
         // na negada, no teto e no prazo estourado, então não é lido. Sem os dois, a linha não inventa número.
@@ -271,7 +273,7 @@ export function Timeline({
           body: (
             <Card tone={failed ? "fail" : undefined} title={<>{e.tool} <span className="font-medium">{t.names[text(p.name)] ?? text(p.name)}</span></>}>
               <p className={failed ? "text-fail" : "text-muted"}>{outcome ? text(outcome.payload.message) : e.tool_running}</p>
-              {outcome?.payload.reason === "not_allowed_for_agent" ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: {e.tool_not_allowed_for_agent}</p> : null}
+              {failure ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: {failure}</p> : null}
               {remote ? <p className="text-[0.87rem] text-muted">{remote}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
               {typeof outcome?.payload.trace === "object" && outcome.payload.trace !== null ? (

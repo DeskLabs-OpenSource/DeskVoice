@@ -38,4 +38,15 @@ describe("o rastro da escrita na agenda chega ao resultado da ferramenta", () =>
     };
     for (const result of await Promise.all(escritas({ book: falha, bookAt: falha, reschedule: falha }))) expect(result).toMatchObject({ ok: false, trace });
   });
+
+  it("o motivo da falha sai em `reason`, que o runTool grava e não entrega ao modelo; sem motivo, nada", async () => {
+    const falhou = (failure?: "unauthorized") => async (): Promise<never> => {
+      throw new AgendaError("unavailable", "HTTP 401", "other", undefined, failure);
+    };
+    for (const result of await Promise.all(escritas({ book: falhou("unauthorized"), bookAt: falhou("unauthorized"), reschedule: falhou("unauthorized") }))) {
+      expect(result.reason).toBe("unauthorized");
+      expect(result.message).not.toContain("401");
+    }
+    for (const result of await Promise.all(escritas({ book: falhou(), bookAt: falhou(), reschedule: falhou() }))) expect(result).not.toHaveProperty("reason");
+  });
 });
