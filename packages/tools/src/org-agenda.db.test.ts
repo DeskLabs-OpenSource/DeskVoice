@@ -3,8 +3,8 @@
 // fala com o CRM de outra.
 import { encryptSecret, installationIdOf, withOrg, type OrgQuery } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { createOrganization, openTestDbs } from "../../core/test/helpers";
-import { fakeFetch, fakeLookup, putSetting, secretKey } from "../test/helpers";
+import { createCall, createOrganization, openTestDbs } from "../../core/test/helpers";
+import { createAgent, fakeFetch, fakeLookup, putSetting, secretKey } from "../test/helpers";
 import { AgendaError } from "./connectors/agenda";
 import { ConnectorTokenUnreadableError, hasOrgAgenda, loadOrgAgenda } from "./connectors/org-agenda";
 
@@ -68,6 +68,9 @@ describe("a agenda da organização", () => {
 
   it("a escrita diz ao CRM que instalação pede, sempre a mesma", async () => {
     const id = await org("agenda-instalacao", deskcomm("https://crm.example.com", "dsk_a"));
+    // A escrita é gravada antes de sair, e por isso a ligação e o agente existem.
+    const callId = await createCall(app, id, clock.now());
+    const agentId = await createAgent(app, id);
     const vistos: unknown[] = [];
     for (let i = 0; i < 2; i += 1) {
       const net = fakeFetch(({ body }) => {
@@ -77,9 +80,9 @@ describe("a agenda da organização", () => {
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), { headers: { "content-type": "application/json" } });
       });
       const client = await read(id, (q) => loadOrgAgenda(q, secretKey, { clock, net: { fetch: net.fetch, lookup: fakeLookup() } }));
-      await expect(client?.reschedule({ appointmentId: "a", startsAt: "2030-05-11T12:00:00Z", callId: "c", agentId: "g" })).rejects.toBeInstanceOf(AgendaError);
+      await expect(client?.reschedule({ appointmentId: "a", startsAt: "2030-05-11T12:00:00Z", callId, agentId })).rejects.toBeInstanceOf(AgendaError);
     }
-    const contexto = { "desklabs.protocol/context": expect.objectContaining({ correlation_id: "c", actor: { product: "deskvoice", installation_id: installationIdOf(secretKey), agent: "g" } }) };
+    const contexto = { "desklabs.protocol/context": expect.objectContaining({ correlation_id: callId, actor: { product: "deskvoice", installation_id: installationIdOf(secretKey), agent: agentId } }) };
     expect(vistos).toEqual([contexto, contexto]);
   });
 

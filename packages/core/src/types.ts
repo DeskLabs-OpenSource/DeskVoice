@@ -93,6 +93,8 @@ export const CALL_EVENT_KINDS = [
   "crm_note_failed",
   // O conector deixou de ser o `deskcomm` com o CRM: a opção vale como desligada, e nada foi enviado.
   "crm_note_skipped",
+  // A escrita na agenda que ficou sem desfecho na ligação, resolvida depois por consulta, ou entregue à equipe.
+  "agenda_write_settled",
   "transcriber_failed",
   // Uma peça do motor pipeline (R5) falhou sem encerrar a ligação: o cérebro num pedido, ou o aviso da transcrição.
   "pipeline_turn_failed",

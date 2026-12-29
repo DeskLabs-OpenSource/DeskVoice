@@ -72,6 +72,7 @@ async function seed(org: string, phone = PHONE): Promise<{ callId: string; file:
       ["transcript_agent", { text: "Claro, Helena." }],
       ["tool_called", { name: "book", args: { name: "Helena Prado" } }],
       ["tool_result", { name: "book", ok: false, message: "Consulta de Helena às 15h.", error: "Helena Prado já tem horário", trace: { idempotencyKey: "k", appointmentId: "compromisso-da-helena" } }],
+      ["agenda_write_settled", { tool: "crm_book_appointment", outcome: "applied", settledBy: "receipt", trace: { idempotencyKey: "k", appointmentId: "compromisso-da-helena" } }],
       ["approval_requested", { approvalId: "a", question: "Remarcar a Helena?", context: "Ela prefere de manhã.", defaultOnTimeout: "denied" }],
       ["human_notified", { message: "Helena pediu retorno urgente.", urgency: "high", channels: ["panel"] }],
       ["transfer_started", { to: HUMAN, reason: "Quer falar com a gerente.", summary: "Helena, remarcação, já ofereci terça." }],
@@ -111,6 +112,12 @@ async function seed(org: string, phone = PHONE): Promise<{ callId: string; file:
       NOW,
     ]);
     await q.exec("insert into do_not_call (organization_id, e164, reason) values ($1, $2, 'pediu') on conflict do nothing", [org, phone]);
+    // Uma marcação que ainda não tem desfecho: a rotina que a retoma não pode reabrir nada sobre a pessoa.
+    await q.exec(
+      `insert into agenda_writes (organization_id, idempotency_key, call_id, tool, crm_origin, request_enc, sent_at, next_attempt_at)
+       values ($1, gen_random_uuid(), $2, 'crm_book_appointment', 'https://crm.example.com', 'v1:a:b:c', $3, $3)`,
+      [org, callId, NOW],
+    );
     // Notas do agente: a do número, e uma da chamada dele com outro telefone (sai pela chamada).
     await q.exec("insert into caller_notes (organization_id, call_id, caller_e164, text, created_at) values ($1, $2, $3, 'Helena prefere ser atendida de manhã; pedido 4471.', $4)", [org, callId, phone, NOW]);
     await q.exec("insert into caller_notes (organization_id, call_id, caller_e164, text, created_at) values ($1, $2, '+5541900001111', 'Nota da chamada dela com outro telefone.', $3)", [org, callId, NOW]);
@@ -121,7 +128,7 @@ async function seed(org: string, phone = PHONE): Promise<{ callId: string; file:
   return { callId, file };
 }
 
-const EXPECTED = { calls: 1, events: 10, followUps: 3, notifications: 2, approvals: 1, notes: 2, recordings: 1 };
+const EXPECTED = { calls: 1, events: 11, followUps: 3, notifications: 2, approvals: 1, notes: 2, recordings: 1 };
 
 describe("apagar a conversa a pedido do titular", () => {
   it("a prévia conta o que sairia e não apaga nada", async () => {
@@ -217,6 +224,10 @@ describe("apagar a conversa a pedido do titular", () => {
     expect(await read(org, "select 1 from caller_notes where call_id = $1 or caller_e164 = $2", [callId, PHONE])).toEqual([]);
     expect(await read(org, "select 1 from caller_notes where call_id = $1", [otherCall])).toHaveLength(2);
     expect(await read(foreign, "select 1 from caller_notes where caller_e164 = $1", [PHONE])).toHaveLength(1);
+
+    expect(byKind("agenda_write_settled")).toEqual([{ tool: "crm_book_appointment", outcome: "applied", settledBy: "receipt", erased: true }]);
+    expect(await read(org, "select 1 from agenda_writes where call_id = $1", [callId])).toEqual([]);
+    expect(await read(org, "select 1 from agenda_writes where call_id = $1", [otherCall])).toHaveLength(1);
 
     // A lista de não ligar fica: é ela que impede ligar de novo para quem pediu.
     expect(await read(org, "select 1 from do_not_call where e164 = $1", [PHONE])).toHaveLength(1);

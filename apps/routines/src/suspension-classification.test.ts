@@ -37,11 +37,11 @@ describe("routine classification on suspension", { timeout: 30_000 }, () => {
     expect(Object.keys(TASK_KIND_ON_SUSPENSION).filter((kind) => !kinds.has(kind))).toEqual([]);
   });
 
-  it("keeps exactly the guard, erasure and approval-expiry routines running", () => {
+  it("keeps exactly the guard, erasure and approval-expiry routines running, and the one that hands an unsettled booking to the team", () => {
     const running = Object.entries(TASK_KIND_ON_SUSPENSION)
       .filter(([, side]) => side === "keeps_running")
       .map(([kind]) => kind)
       .sort();
-    expect(running).toEqual(["end_support_access", "erase_recordings", "expire_approval", "purge_caller_notes", "purge_transcripts"]);
+    expect(running).toEqual(["end_support_access", "erase_recordings", "expire_approval", "purge_caller_notes", "purge_transcripts", "settle_agenda_write"]);
   });
 });

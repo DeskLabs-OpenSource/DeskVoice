@@ -5,7 +5,7 @@ import { fakeLookup } from "../../test/helpers";
 import { drippingPings, fakeMcp, type McpRpc, type Reply } from "../../test/mcp-server";
 import { AgendaError, type AgendaErrorKind, type AgendaRefusal } from "./agenda";
 import { createAgendaMarcarPedido } from "../tools/agenda_marcar_pedido";
-import { createDeskcommAgendaClient, type DeskcommAgendaConfig } from "./deskcomm-agenda";
+import { createDeskcommAgendaClient, type AgendaWriteJournal, type DeskcommAgendaConfig } from "./deskcomm-agenda";
 
 /** Terça, 17/11/2026, 12h em São Paulo. */
 const AGORA = new Date("2026-11-17T15:00:00.000Z");
@@ -113,10 +113,12 @@ function crmFalso(options: CrmFalsoOptions = {}) {
   return { fetch, mcp, aberturas, chamadas };
 }
 
+const semGravar: AgendaWriteJournal = { open: async () => undefined, settled: async () => undefined };
+
 function cliente(crm: ReturnType<typeof crmFalso>, config: Partial<DeskcommAgendaConfig> = {}, clock: Clock = { now: () => AGORA }) {
   return createDeskcommAgendaClient(
     { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO, ...config },
-    { clock, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => CHAVE },
+    { clock, journal: semGravar, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => CHAVE },
   );
 }
 
@@ -617,7 +619,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       let next = 0;
       return createDeskcommAgendaClient(
         { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO, ...(timeoutSeconds !== undefined && { timeoutSeconds }) },
-        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(next += 1)}` },
+        { clock: { now: () => AGORA }, journal: semGravar, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(next += 1)}` },
       );
     }
     const escritas = (crm: ReturnType<typeof crmFalso>, tool: string) =>
@@ -860,7 +862,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       const crm = perdeu("crm_reschedule_appointment", achado({ state: "failed", outcome: "not_applied" }));
       const agenda = createDeskcommAgendaClient(
         { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO },
-        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => chaves.shift() ?? "acabou" },
+        { clock: { now: () => AGORA }, journal: semGravar, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => chaves.shift() ?? "acabou" },
       );
       const error = await rejeita(agenda.reschedule(REMARCAR), "refused", "other");
       expect(error.trace).toMatchObject({ idempotencyKey: CHAVE, receipt: { outcome: "not_applied", state: "failed" }, settledBy: "receipt" });
@@ -879,7 +881,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       let chaves = 0;
       const agenda = createDeskcommAgendaClient(
         { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO },
-        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(chaves += 1)}` },
+        { clock: { now: () => AGORA }, journal: semGravar, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(chaves += 1)}` },
       );
       expect((await rejeita(agenda.reschedule(REMARCAR), "refused", "other")).trace).toEqual({ idempotencyKey: "chave-1", requestId: "req-1", settledBy: "absence" });
       await rejeita(agenda.reschedule(REMARCAR), "refused");

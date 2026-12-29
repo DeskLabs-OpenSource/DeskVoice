@@ -93,6 +93,15 @@ const byAgent = (e: TimelineDictionary["events"], payload: Record<string, unknow
 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="pt-1 text-muted">{children}</p>;
 /** O lugar do texto que saiu a pedido de quem ligou (`erased` no payload). */
+/** O rastro de uma operação no outro sistema (registro 0025), para quem opera achá-la lá. */
+const Trace = ({ trace, label }: { trace: unknown; label: string }) =>
+  typeof trace === "object" && trace !== null ? (
+    <details className="text-[0.87rem] text-muted">
+      <summary className="cursor-pointer font-bold hover:text-ink">{label}</summary>
+      <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap text-ink">{JSON.stringify(trace, null, 2)}</pre>
+    </details>
+  ) : null;
+
 const Erased = ({ children }: { children: ReactNode }) => <p className="text-[0.87rem] text-muted italic">{children}</p>;
 /** O que a chamada simulada segurou (`withheld` no payload): o canal que teria recebido o aviso e não recebeu. */
 const Withheld = ({ channels, label }: { channels: unknown; label: string }) =>
@@ -276,12 +285,7 @@ export function Timeline({
               {failure ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: {failure}</p> : null}
               {remote ? <p className="text-[0.87rem] text-muted">{remote}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
-              {typeof outcome?.payload.trace === "object" && outcome.payload.trace !== null ? (
-                <details className="text-[0.87rem] text-muted">
-                  <summary className="cursor-pointer font-bold hover:text-ink">{e.tool_trace}</summary>
-                  <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap text-ink">{JSON.stringify(outcome.payload.trace, null, 2)}</pre>
-                </details>
-              ) : null}
+              <Trace trace={outcome?.payload.trace} label={e.tool_trace} />
               {omitted ? <p className="text-[0.87rem] text-muted">{e.tool_args_omitted}</p> : null}
               {p.erased === true || outcome?.payload.erased === true ? <Erased>{e.erased}</Erased> : null}
               {hasArgs ? (
@@ -721,6 +725,25 @@ export function Timeline({
       case "crm_note_skipped":
         // O conector deixou de ser o do CRM: a opção vale como desligada. Não é falha.
         return { ...base, tone: "neutral", icon: MinusCircle, body: <Quiet>{e.crm_note_skipped}</Quiet> };
+      case "agenda_write_settled": {
+        // A marcação que ficou sem resposta na ligação (registro 0025): o que se soube depois, ou por que foi para a equipe.
+        const outcome = p.outcome === "applied" || p.outcome === "not_applied" ? p.outcome : "unknown";
+        const why = text(p.reason);
+        const said = outcome === "unknown" ? (Object.hasOwn(e.agenda_write_reasons, why) ? e.agenda_write_reasons[why] : undefined) : e.agenda_write_settled_body;
+        const tone = outcome === "applied" ? undefined : outcome === "not_applied" ? "fail" : "accent";
+        return {
+          ...base,
+          tone: tone ?? "ok",
+          icon: outcome === "applied" ? CheckCircle : outcome === "not_applied" ? XCircle : WarningOctagon,
+          body: (
+            <Card tone={tone} title={(p.tool === "crm_reschedule_appointment" ? e.agenda_reschedule_settled : e.agenda_booking_settled)[outcome]}>
+              {said ? <p className="text-muted">{said}</p> : null}
+              <Trace trace={p.trace} label={e.tool_trace} />
+              {p.erased === true ? <Erased>{e.erased}</Erased> : null}
+            </Card>
+          ),
+        };
+      }
       case "caller_unanswered": {
         // A guarda contra o silêncio agiu: o ruído escondeu do provedor o fim da fala de quem ligou.
         const said = p.action === "asked_to_repeat" ? e.caller_unanswered.asked_to_repeat : e.caller_unanswered.turn_closed;

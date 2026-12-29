@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type Clock, toE164 } from "@deskvoice/core";
+import { type AgendaWriteOutcome, type AgendaWriteTool, type Clock, toE164 } from "@deskvoice/core";
 import { z } from "zod";
 import { callTool, McpHttpError, McpResponseTooLargeError, type McpEndpoint, type McpNet } from "../mcp/client";
 import { safeFetch, SafeFetchTimeoutError } from "../net/safe-fetch";
@@ -59,8 +59,18 @@ export interface DeskcommAgendaConfig {
   timeoutSeconds?: number;
 }
 
+/**
+ * Onde a escrita fica gravada fora deste processo, para outro perguntar por ela se este morrer
+ * (`agenda_writes`). `open` vem antes do envio, e se falhar nada sai.
+ */
+export interface AgendaWriteJournal {
+  open(write: { idempotencyKey: string; callId: string; agentId: string; tool: AgendaWriteTool; crmOrigin: string; args: Record<string, unknown> }): Promise<void>;
+  settled(idempotencyKey: string, outcome: AgendaWriteOutcome): Promise<void>;
+}
+
 export interface DeskcommAgendaDeps {
   clock: Clock;
+  journal: AgendaWriteJournal;
   net?: McpNet;
   /** A chave de idempotência de cada escrita nova. O CRM só aceita UUID. Em teste, fixa. */
   newIdempotencyKey?: () => string;
@@ -365,6 +375,12 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
   }
 
   /**
+   * O desfecho que a ligação soube, no que ficou gravado. Se a gravação falha, a operação continua em aberto
+   * lá: a rotina pergunta ao CRM e chega ao mesmo desfecho. O que o CRM respondeu não muda por causa disso.
+   */
+  const settledAs = (key: string, outcome: AgendaWriteOutcome): Promise<void> => deps.journal.settled(key, outcome).catch(() => undefined);
+
+  /**
    * Uma escrita, com a identidade dela. `target` é o que a operação muda, dentro da ligação; `identity`
    * é o pedido, sem depender de como o instante foi escrito.
    *
@@ -372,10 +388,12 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
    * a aceita e a ignora na remarcação: lá a repetição não tem proteção do servidor, e por isso o cliente
    * nunca repete por conta própria. Resultado incerto é resolvido por consulta (`settle`): `applied`
    * monta o resultado com o compromisso do recibo, e `null` diz que o recibo não basta.
+   *
+   * Todo envio é gravado antes de sair (`journal`), a repetição também. Sem a gravação o pedido não sai.
    */
   async function write<T extends object>(
     deadline: number,
-    name: string,
+    name: AgendaWriteTool,
     target: string,
     identity: string,
     request: { callId: string; agentId: string },
@@ -402,17 +420,28 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     const inDoubt = (): boolean => operation.unanswered === true || ((repeated || trace.receipt !== undefined) && provenOutcome(trace.receipt) !== "not_applied");
     const reserved = speaksProtocol.has(endpoint.url) ? Math.min(RECEIPT_LOOKUP_MS, (deadline - deps.clock.now().getTime()) / 2) : 0;
     try {
+      try {
+        await deps.journal.open({ idempotencyKey: operation.key, callId: request.callId, agentId: request.agentId, tool: name, crmOrigin: base.origin, args: operation.args });
+      } catch (error) {
+        throw new AgendaError("unavailable", `the write was not recorded, so it was not sent: ${error instanceof Error ? error.name : "unknown"}`);
+      }
       const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, attempt), inDoubt, trace));
       uncertainWrites.delete(slot);
+      // A marcação que achou o horário ocupado responde sem erro, e nada gravou.
+      await settledAs(operation.key, "booked" in result && result.booked === false ? "not_applied" : "applied");
       return { ...result, trace };
     } catch (error) {
       if (!(error instanceof AgendaError)) throw error;
       const doubtful = error.kind === "refused" && inDoubt();
       // `unavailable` diz que esta tentativa não gravou. A anterior, incerta, continua incerta.
       const stillUncertain = error.kind === "unavailable" && repeated;
-      if (error.kind !== "uncertain" && !doubtful && !stillUncertain) throw new AgendaError(error.kind, error.message, error.refusal, trace, error.failure);
+      if (error.kind !== "uncertain" && !doubtful && !stillUncertain) {
+        await settledAs(operation.key, "not_applied");
+        throw new AgendaError(error.kind, error.message, error.refusal, trace, error.failure);
+      }
       if (attempt.refused === true && operation.unanswered !== true) {
         uncertainWrites.delete(slot);
+        await settledAs(operation.key, "not_applied");
         throw new AgendaError("refused", `${name} was refused before it was applied`, "other", trace, error.failure);
       }
       if (trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
@@ -420,17 +449,22 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       const result = settled === "applied" ? applied(trace.appointmentId) : null;
       if (result !== null) {
         uncertainWrites.delete(slot);
+        await settledAs(operation.key, "applied");
         return { ...result, trace: { ...trace, settledBy: "receipt" } };
       }
       if (settled === "not_applied") {
         uncertainWrites.delete(slot);
+        await settledAs(operation.key, "not_applied");
         throw new AgendaError("refused", `${name} was not applied, says the receipt`, "other", { ...trace, settledBy: "receipt" }, error.failure);
       }
       // Sem recibo, a repetição é a mesma operação e leva a mesma chave.
       uncertainWrites.delete(slot);
       uncertainWrites.set(slot, operation);
       if (uncertainWrites.size > 500) uncertainWrites.delete(uncertainWrites.keys().next().value as string);
-      if (settled === "absent") throw new AgendaError("refused", `${name} left no receipt, and the CRM says that proves it did not happen`, "other", { ...trace, settledBy: "absence" }, error.failure);
+      if (settled === "absent") {
+        await settledAs(operation.key, "not_applied");
+        throw new AgendaError("refused", `${name} left no receipt, and the CRM says that proves it did not happen`, "other", { ...trace, settledBy: "absence" }, error.failure);
+      }
       throw new AgendaError("uncertain", error.message, error.refusal, trace, error.failure);
     }
   }
@@ -713,6 +747,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         const confirmed = await rescheduledTo(deadline, request.appointmentId, request.startsAt);
         if (confirmed === null) throw error;
         uncertainWrites.delete(`crm_reschedule_appointment|${request.callId}|${request.appointmentId}`);
+        if (error.trace !== undefined) await settledAs(error.trace.idempotencyKey, "applied");
         return {
           ...confirmed,
           awaitingConfirmation: confirmed.awaitingConfirmation || !rescheduleChecked(request),

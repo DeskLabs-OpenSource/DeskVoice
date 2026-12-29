@@ -1,4 +1,4 @@
-import { PURGE_TRANSCRIPTS_TASK, purgeCallerNotes, TRANSCRIPT_RETENTION_SETTING, enqueueTask, purgeFollowUps, purgeRecordings, purgeTranscripts, recordOrgEvent, transcriptRetentionOf, withOrg } from "@deskvoice/core";
+import { PURGE_TRANSCRIPTS_TASK, purgeAgendaWrites, purgeCallerNotes, TRANSCRIPT_RETENTION_SETTING, enqueueTask, purgeFollowUps, purgeRecordings, purgeTranscripts, recordOrgEvent, transcriptRetentionOf, withOrg } from "@deskvoice/core";
 import type { Routine } from "../types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -38,6 +38,8 @@ const routine: Routine = {
       // A nota do agente é o que a pessoa disse, da mesma natureza da fala: nunca dura mais que ela.
       // O prazo próprio da memória, que pode ser menor, é da rotina `purge_caller_notes`.
       const notes = await purgeCallerNotes(q, before);
+      // A escrita na agenda entregue à equipe não tem mais texto: sai com o prazo da ligação dela, sem contar.
+      await purgeAgendaWrites(q, before);
       // Passagem sem nada a apagar não grava evento: o registro diz o que saiu, não que a rotina passou.
       if (count > 0 || recordings > 0 || followUps > 0 || notes > 0) {
         await recordOrgEvent(
