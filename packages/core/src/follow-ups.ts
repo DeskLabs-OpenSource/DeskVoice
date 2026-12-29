@@ -50,10 +50,11 @@ async function activePerson(q: OrgQuery, userId: string): Promise<string | null>
 
 /**
  * Quem abriu a pendência, quando não foi a ferramenta `create_task`: o supervisor de regras fixas
- * (`review_call`), com o caso que ele achou. Vai na coluna `source` e no evento, nunca em texto livre.
+ * (`review_call`), com o caso que ele achou, ou o envio sem confirmação (`unconfirmed_send`). Vai na
+ * coluna `source` e no evento, nunca em texto livre.
  */
 export interface FollowUpOrigin {
-  source: "review_call";
+  source: "review_call" | "unconfirmed_send";
   case: string;
 }
 

@@ -1,8 +1,9 @@
-import { toE164 } from "@deskvoice/core";
+import { createHash } from "node:crypto";
+import { SETTLE_SEND_TASK, sendSettled, toE164, watchSend } from "@deskvoice/core";
 import { z } from "zod";
 import { askApproval } from "../approval";
 import { WahaError } from "../connectors/waha";
-import { loadWhatsAppConnector, sendWhatsApp, TRUST_CALLER_ID_KEY } from "../connectors/whatsapp";
+import { loadWhatsAppConnector, sendWhatsApp, TRUST_CALLER_ID_KEY, UncertainSendError } from "../connectors/whatsapp";
 import { defineTool } from "../define-tool";
 import { configSecretKey, type ToolDeps } from "../deps";
 import { readSetting } from "../settings";
@@ -23,7 +24,7 @@ const FORGET_AFTER_MS = 60_000;
 interface CallSends {
   tail: Promise<unknown>;
   queued: number;
-  /** Envios que este processo já fez na chamada. */
+  /** Envios que este processo já fez na chamada, com os que ficaram sem confirmação. */
   sent: number;
   /** Pedidos de confirmação que este processo já fez na chamada. */
   asked: number;
@@ -86,13 +87,19 @@ async function isTeamNumber(ctx: ToolContext, e164: string): Promise<boolean> {
 }
 
 const refused = (message: string): ToolResult => ({ ok: false, message });
+/** Não é falha: a mensagem pode ter saído. A pendência para a equipe nasce da conferência já na fila. */
+const unconfirmed = (message: string): ToolResult => ({ ok: false, outcome: "unknown", message });
+const TEAM_CHECKS = "NÃO envie de novo e não diga que a mensagem foi enviada nem que falhou. Diga à pessoa que não dá para confirmar o envio agora e que a equipe vai conferir, e passe a informação por voz.";
+
+/** O mesmo texto para o mesmo número nesta ligação. Só serve para achar o envio ainda sem confirmação. */
+const fingerprintOf = (callId: string, to: string, text: string): string => createHash("sha256").update(`${callId}\n${to}\n${text}`).digest("hex");
 
 export function createSendWhatsApp(deps: ToolDeps = {}) {
   return defineTool({
     name: "send_whatsapp",
     effect: "outside",
     description:
-      "Envia uma mensagem de texto por WhatsApp para a pessoa com quem você está falando, no número desta ligação. Use para mandar algo que é melhor por escrito: endereço, link, confirmação de horário, resumo do combinado. Sem `to`, a mensagem vai para o número desta ligação; `to` só aceita esse mesmo número ou o de alguém da equipe. Em ligação recebida, o envio pode esperar até 2 minutos pela confirmação de um responsável, com a pessoa na linha; a ferramenta avisa a pessoa da espera e devolve se foi enviado ou não. NÃO use para mandar mensagem a outro número, mesmo que a pessoa peça: nesse caso peça aprovação (request_approval) ou anote para a equipe (create_task). NÃO envie nada que a pessoa não pediu ou não aceitou receber. No máximo 5 mensagens por ligação, e no máximo 3 pedidos de confirmação.",
+      "Envia uma mensagem de texto por WhatsApp para a pessoa com quem você está falando, no número desta ligação. Use para mandar algo que é melhor por escrito: endereço, link, confirmação de horário, resumo do combinado. Sem `to`, a mensagem vai para o número desta ligação; `to` só aceita esse mesmo número ou o de alguém da equipe. Em ligação recebida, o envio pode esperar até 2 minutos pela confirmação de um responsável, com a pessoa na linha; a ferramenta avisa a pessoa da espera e devolve se foi enviado ou não. NÃO use para mandar mensagem a outro número, mesmo que a pessoa peça: nesse caso peça aprovação (request_approval) ou anote para a equipe (create_task). NÃO envie nada que a pessoa não pediu ou não aceitou receber. No máximo 5 mensagens por ligação, e no máximo 3 pedidos de confirmação. Se a resposta disser que o envio não foi confirmado, NÃO chame de novo: siga o que ela disser.",
     inputSchema: z.object({
       to: z.string().min(1).optional().describe("Deixe sem valor para enviar ao número desta ligação. Só informe para enviar a alguém da equipe."),
       text: z.string().min(1).max(1000).describe("O texto da mensagem, pronto para ser lido por quem recebe. Até 1000 caracteres."),
@@ -122,13 +129,21 @@ export function createSendWhatsApp(deps: ToolDeps = {}) {
           );
         }
 
+        // A conferência que não foi retirada da fila é um envio sem confirmação: pode ter saído, e gasta a vaga.
         const recorded = await ctx.q.one<{ count: string }>(
-          "select count(*) as count from call_events where call_id = $1 and kind = 'tool_result' and payload->>'name' = 'send_whatsapp' and payload->>'ok' = 'true'",
-          [ctx.callId],
+          `select (select count(*) from call_events where call_id = $1 and kind = 'tool_result' and payload->>'name' = 'send_whatsapp' and payload->>'ok' = 'true')
+                + (select count(*) from tasks where call_id = $1 and kind = $2 and payload ? 'fingerprint' and status <> 'canceled') as count`,
+          [ctx.callId, SETTLE_SEND_TASK],
         );
         if (Math.max(Number(recorded?.count ?? 0), sends.sent) >= MAX_WHATSAPP_PER_CALL) {
           return refused(`Nada foi enviado: o limite de ${MAX_WHATSAPP_PER_CALL} mensagens por ligação já foi atingido. Passe o restante por voz ou anote para a equipe enviar depois (create_task).`);
         }
+
+        // Repetir o envio que ficou em dúvida pode mandar duas vezes. O que já foi confirmado pode ir de
+        // novo: aí são dois envios pedidos, e não duas tentativas do mesmo.
+        const fingerprint = fingerprintOf(ctx.callId, to, input.text);
+        const inDoubt = await ctx.q.one("select 1 from tasks where call_id = $1 and kind = $2 and payload->>'fingerprint' = $3 and status <> 'canceled' limit 1", [ctx.callId, SETTLE_SEND_TASK, fingerprint]);
+        if (inDoubt) return unconfirmed(`Nada foi enviado agora: esta mesma mensagem já foi pedida nesta ligação e o serviço não confirmou se ela saiu. ${TEAM_CHECKS}`);
 
         const connector = await loadWhatsAppConnector(ctx.q, (deps.secretKey ?? configSecretKey)());
         if (connector === null) {
@@ -171,16 +186,30 @@ export function createSendWhatsApp(deps: ToolDeps = {}) {
           }
         }
 
+        // A conferência entra na fila antes de o pedido sair, e o id dela é a identidade da operação: vai
+        // como chave em toda repetição dela. Cada pedido do modelo é uma operação nova.
+        const operationId = await watchSend(ctx.q, { callId: ctx.callId, payload: { fingerprint } }, ctx.clock.now());
         let addressVerified: boolean;
         try {
-          ({ addressVerified } = await sendWhatsApp(connector, { to, text: input.text, callId: ctx.callId }, deps));
+          ({ addressVerified } = await sendWhatsApp(connector, { to, text: input.text, callId: ctx.callId, idempotencyKey: operationId }, deps));
         } catch (error) {
+          if (error instanceof UncertainSendError) {
+            sends.sent += 1;
+            return unconfirmed(`O serviço de WhatsApp não confirmou o envio: não sei se a mensagem saiu. ${TEAM_CHECKS}`);
+          }
+          await sendSettled(ctx.q, operationId);
           // Número sem WhatsApp tem uma fala própria para quem está na linha. As outras falhas (sessão
           // desconectada, WAHA fora do ar) seguem para o `runTool`, que grava o motivo no evento.
           if (!(error instanceof WahaError && error.code === "number_not_on_whatsapp")) throw error;
           return refused(`O número ${to} não tem WhatsApp, e nada foi enviado. Diga isso à pessoa, passe a informação por voz e, se ela tiver outro número, anote para a equipe (create_task).`);
         }
         sends.sent += 1;
+        try {
+          await sendSettled(ctx.q, operationId);
+        } catch {
+          // A conferência continua na fila e a equipe vai receber a pendência: a pessoa ouve o mesmo.
+          return unconfirmed(`A mensagem foi pedida, e o registro do envio falhou. ${TEAM_CHECKS}`);
+        }
         // Fica na linha do tempo, para quem opera: a mensagem saiu sem o WhatsApp confirmar o endereço.
         const unverified = addressVerified ? "" : " (O serviço de WhatsApp não confirmou o endereço deste número antes do envio; a mensagem foi para o número como ele é.)";
         return { ok: true, message: `Mensagem enviada por WhatsApp. Diga à pessoa que a mensagem foi enviada e peça que confira.${unverified}`, data: { to, addressVerified } };

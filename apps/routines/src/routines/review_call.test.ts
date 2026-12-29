@@ -30,6 +30,8 @@ describe("review_call: as regras fixas", () => {
     expect(reviewCaseOf([tr("transfer_to_human", false), tr("transfer_to_human", true)], null)).toBe("transfer_failed");
     // Só uma nova tentativa da própria send_whatsapp fecha: o sucesso de outra ferramenta não.
     expect(reviewCaseOf([tr("send_whatsapp", false), tr("transfer_to_human", true)], null)).toBe("whatsapp_not_sent");
+    // O envio sem confirmação tem a pendência dele: a revisão não diz que a mensagem não saiu.
+    expect(reviewCaseOf([ev("tool_result", { name: "send_whatsapp", ok: false, outcome: "unknown" })], null)).toBeNull();
   });
 
   it("ok que não é booleano não conta como falha", () => {

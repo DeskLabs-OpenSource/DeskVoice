@@ -112,6 +112,7 @@ const timeline = {
     review_call: "Revisão do supervisor",
     classify_call_outcome: "Desfecho da ligação",
     deliver_notification: "Entrega de aviso",
+    settle_send: "Conferência de envio sem confirmação",
     deliver_crm_note: "Resumo da ligação para o CRM",
     deliver_webhook: "Envio a um sistema externo",
     follow_up: "Tarefa de acompanhamento",
@@ -404,6 +405,7 @@ const timeline = {
     drop_follow_up_result: {
       whatsapp_sent: "A mensagem no WhatsApp para quem ligou saiu.",
       whatsapp_failed: "A mensagem no WhatsApp para quem ligou não saiu.",
+      whatsapp_uncertain: "O WhatsApp não confirmou se a mensagem para quem ligou saiu. Ela não é reenviada, e a equipe confere.",
       whatsapp_do_not_call: "A mensagem no WhatsApp para quem ligou não saiu: o número entrou na lista de não ligar antes do envio.",
       call_back_placed: "A religação saiu (tentativa {attempt}).",
       call_back_refused: "A religação não saiu (tentativa {attempt}): {reason}.",

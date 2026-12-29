@@ -32,6 +32,7 @@ export * from "./password";
 export * from "./phone";
 export * from "./public-address";
 export * from "./queue";
+export * from "./unconfirmed-sends";
 export * from "./recorded-speech";
 export * from "./recordings";
 export * from "./remembered-text";

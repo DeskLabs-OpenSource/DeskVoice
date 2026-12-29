@@ -131,6 +131,7 @@ const common: CommonDictionary = {
     whatsapp_number_not_found: "Your saved number is not on WhatsApp. Check the number in My contact, under Settings → Your account.",
     whatsapp_contact_required: "Save your WhatsApp in My contact, under Settings → Your account, to receive the test message.",
     whatsapp_connector_refused: "The configured WhatsApp connector refused the test message. Check the connector address and token; the technical detail is in the panel log.",
+    whatsapp_unconfirmed: "We could not confirm whether the test message went out. Check your WhatsApp before trying again; the technical detail is in the panel log.",
     whatsapp_connected: "A WhatsApp number is connected by QR code. Disconnect the number before saving another connector or removing the service.",
     handoff_target_invalid: "One of the agents checked in \"Can hand the call off to\" no longer exists or is this agent itself. Reload the page and check again.",
     owner_unavailable: "This person is not active in the team. Pick someone else, or leave it with the team.",

@@ -110,6 +110,7 @@ const timeline: TimelineDictionary = {
     review_call: "Revisión del supervisor",
     classify_call_outcome: "Desenlace de la llamada",
     deliver_notification: "Entrega de aviso",
+    settle_send: "Revisión de envío sin confirmación",
     deliver_crm_note: "Resumen de la llamada al CRM",
     deliver_webhook: "Envío a un sistema externo",
     follow_up: "Tarea de seguimiento",
@@ -398,6 +399,7 @@ const timeline: TimelineDictionary = {
     drop_follow_up_result: {
       whatsapp_sent: "El mensaje de WhatsApp a quien llamó salió.",
       whatsapp_failed: "El mensaje de WhatsApp a quien llamó no salió.",
+      whatsapp_uncertain: "WhatsApp no confirmó si el mensaje a quien llamó salió. No se reenvía, y el equipo lo revisa.",
       whatsapp_do_not_call: "El mensaje de WhatsApp a quien llamó no salió: el número entró en la lista de no llamar antes del envío.",
       call_back_placed: "La devolución de la llamada salió (intento {attempt}).",
       call_back_refused: "La devolución no salió (intento {attempt}): {reason}.",

@@ -852,12 +852,13 @@ export function Timeline({
         // A mensagem para quem ligou saiu, não saiu, ou foi barrada na hora do envio pela lista de não ligar.
         const sent = p.action === "whatsapp_sent";
         const doNotCall = p.action === "whatsapp_do_not_call";
+        const uncertain = p.action === "whatsapp_uncertain";
         const r = e.drop_follow_up_result;
         return {
           ...base,
-          tone: sent ? "ok" : doNotCall ? "neutral" : "fail",
-          icon: sent ? CheckCircle : doNotCall ? PhoneX : XCircle,
-          body: <Quiet>{sent ? r.whatsapp_sent : doNotCall ? r.whatsapp_do_not_call : r.whatsapp_failed}</Quiet>,
+          tone: sent ? "ok" : doNotCall || uncertain ? "neutral" : "fail",
+          icon: sent ? CheckCircle : doNotCall ? PhoneX : uncertain ? SealQuestion : XCircle,
+          body: <Quiet>{sent ? r.whatsapp_sent : doNotCall ? r.whatsapp_do_not_call : uncertain ? r.whatsapp_uncertain : r.whatsapp_failed}</Quiet>,
         };
       }
       case "caller_speech_read": {
