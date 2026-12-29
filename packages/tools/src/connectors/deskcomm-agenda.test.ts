@@ -576,7 +576,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       caiu = true;
 
       expect((await rejeita(agenda.book({ ...MARCAR, startsAt: "2026-11-19T17:00:00Z" }), "uncertain")).trace).toEqual({ idempotencyKey: "chave-1" });
-      expect((await rejeita(agenda.bookAt(pedido), "uncertain")).trace).toEqual({ idempotencyKey: "chave-2" });
+      expect(await rejeita(agenda.bookAt(pedido), "uncertain")).toMatchObject({ trace: { idempotencyKey: "chave-2" }, failure: "unauthorized" });
       // Outro horário e outra ligação não têm escrita em dúvida: nada foi marcado.
       await rejeita(agenda.bookAt({ ...pedido, time: "15:00" }), "unavailable");
       await rejeita(agenda.book({ ...MARCAR, callId: "call-2" }), "unavailable");
@@ -886,6 +886,41 @@ describe("cliente da agenda do DeskcommCRM", () => {
       await cliente(crmFalso({ meta: () => ({ _meta: { "desklabs.protocol/receipt": recibo() } }) }), { baseUrl: novo }).book(MARCAR);
       expect(await sobrouParaConsultar(novo)).toBe(true);
       expect(await sobrouParaConsultar("https://crm-antigo.exemplo.com")).toBe(false);
+    });
+  });
+
+  // O operador precisa separar credencial de rede: o motivo sai fechado, sem nada do que o CRM escreveu.
+  describe("o motivo da falha, para o operador", () => {
+    const LIVRES = "crm_find_free_slots";
+    const semRede = () => Object.assign(new TypeError("fetch failed"), { cause: new Error("ECONNREFUSED 203.0.113.7") });
+    it.each<[string, (signal: AbortSignal | undefined) => Reply, string | undefined]>([
+      ["token revogado (401)", () => json({}, 401), "unauthorized"],
+      ["papel ou escopo recusado (403)", () => json({}, 403), "unauthorized"],
+      ["limite de chamadas (429)", () => json({}, 429), "rate_limited"],
+      ["erro do CRM (5xx)", () => json({}, 503), "server_error"],
+      ["prazo estourado", (signal) => drippingPings(signal), "timeout"],
+      ["rede", () => { throw semRede(); }, "network"],
+      ["resposta fora do protocolo", () => new Response("<html>"), undefined],
+    ])("%s", async (_label, resposta, motivo) => {
+      const crm = crmFalso({ quebra: (tool, signal) => (tool === LIVRES || tool === "crm_book_appointment" ? resposta(signal) : undefined) });
+      const leitura = await cliente(crm, { timeoutSeconds: 0.2 }).freeSlots(JANELA).catch((error: unknown) => error);
+      const escrita = await cliente(crm, { timeoutSeconds: 0.2 }).book(MARCAR).catch((error: unknown) => error);
+      expect([(leitura as AgendaError).failure, (escrita as AgendaError).failure]).toEqual([motivo, motivo]);
+    });
+
+    it("o contato novo que não abre, e o prazo gasto antes do pedido, também dizem por quê", async () => {
+      const semContato = { crm_search_contacts: () => ({ contacts: [], cursor: null, has_more: false }) };
+      expect((await rejeita(cliente(crmFalso({ tools: semContato, abrir: () => json({}, 403) })).book(MARCAR), "unavailable")).failure).toBe("unauthorized");
+      const { clock, after } = relogio();
+      expect((await rejeita(cliente(crmFalso({ tools: { crm_list_event_types: after(10_000, TIPOS) } }), {}, clock).book(MARCAR), "unavailable")).failure).toBe("timeout");
+    });
+
+    it.each([["rate_limited", "rate_limited"], ["forbidden", "unauthorized"], ["unauthenticated", "unauthorized"], ["not_found", undefined]])("o recibo rejeitado com %s: o motivo vem do código dele", async (code, motivo) => {
+      const recibo = { protocol_version: "0.1.0", receipt_id: CONTATO, idempotency_key: CHAVE, correlation_id: "call-1", state: "rejected", outcome: "not_applied", deduplicated: false, occurred_at: "2026-11-17T15:00:01Z", error: { code, retry: "same_key" } };
+      const crm = crmFalso({
+        quebra: (tool) => (tool === "crm_book_appointment" ? { result: { content: [{ type: "text", text: "x" }], isError: true, _meta: { "desklabs.protocol/receipt": recibo } } } : undefined),
+      });
+      expect((await rejeita(cliente(crm).book(MARCAR), "refused")).failure).toBe(motivo);
     });
   });
 

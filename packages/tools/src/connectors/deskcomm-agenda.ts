@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { type Clock, toE164 } from "@deskvoice/core";
 import { z } from "zod";
 import { callTool, McpHttpError, type McpEndpoint, type McpNet } from "../mcp/client";
-import { safeFetch } from "../net/safe-fetch";
+import { safeFetch, SafeFetchTimeoutError } from "../net/safe-fetch";
 import {
   AgendaError,
   type AgendaAppointment,
   type AgendaClient,
+  type AgendaFailure,
   type AgendaFreeSlots,
   type AgendaRefusal,
   type BookRequest,
@@ -18,7 +19,7 @@ import {
   type BookAtResult,
   type AgendaWriteTrace,
 } from "./agenda";
-import { callContextMeta, GET_RECEIPT_TOOL, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape } from "./desklabs-protocol";
+import { callContextMeta, errorCodeInMeta, GET_RECEIPT_TOOL, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape } from "./desklabs-protocol";
 
 /**
  * O cliente da agenda do DeskcommCRM, pelo MCP do CRM (decisão
@@ -203,6 +204,13 @@ interface UncertainWrite {
  */
 const UNCERTAIN = new Set(["idempotency_in_progress", "idempotency_conflict", "agenda_amigo_unconfirmed"]);
 
+/** O código de erro do protocolo que tem motivo técnico para o operador. Os outros são recusa de negócio. */
+const FAILURE_BY_CODE = new Map<string, AgendaFailure>([
+  ["unauthenticated", "unauthorized"],
+  ["forbidden", "unauthorized"],
+  ["rate_limited", "rate_limited"],
+]);
+
 /** Tira acento e caixa: "Visita de Orçamento" e "visita de orcamento" são o mesmo atendimento. */
 const fold = (text: string): string =>
   text
@@ -243,7 +251,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
    */
   const remainingMs = (deadline: number, name: string): number => {
     const remaining = deadline - deps.clock.now().getTime();
-    if (remaining <= 0) throw new AgendaError("unavailable", `operation deadline passed before ${name}`);
+    if (remaining <= 0) throw new AgendaError("unavailable", `operation deadline passed before ${name}`, "other", undefined, "timeout");
     return remaining;
   };
 
@@ -262,7 +270,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     const server = { ...endpoint, timeoutSeconds: remainingMs(deadline, name) / 1000 };
     const result = await (writing === undefined ? callTool(server, name, args, net) : callWriting(server, name, args, writing.operation, writing.trace));
     const failed = writing !== undefined ? "uncertain" : "unavailable";
-    if (result.isError) throw new AgendaError(failed, `${name} answered isError`);
+    if (result.isError) throw new AgendaError(failed, `${name} answered isError`, "other", undefined, FAILURE_BY_CODE.get(errorCodeInMeta(result.meta) ?? ""));
     try {
       return JSON.parse(result.text) as unknown;
     } catch {
@@ -361,7 +369,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       const doubtful = error.kind === "refused" && inDoubt();
       // `unavailable` diz que esta tentativa não gravou. A anterior, incerta, continua incerta.
       const stillUncertain = error.kind === "unavailable" && repeated;
-      if (error.kind !== "uncertain" && !doubtful && !stillUncertain) throw new AgendaError(error.kind, error.message, error.refusal, trace);
+      if (error.kind !== "uncertain" && !doubtful && !stillUncertain) throw new AgendaError(error.kind, error.message, error.refusal, trace, error.failure);
       if (trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
       const settled = await settle(deadline, operation, trace);
       const result = settled === "applied" ? applied(trace.appointmentId) : null;
@@ -371,14 +379,14 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       }
       if (settled === "not_applied") {
         uncertainWrites.delete(slot);
-        throw new AgendaError("refused", `${name} was not applied, says the receipt`, "other", { ...trace, settledBy: "receipt" });
+        throw new AgendaError("refused", `${name} was not applied, says the receipt`, "other", { ...trace, settledBy: "receipt" }, error.failure);
       }
       // Sem recibo, a repetição é a mesma operação e leva a mesma chave.
       uncertainWrites.delete(slot);
       uncertainWrites.set(slot, operation);
       if (uncertainWrites.size > 500) uncertainWrites.delete(uncertainWrites.keys().next().value as string);
-      if (settled === "absent") throw new AgendaError("refused", `${name} left no receipt, and the CRM says that proves it did not happen`, "other", { ...trace, settledBy: "absence" });
-      throw new AgendaError("uncertain", error.message, error.refusal, trace);
+      if (settled === "absent") throw new AgendaError("refused", `${name} left no receipt, and the CRM says that proves it did not happen`, "other", { ...trace, settledBy: "absence" }, error.failure);
+      throw new AgendaError("uncertain", error.message, error.refusal, trace, error.failure);
     }
   }
 
@@ -393,7 +401,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     } catch (error) {
       const pending = [...uncertainWrites].find(([slot, operation]) => slot.startsWith(`${name}|${request.callId}|`) && operation.identity.endsWith(`|${when}`))?.[1];
       if (!(error instanceof AgendaError) || pending === undefined) throw error;
-      throw new AgendaError("uncertain", error.message, error.refusal, { idempotencyKey: pending.key });
+      throw new AgendaError("uncertain", error.message, error.refusal, { idempotencyKey: pending.key }, error.failure);
     }
   }
 
@@ -485,7 +493,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       },
       { ...net, timeoutMs, redirect: "error" },
     );
-    if (!response.ok) throw new AgendaError("unavailable", `open-with-contact answered HTTP ${response.status}`);
+    if (!response.ok) throw new AgendaError("unavailable", `open-with-contact answered HTTP ${response.status}`, "other", undefined, failureOfStatus(response.status));
     let payload: unknown;
     try {
       payload = JSON.parse(response.body) as unknown;
@@ -598,7 +606,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
           throw refusalOf("crm_find_and_book_appointment", payload, true);
         },
         // O recibo não traz o instante nem o aviso de agenda externa nunca lida. O horário é o local que a
-        // pessoa disse, sem fuso, e, sem uma consulta desta ligação que diga o contrário, a equipe confirma.
+        // pessoa disse, sem fuso, e, sem uma consulta desta ligação que diga o contrário, a equipe confirma (0025, item 9).
         (id) =>
           id === undefined
             ? null
@@ -680,6 +688,19 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
   };
 }
 
+function failureOfStatus(status: number): AgendaFailure | undefined {
+  if (status === 401 || status === 403) return "unauthorized";
+  if (status === 429) return "rate_limited";
+  return status >= 500 ? "server_error" : undefined;
+}
+
+/** O motivo de um pedido que não trouxe resposta útil. A falha de conexão traz a causa (`fetch failed`) ou o código (DNS). */
+function failureOf(error: unknown): AgendaFailure | undefined {
+  if (error instanceof McpHttpError) return failureOfStatus(error.status);
+  if (error instanceof SafeFetchTimeoutError) return "timeout";
+  return error instanceof Error && (error.cause !== undefined || "code" in error) ? "network" : undefined;
+}
+
 /**
  * Todo erro sai como `AgendaError`. Antes da escrita, é `unavailable`. Depois que o pedido de escrita
  * saiu, só a recusa HTTP 4xx (o CRM não chegou a executar) continua `unavailable`; o resto é `uncertain`.
@@ -691,8 +712,8 @@ async function guard<T>(writing: boolean, run: () => Promise<T>): Promise<T> {
     if (error instanceof AgendaError) throw error;
     const name = error instanceof Error ? error.name : "unknown";
     if (writing && !(error instanceof McpHttpError && error.status >= 400 && error.status < 500)) {
-      throw new AgendaError("uncertain", `write did not finish: ${name}`);
+      throw new AgendaError("uncertain", `write did not finish: ${name}`, "other", undefined, failureOf(error));
     }
-    throw new AgendaError("unavailable", error instanceof McpHttpError ? `HTTP ${error.status}` : `request failed: ${name}`);
+    throw new AgendaError("unavailable", error instanceof McpHttpError ? `HTTP ${error.status}` : `request failed: ${name}`, "other", undefined, failureOf(error));
   }
 }
