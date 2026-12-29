@@ -1,6 +1,6 @@
 import { withSystem, type ApprovalOutcome } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { openTestDbs } from "../../../core/test/helpers";
+import { createCall, openTestDbs } from "../../../core/test/helpers";
 import { createFixture, createUser, eventsOf, notificationsOf, putSetting, putWhatsAppConnector, t0, tasksOf, type FakeContext } from "../../test/helpers";
 import { APPROVAL_USE_WINDOW_MS, askApproval, useApproval } from "../approval";
 import { MAX_REQUEST_APPROVAL_PER_CALL, runTool } from "../run-tool";
@@ -74,7 +74,8 @@ describe("request_approval", () => {
 
   it("a aprovação é da pergunta feita, sai marcada como usada e não serve a outra ação, a outra ligação nem duas vezes", async () => {
     const ctx = await createFixture(app, "approval bound", { onWait: humanDecides("approved") });
-    const other = await createFixture(app, "approval bound other", {});
+    // Outra ligação da mesma organização: aqui quem segura é a conferência, e não o isolamento do banco.
+    const other = { ...ctx, callId: await createCall(app, ctx.organizationId, t0) };
     const action = { tool: "crm__cancelar", content: { b: 1, a: { d: 2, c: 3 } } };
     const ask = () => askApproval(ctx, { question: "Pode?", context: "Contexto.", defaultOnTimeout: "denied", timeoutSeconds: 45, say: "Um instante.", action });
 
