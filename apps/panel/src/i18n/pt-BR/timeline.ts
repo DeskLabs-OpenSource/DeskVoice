@@ -130,6 +130,7 @@ const timeline = {
     tool: "Ferramenta",
     tool_running: "Em execução.",
     tool_args: "Dados enviados",
+    tool_trace: "Rastro no outro sistema",
     tool_operator_detail: "Detalhe para o operador",
     tool_not_allowed_for_agent: "Integração fora da lista deste agente",
     tool_remote: "Respondeu o servidor {server} em {seconds} s (fora a espera de aprovação).",

@@ -274,6 +274,12 @@ export function Timeline({
               {outcome?.payload.reason === "not_allowed_for_agent" ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: {e.tool_not_allowed_for_agent}</p> : null}
               {remote ? <p className="text-[0.87rem] text-muted">{remote}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
+              {typeof outcome?.payload.trace === "object" && outcome.payload.trace !== null ? (
+                <details className="text-[0.87rem] text-muted">
+                  <summary className="cursor-pointer font-bold hover:text-ink">{e.tool_trace}</summary>
+                  <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap text-ink">{JSON.stringify(outcome.payload.trace, null, 2)}</pre>
+                </details>
+              ) : null}
               {omitted ? <p className="text-[0.87rem] text-muted">{e.tool_args_omitted}</p> : null}
               {p.erased === true || outcome?.payload.erased === true ? <Erased>{e.erased}</Erased> : null}
               {hasArgs ? (
