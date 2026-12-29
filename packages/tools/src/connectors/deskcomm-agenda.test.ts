@@ -608,6 +608,37 @@ describe("cliente da agenda do DeskcommCRM", () => {
     });
   });
 
+  describe("a gravação da escrita fora do processo", () => {
+    const OCUPADO = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
+    const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
+
+    it.each<[string, CrmFalsoOptions, string[]]>([
+      ["marcou", {}, ["applied"]],
+      ["o horário estava ocupado", { tools: { crm_find_and_book_appointment: () => OCUPADO } }, ["not_applied"]],
+      ["o CRM recusou", { tools: { crm_find_and_book_appointment: () => ({ marcado: false, motivo: "agenda_sem_responsavel" }) } }, ["not_applied"]],
+      ["a resposta se perdeu", { quebra: (tool) => (tool === "crm_find_and_book_appointment" ? json({}, 502) : undefined) }, []],
+    ])("grava antes de enviar, e depois só o que se soube: %s", async (_label, options, desfechos) => {
+      const crm = crmFalso(options);
+      const escrita = () => crm.chamadas().some(({ tool }) => tool === "crm_find_and_book_appointment");
+      const visto: unknown[] = [];
+      const agenda = createDeskcommAgendaClient(
+        { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO },
+        {
+          clock: { now: () => AGORA },
+          net: { fetch: crm.fetch, lookup: fakeLookup() },
+          newIdempotencyKey: () => CHAVE,
+          journal: {
+            open: async ({ idempotencyKey, tool, crmOrigin }) => void visto.push({ idempotencyKey, tool, crmOrigin, jaEnviou: escrita() }),
+            settled: async (_key, outcome) => void visto.push(outcome),
+          },
+        },
+      );
+      await agenda.bookAt(pedido).catch(() => undefined);
+      expect(escrita()).toBe(true);
+      expect(visto).toEqual([{ idempotencyKey: CHAVE, tool: "crm_find_and_book_appointment", crmOrigin: CRM, jaEnviou: false }, ...desfechos]);
+    });
+  });
+
   describe("resultado incerto: a mesma operação guarda a identidade", () => {
     const SEXTA = "2026-11-20T14:00:00-03:00";
     const SEXTA_EM_UTC = "2026-11-20T17:00:00Z";
