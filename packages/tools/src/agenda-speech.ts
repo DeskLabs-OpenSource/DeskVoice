@@ -1,5 +1,5 @@
 import { type SpokenLanguage, spokenLanguageOf } from "@deskvoice/core";
-import { AgendaError, type AgendaRefusal } from "./connectors/agenda";
+import { AgendaError, type AgendaRefusal, type AgendaWriteTrace } from "./connectors/agenda";
 
 /**
  * As falas da agenda. As três ferramentas dizem a mesma coisa quando a agenda não está ligada ou
@@ -93,11 +93,12 @@ export function agendaNoCallerNumber(): string {
   );
 }
 
-/** A tradução de qualquer falha da agenda para a fala e para o resultado da ferramenta. */
-export function agendaFailure(error: unknown, outcome: string, what: string): { ok: false; message: string; outcome?: "unknown" } {
-  if (error instanceof AgendaError && error.kind === "uncertain") return { ok: false, message: agendaUncertain(what), outcome: "unknown" };
-  if (error instanceof AgendaError && error.kind === "refused") return { ok: false, message: agendaRefused(error.refusal, outcome) };
-  return { ok: false, message: agendaUnavailable(outcome) };
+/** A tradução de qualquer falha da agenda para a fala e para o resultado da ferramenta, com o rastro da escrita, se ela saiu. */
+export function agendaFailure(error: unknown, outcome: string, what: string): { ok: false; message: string; outcome?: "unknown"; trace?: AgendaWriteTrace } {
+  const trace = error instanceof AgendaError && error.trace !== undefined ? { trace: error.trace } : {};
+  if (error instanceof AgendaError && error.kind === "uncertain") return { ok: false, message: agendaUncertain(what), outcome: "unknown", ...trace };
+  if (error instanceof AgendaError && error.kind === "refused") return { ok: false, message: agendaRefused(error.refusal, outcome), ...trace };
+  return { ok: false, message: agendaUnavailable(outcome), ...trace };
 }
 
 /**

@@ -1,7 +1,7 @@
 // A agenda é da organização (fatia 1b da #330, regra 1 da resposta de desenho de 24/11/2026): o
 // cliente sai do conector `deskcomm` com o endereço do CRM da própria organização, e o de uma nunca
 // fala com o CRM de outra.
-import { encryptSecret, withOrg, type OrgQuery } from "@deskvoice/core";
+import { encryptSecret, installationIdOf, withOrg, type OrgQuery } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { createOrganization, openTestDbs } from "../../core/test/helpers";
 import { fakeFetch, fakeLookup, putSetting, secretKey } from "../test/helpers";
@@ -64,6 +64,23 @@ describe("a agenda da organização", () => {
         expect(request.headers.authorization).toBe(`Bearer ${token}`);
       }
     }
+  });
+
+  it("a escrita diz ao CRM que instalação pede, sempre a mesma", async () => {
+    const id = await org("agenda-instalacao", deskcomm("https://crm.example.com", "dsk_a"));
+    const vistos: unknown[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const net = fakeFetch(({ body }) => {
+        const rpc = body as { id?: number; method: string; params?: { name?: string; _meta?: unknown } };
+        if (rpc.params?.name === "crm_reschedule_appointment") vistos.push(rpc.params._meta);
+        const result = rpc.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} } : { content: [{ type: "text", text: "{}" }] };
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result }), { headers: { "content-type": "application/json" } });
+      });
+      const client = await read(id, (q) => loadOrgAgenda(q, secretKey, { clock, net: { fetch: net.fetch, lookup: fakeLookup() } }));
+      await expect(client?.reschedule({ appointmentId: "a", startsAt: "2030-05-11T12:00:00Z", callId: "c", agentId: "g" })).rejects.toBeInstanceOf(AgendaError);
+    }
+    const contexto = { "desklabs.protocol/context": expect.objectContaining({ correlation_id: "c", actor: { product: "deskvoice", installation_id: installationIdOf(secretKey), agent: "g" } }) };
+    expect(vistos).toEqual([contexto, contexto]);
   });
 
   it("configuração malformada é erro, e não agenda desligada em silêncio", async () => {

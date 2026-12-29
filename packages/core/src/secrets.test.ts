@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { decryptSecret, encryptSecret } from "./secrets";
+import { decryptSecret, encryptSecret, installationIdOf } from "./secrets";
 
 const key = randomBytes(32);
 
@@ -40,5 +40,18 @@ describe("secrets", () => {
     expect(() => decryptSecret("senha em claro", key)).toThrow(/format/);
     expect(() => encryptSecret("x", randomBytes(16))).toThrow(/32 bytes/);
     expect(() => decryptSecret(encryptSecret("x", key), randomBytes(16))).toThrow(/32 bytes/);
+  });
+});
+
+describe("installationIdOf", () => {
+  it("é um UUID, o mesmo a cada leitura e outro em outra instalação", () => {
+    const id = installationIdOf(key);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(installationIdOf(Buffer.from(key))).toBe(id);
+    expect(installationIdOf(randomBytes(32))).not.toBe(id);
+  });
+
+  it("não muda entre versões: é por ele que o outro produto reconhece a instalação", () => {
+    expect(installationIdOf(Buffer.alloc(32, 7))).toBe("9747215f-682e-84a0-b369-5e118680445d");
   });
 });
