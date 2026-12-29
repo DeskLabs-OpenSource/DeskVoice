@@ -182,7 +182,9 @@ pelo prazo de guarda, e o texto precisa morar num lugar que o prazo e a exporta�
 
 Se a ferramenta cancela, apaga ou cobra, diga na descrição que o agente deve confirmar com a
 pessoa antes, nomeando o que vai acontecer. Se a decisão não deve ser do agente, use
-`request_approval` para pedir a um humano da equipe. A lei está na
+`request_approval` para pedir a um humano da equipe. A ferramenta que pede aprovação por conta própria
+usa `askApproval` com a ação (ferramenta, destino e dados) e chama `useApproval` com a mesma ação logo
+antes do efeito: sem `true`, ela não age. A lei está na
 [doutrina da ação destrutiva](../doctrine/destrutivo-pede-confirmacao.md).
 
 ## Regras de forma que a máquina cobra

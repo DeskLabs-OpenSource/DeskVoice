@@ -224,7 +224,7 @@ export async function eraseCaller(q: OrgQuery, options: { dir: string; phoneE164
   await q.exec(`update tasks set payload = payload || jsonb_build_object('title', $2::text, 'details', '') where call_id = any($1::uuid[]) and payload ? 'title'`, [ids, ERASED_TEXT]);
   // A nota é o que a pessoa disse: sai inteira, e não trocada por marcador (como no prazo da memória).
   const notes = await q.exec(`delete from caller_notes where ${NOTES_WHERE}`, [phoneE164, ids]);
-  const approvals = await q.exec(`update approvals set question = $2, context = ${ERASED} where call_id = any($1::uuid[])`, [ids, ERASED_TEXT]);
+  const approvals = await q.exec(`update approvals set question = $2, context = ${ERASED}, action_hash = null where call_id = any($1::uuid[])`, [ids, ERASED_TEXT]);
   // A religação guarda o número de quem ligou (`call_backs.to_e164`): sai, e a que ainda não saiu fica
   // cancelada, porque sem o número não há a quem ligar.
   await q.exec(

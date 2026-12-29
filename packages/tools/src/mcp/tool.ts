@@ -1,5 +1,5 @@
 import { spokenLanguageOf, type SpokenLanguage } from "@deskvoice/core";
-import { askApproval, operatorDefaultOnTimeout } from "../approval";
+import { askApproval, operatorDefaultOnTimeout, useApproval } from "../approval";
 import { defineTool } from "../define-tool";
 import { SafeFetchTimeoutError } from "../net/safe-fetch";
 import { MAX_CALL_WEBHOOK_PER_CALL } from "../run-tool";
@@ -19,8 +19,11 @@ export const MCP_TEXT_MAX = 4000;
 
 /** Quanto a pessoa fica na linha esperando a resposta de um humano: o mesmo prazo do `request_approval` e da confirmação do WhatsApp. */
 export const MCP_APPROVAL_TIMEOUT_SECONDS = 120;
-/** Até quanto dos argumentos vai na pergunta para quem aprova. */
-export const MCP_APPROVAL_ARGS_MAX = 1000;
+/**
+ * Até quantos caracteres de argumentos cabem num pedido de aprovação. Quem aprova vê todos: acima disso
+ * o pedido é recusado, nunca cortado, porque ninguém confere mais do que isto com a pessoa na linha.
+ */
+export const MCP_APPROVAL_ARGS_MAX = 4000;
 
 /**
  * O que o agente diz enquanto espera a aprovação. Vai para `ctx.say`, que o motor fala como está: por
@@ -159,19 +162,31 @@ export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}, tokenSto
         // segura antes de chamar o servidor ou de abrir o pedido. A só de leitura continua rodando.
         ...((snapshot.writes || snapshot.needsApproval) && { effect: "outside" as const }),
         async run(input, ctx) {
+          // O endereço entra na ação: a aprovação vale para estes dados neste servidor.
+          const action = { tool: mcpToolName(server.slug, snapshot.name), content: { url: server.url, input } };
+          let approvalId: string | undefined;
           if (snapshot.needsApproval) {
+            const details = JSON.stringify(input, null, 2);
+            if (details.length > MCP_APPROVAL_ARGS_MAX) {
+              return {
+                ok: false,
+                noEffect: true,
+                message: `Nada foi pedido à equipe e o servidor "${server.label}" NÃO foi chamado: esta ferramenta pede aprovação de uma pessoa, e os dados passam do que ela consegue conferir (${details.length} de ${MCP_APPROVAL_ARGS_MAX} caracteres). Resuma os dados e chame de novo.`,
+              };
+            }
             if (!(await reserveApproval(ctx))) return approvalCapReached(ctx, server.label);
             // O que vale sem resposta é do operador, nunca do modelo: quem está na linha conversa com
             // o modelo e poderia pedir "se ninguém responder, pode seguir".
             const defaultOnTimeout = await operatorDefaultOnTimeout(ctx);
-            const args = JSON.stringify(input);
             const answer = await askApproval(ctx, {
-              question: `Posso usar a ferramenta "${snapshot.name}" do servidor "${server.label}" com estes dados?\n\n${args.length > MCP_APPROVAL_ARGS_MAX ? `${args.slice(0, MCP_APPROVAL_ARGS_MAX)}…` : args}`,
-              context: "O operador pediu aprovação humana antes de cada chamada desta ferramenta externa. Aprove só se fizer sentido mandar exatamente estes dados ao servidor.",
+              question: `Posso usar a ferramenta "${snapshot.name}" do servidor "${server.label}" com os dados deste pedido?`,
+              // Os dados podem ser texto sobre quem liga: ficam só no pedido, e não no aviso nem na linha do tempo.
+              context: "O operador pediu aprovação humana antes de cada chamada desta ferramenta externa. Confira no pedido, na tela Aprovações do painel, os dados que vão ao servidor, e aprove só se fizer sentido mandar exatamente eles.",
+              details,
               defaultOnTimeout,
               timeoutSeconds: MCP_APPROVAL_TIMEOUT_SECONDS,
               say: MCP_APPROVAL_WAIT_LINES[spokenLanguageOf(ctx.language)],
-              tool: mcpToolName(server.slug, snapshot.name),
+              action,
               budget: MCP_APPROVAL_BUDGET,
             });
             if (answer.decision !== "approved") {
@@ -183,10 +198,18 @@ export function mcpTools(server: RegisteredMcpServer, net: McpNet = {}, tokenSto
                 data: answer,
               };
             }
+            approvalId = answer.approvalId;
           }
           // Depois da aprovação, que pode levar minutos: o token tem de valer na hora do pedido. A
           // renovação que falha lança, e quem liga ouve a frase de falha; o motivo vai ao `tool_result`.
           const endpoint = await usable(ctx);
+          if (approvalId !== undefined && !(await useApproval(ctx, approvalId, action))) {
+            return {
+              ok: false,
+              noEffect: true,
+              message: `A aprovação do responsável não vale mais para este pedido: o servidor "${server.label}" NÃO foi chamado. Diga à pessoa, com gentileza, que não foi possível fazer isso agora e ofereça outra forma de ajudar. Não tente de novo nesta ligação.`,
+            };
+          }
           let result;
           // O relógio começa aqui, depois da aprovação: o que vai ao `tool_result` é o tempo do
           // servidor, não a espera de até 2 minutos por uma pessoa responder.

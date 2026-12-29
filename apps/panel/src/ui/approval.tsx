@@ -22,6 +22,9 @@ export function contextText(context: Record<string, unknown>): string {
   return typeof context.text === "string" ? context.text : "";
 }
 
+/** Os dados da ação, inteiros, quando a pergunta não os traz (a ferramenta de um servidor MCP). */
+export const actionDetails = (context: Record<string, unknown>): string => (typeof context.details === "string" ? context.details : "");
+
 /**
  * Um pedido esperando resposta. É o único bloco do painel inteiro em cobre: há uma pessoa na
  * linha. `compact` é a versão da faixa que aparece no topo de qualquer tela.
@@ -31,6 +34,7 @@ export function ApprovalCard({ approval, now, compact = false, unknownCaller }: 
   const errorText = useErrorText();
   const [busy, setBusy] = useState<"approved" | "denied" | null>(null);
   const [error, setError] = useState("");
+  const details = actionDetails(approval.context);
   const left = Math.max(0, secondsBetween(new Date(now).toISOString(), approval.expiresAt));
 
   const decide = async (decision: "approved" | "denied"): Promise<void> => {
@@ -64,7 +68,23 @@ export function ApprovalCard({ approval, now, compact = false, unknownCaller }: 
           ) : null}
         </div>
         <p className={`font-bold ${compact ? "text-[1rem]" : "text-[1.2rem] leading-snug"}`}>{approval.question}</p>
-        {!compact && contextText(approval.context) ? <p className="max-w-[70ch] whitespace-pre-line text-muted">{contextText(approval.context)}</p> : null}
+        {contextText(approval.context) ? (
+          compact ? (
+            <details>
+              <summary className="cursor-pointer text-[0.87rem] text-muted">{t.why}</summary>
+              <p className="max-w-[70ch] whitespace-pre-line text-muted">{contextText(approval.context)}</p>
+            </details>
+          ) : (
+            <p className="max-w-[70ch] whitespace-pre-line text-muted">{contextText(approval.context)}</p>
+          )
+        ) : null}
+        {/* Aberto também na faixa: ninguém aprova sem ver que há dados, e a rolagem mostra todos. */}
+        {details ? (
+          <details open>
+            <summary className="cursor-pointer text-[0.87rem] font-bold">{t.details}</summary>
+            <pre tabIndex={0} className={`data mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-sunken p-3 text-[0.87rem] ${compact ? "max-h-32" : "max-h-96"}`}>{details}</pre>
+          </details>
+        ) : null}
         {!compact ? (
           <p className="flex items-start gap-2 text-[0.87rem] text-muted">
             <HandPalm size={18} weight="duotone" className="mt-0.5 shrink-0" aria-hidden />

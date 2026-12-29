@@ -59,7 +59,13 @@ Cada ferramenta tem também a caixa **Pedir aprovação de uma pessoa antes de c
 desmarcada de fábrica. Com ela marcada:
 
 - antes de cada uso, a ferramenta espera a decisão de alguém da equipe, em **Aprovações**;
-- a pergunta leva os dados que vão ser enviados ao servidor, cortados em 1.000 caracteres;
+- o pedido mostra, em **Aprovações** e na faixa do topo da tela, todos os dados que vão ser enviados
+  ao servidor. Eles não vão no aviso do WhatsApp nem na linha do tempo da ligação, e saem do pedido
+  quando o prazo acaba;
+- dados com mais de 4.000 caracteres não viram pedido: a ferramenta não roda, e o agente é orientado a
+  resumir;
+- a aprovação vale para aquela ferramenta, com aqueles dados, uma vez, por até um minuto depois da
+  resposta;
 - quem liga espera na linha por até 2 minutos;
 - sem resposta, vale o que está em **Configurações → Regras das ligações → Pedido de aprovação sem
   resposta**. De fábrica é **negar**. Com "Aprovar por omissão", a ferramenta roda sem ninguém ter
