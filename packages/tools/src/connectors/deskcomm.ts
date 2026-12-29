@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { callTool, McpHttpError, McpProtocolError } from "../mcp/client";
-import { safeFetch, type SafeFetchOptions, type SafeResponse } from "../net/safe-fetch";
-import { connectorBody, connectorHeaders } from "./http-request";
+import { safeFetch, UncertainSendError, type SafeFetchOptions, type SafeResponse } from "../net/safe-fetch";
+import { connectorBody, connectorHeaders, deliver } from "./http-request";
 import type { HttpConnector, WhatsAppMessage } from "./whatsapp";
 
 /**
@@ -20,10 +20,18 @@ import type { HttpConnector, WhatsAppMessage } from "./whatsapp";
  * As duas rotas pedem o token `dsk_` com `mcp:write`. Um token só-MCP (`aud:mcp`) é recusado fora do
  * `/api/mcp`, e a recusa chega aqui como HTTP de erro. A `Idempotency-Key` cobre o envio; abrir a
  * conversa acha ou cria, e repetir não duplica.
+ *
+ * O CRM responde 201 com a mensagem gravada, e o que aconteceu com ela está em `data.status`: só
+ * `sent`, `delivered` e `read` são envio. Sem resposta ao envio, o mesmo pedido é repetido uma vez, na
+ * hora, com a mesma chave: é a consulta que o CRM oferece. Ele devolve o recibo do primeiro, ou diz que
+ * ainda está em curso; se o primeiro nem chegou, este é o envio. Só na hora: a reserva da chave no CRM
+ * vale 60 s, e depois dela um pedido sem recibo seria executado de novo. Depois de um 5xx não se
+ * repete, porque o CRM solta a chave quando o envio lança erro.
  */
-export async function sendViaDeskcomm(connector: HttpConnector, message: WhatsAppMessage, net: SafeFetchOptions): Promise<SafeResponse> {
+export async function sendViaDeskcomm(connector: HttpConnector, message: WhatsAppMessage, net: SafeFetchOptions): Promise<void> {
   if (connector.crmUrl === undefined) {
-    return safeFetch(connector.url, { method: "POST", headers: connectorHeaders(connector.token, message), body: connectorBody(message) }, net);
+    await deliver(LABEL, () => safeFetch(connector.url, { method: "POST", headers: connectorHeaders(connector.token, message), body: connectorBody(message) }, net));
+    return;
   }
 
   const auth = { "Content-Type": "application/json", Authorization: `Bearer ${connector.token}` };
@@ -36,14 +44,61 @@ export async function sendViaDeskcomm(connector: HttpConnector, message: WhatsAp
       { method: "POST", headers: auth, body: JSON.stringify({ phone_number: message.to, channel_session_id: connector.channelSessionId }) },
       net,
     );
-    if (!opened.ok) return opened;
+    // Nada do que falha aqui é dúvida: a mensagem ainda não foi pedida.
+    if (!opened.ok) throw new Error(`${LABEL} answered HTTP ${opened.status}`);
     const conversationId = conversationOf(opened.body);
-    // 2xx fora da forma: devolvido como recusa, para quem chama não ler "enviado".
-    if (conversationId === null) return { ...opened, ok: false, status: 502 };
+    // 2xx fora da forma: vale como recusa, para quem chama não ler "enviado".
+    if (conversationId === null) throw new Error(`${LABEL} answered HTTP 502`);
     target = { conversation_id: conversationId };
   }
 
-  return safeFetch(crm("/api/v1/messages"), { method: "POST", headers: connectorHeaders(connector.token, message), body: JSON.stringify({ ...target, body: message.text }) }, net);
+  const post = () => safeFetch(crm("/api/v1/messages"), { method: "POST", headers: connectorHeaders(connector.token, message), body: JSON.stringify({ ...target, body: message.text }) }, net);
+  let response: SafeResponse;
+  try {
+    response = await deliver(LABEL, post);
+  } catch (error) {
+    // Com `cause`, foi a resposta que não veio; sem ele, o CRM respondeu.
+    if (!(error instanceof UncertainSendError) || error.cause === undefined || message.idempotencyKey === undefined) throw error;
+    try {
+      response = await deliver(LABEL, post);
+    } catch {
+      // Nem recusa nem falha da repetição apagam a dúvida do primeiro pedido.
+      throw error;
+    }
+  }
+  assertSent(response.body);
+}
+
+const LABEL = "WhatsApp connector (deskcomm)";
+
+const message = z.looseObject({
+  data: z.looseObject({
+    status: z.string(),
+    error_code: z.string().nullish(),
+    resultado_incerto: z.boolean().optional().catch(undefined),
+    metadata: z.looseObject({ falha_de_envio: z.looseObject({ natureza: z.string() }).optional().catch(undefined) }).nullish().catch(null),
+  }),
+});
+const SENT = new Set(["sent", "delivered", "read"]);
+
+/**
+ * O que o CRM diz da mensagem que aceitou. `failed` só prova que não saiu quando o CRM marca a recusa
+ * como definitiva; sem a marca, pode ser o prazo do canal vencido depois de a mensagem sair. `queued`,
+ * `sending`, status que esta versão não conhece e corpo fora da forma também não são envio confirmado.
+ */
+function assertSent(body: string): void {
+  let parsed: ReturnType<typeof message.safeParse> | undefined;
+  try {
+    parsed = message.safeParse(JSON.parse(body));
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed?.success) throw new UncertainSendError(`${LABEL} accepted the message and did not say its status`);
+  const { status, error_code, metadata, resultado_incerto } = parsed.data.data;
+  if (SENT.has(status)) return;
+  const said = `${LABEL} accepted the message with status ${JSON.stringify(status.slice(0, 40))}${error_code ? ` (${error_code.slice(0, 80)})` : ""}`;
+  if (status === "failed" && resultado_incerto !== true && metadata?.falha_de_envio?.natureza === "permanente") throw new Error(said);
+  throw new UncertainSendError(said);
 }
 
 const opened = z.looseObject({ data: z.looseObject({ conversation_id: z.uuid() }) });

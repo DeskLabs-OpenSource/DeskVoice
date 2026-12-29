@@ -68,7 +68,7 @@ describe("conector deskcomm com o endereço do CRM (contrato do CRM, #330 fatia 
   function crm(responder: (request: RecordedRequest) => Response = (request) =>
     request.url.endsWith("/open-with-contact")
       ? new Response(JSON.stringify({ data: { conversation_id: CONVERSA, contact_id: "c3a4b5d6-1e2f-4a3b-8c4d-5e6f7a8b9c33" } }), { status: 200 })
-      : new Response(JSON.stringify({ data: { id: "m-1" } }), { status: 201 })) {
+      : new Response(JSON.stringify({ data: { id: "m-1", status: "sent" } }), { status: 201 })) {
     return fakeFetch(responder);
   }
   const net = (fake: ReturnType<typeof fakeFetch>) => ({ fetch: fake.fetch, lookup: fakeLookup() });
