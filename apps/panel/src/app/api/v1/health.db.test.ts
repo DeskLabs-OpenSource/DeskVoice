@@ -125,6 +125,10 @@ describe("system health", () => {
     // O token não sai na conferência.
     expect(JSON.stringify(readyReport)).not.toContain("dsk_token");
 
+    const insecure = await createOrganization(panel.app, "health crm http");
+    await save(insecure, SECRET_KEY, "http://crm.example.com");
+    expect(line(await read((await createUser(panel.app, insecure, "owner")).cookie), "crm_agenda")).toBe("warn crm_agenda_insecure");
+
     const broken = await createOrganization(panel.app, "health crm broken");
     await save(broken, Buffer.alloc(32, 9), "https://crm.example.com");
     expect(line(await read((await createUser(panel.app, broken, "owner")).cookie), "crm_agenda")).toBe("warn crm_agenda_unreadable");

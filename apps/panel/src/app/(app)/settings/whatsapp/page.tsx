@@ -59,6 +59,8 @@ export default function WhatsAppSettings() {
       <WhatsAppPanel onChanged={connector.reload} />
 
       <Panel title={t.whatsappTitle} description={t.whatsappLead}>
+        {/* Fora do Avançado, que nasce fechado: quem gravou em http antes da regra precisa ver sem procurar. */}
+        {savedConnector?.type === "deskcomm" && /^http:/i.test(savedConnector.crmUrl ?? savedConnector.url) ? <Notice tone="warn">{t.crmUrlInsecure}</Notice> : null}
         {/* O conector externo e "Confiar no número": no Avançado, fechado ao abrir a tela. O aviso do agente aponta para #avancado. */}
         <Advanced>
           {connectedByQr ? (

@@ -169,6 +169,11 @@ const connector: Setting = {
     const keptCrm = storedConnectorView.safeParse(previous).data?.crmUrl;
     const url = value.crmUrl ?? value.url;
     const sameDestination = kept.success && kept.data.type === value.type && kept.data.url === url && keptCrm === value.crmUrl;
+    // O endereço do CRM leva um token: só entra por https. O que foi gravado em http antes desta regra
+    // continua funcionando e aceitando a troca de canal, com o aviso na tela e na Saúde; endereço novo e
+    // token novo, não. Não há exceção para rede local: a saída da central já recusa endereço privado.
+    if (value.type === "deskcomm" && [value.url, value.crmUrl].some((address) => address !== undefined && new URL(address).protocol !== "https:") && (!sameDestination || value.token !== undefined))
+      throw new ApiError(400, "https_required", "The CRM address must start with https://: the access token goes to it.");
     const token = value.token ? encryptSecret(value.token, key) : sameDestination ? kept.data.token : undefined;
     if (token === undefined) throw new ApiError(400, "token_required", "When the connector address or type changes, enter the token again.");
     return {

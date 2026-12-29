@@ -267,6 +267,12 @@ describe("CRM schedule line (slice 1b of issue 330, decision 0023)", () => {
     expect(unreadable.action).toBe("crm_agenda_unreadable");
   });
 
+  it("an address saved without https keeps working and asks for the fix", () => {
+    const insecure = crmAgendaLine("insecure");
+    expect(brief(insecure)).toBe("warn crm_agenda_insecure");
+    expect(insecure.action).toBe("crm_agenda_insecure");
+  });
+
   it("another failure is a warning that does not ask to paste the token again", () => {
     const unchecked = crmAgendaLine("unchecked");
     expect(brief(unchecked)).toBe("warn crm_agenda_unchecked");
