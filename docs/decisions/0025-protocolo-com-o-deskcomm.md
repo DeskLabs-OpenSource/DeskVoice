@@ -36,15 +36,18 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
    `not_applied` que vem na recusa não basta, e o cliente consulta o recibo guardado. Sem ele, a fala é "a
    equipe confere", mesmo que o horário seja de outra pessoa: custa uma conferência, e o erro contrário
    deixaria a pessoa com dois compromissos.
+   O mesmo vale para o CRM que recusa **antes de haver recibo** e manda só o erro do protocolo com
+   `not_applied` (papel sem alcance, limite de chamadas, pedido inválido): é recusa, sem consulta, salvo com
+   uma tentativa anterior sem resposta. Um recibo na mesma resposta vale mais que o erro.
 6. **A consulta tem 2 s, e a escrita os deixa guardados só com um CRM que já falou o protocolo.** A consulta
    é uma sessão MCP (três pedidos) e uma leitura por chave. Uma marcação usa de três a seis sessões dentro
    dos 10 s da operação, o que dá de 1,7 a 3,3 s para cada: 2 s é a parte de uma. O número é proposta, a
    confirmar com a latência medida. Com pouco prazo, a escrita guarda no máximo a metade do que resta. Com
    um CRM antigo, ou na primeira escrita depois de o processo subir, ela fica com o prazo inteiro, como
    antes: cortá-la cedo sem ter a quem perguntar só criaria incerteza.
-7. **`idempotency_conflict` é incerto, e o recibo dele é ignorado.** Cada operação tem a própria chave e
-   repete o mesmo corpo: se o CRM diz que a chave já foi usada, foi por uma entrega anterior, que pode ter
-   gravado.
+7. **`idempotency_conflict` é incerto, e o desfecho que vem com ele, no recibo ou no erro, é ignorado.** Cada
+   operação tem a própria chave e repete o mesmo corpo: se o CRM diz que a chave já foi usada, foi por uma
+   entrega anterior, que pode ter gravado.
 8. **O que falha antes da escrita não desfaz a dúvida da escrita anterior.** Se a leitura do tipo ou do
    contato falha e a mesma ferramenta já tem uma marcação incerta para aquele horário, na mesma ligação, o
    resultado é incerto, com a chave dela no rastro.
