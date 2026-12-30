@@ -101,6 +101,15 @@ describe("request_approval", () => {
     expect(row).toEqual({ tool: "request_approval", consumed_at: ctx.clock.now() });
   });
 
+  it("quem aprova vê o caractere invisível, e a aprovação continua sendo do conteúdo como ele é", async () => {
+    const ctx = await createFixture(app, "approval unseen", { onWait: humanDecides("approved") });
+    const action = { tool: "crm__pagar", content: { texto: "Pagar \u202e001" } };
+    const { approvalId } = await askApproval(ctx, { question: "Pode \u202e?", context: "Para\u200b Ana.", details: "Pagar \u202e001", defaultOnTimeout: "denied", timeoutSeconds: 45, say: "Um instante.", action });
+    expect(await approvalRow(approvalId)).toMatchObject({ question: "Pode <U+202E>?", context: { text: "Para<U+200B> Ana.", details: "Pagar <U+202E>001" } });
+    expect(await useApproval(ctx, approvalId, { ...action, content: { texto: "Pagar 001" } })).toBe(false);
+    expect(await useApproval(ctx, approvalId, action)).toBe(true);
+  });
+
   it("aprovação que não vale mais na hora de entregar ao modelo vira recusa", async () => {
     const ctx = await createFixture(app, "approval stale", {
       onWait: async (approvalId, fixture) => {

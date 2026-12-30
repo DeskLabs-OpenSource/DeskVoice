@@ -16,6 +16,12 @@ export const APPROVAL_USE_WINDOW_MS = 60_000;
 
 const actionHash = (action: ApprovalAction): string => createHash("sha256").update(canonicalJson({ tool: action.tool, content: action.content })).digest("hex");
 
+/** Controle, inversão de direção e largura zero: mudam o que se lê sem aparecer. Ficam de fora a quebra de linha, a tabulação e o U+200C/U+200D, que emoji e outros alfabetos usam. */
+const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** O texto como quem aprova precisa vê-lo: o caractere que não aparece vira o código dele, como `<U+202E>`. */
+export const showUnseen = (text: string): string => text.replace(UNSEEN, (char) => `<U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
+
 export interface ApprovalRequest {
   question: string;
   context: string;
@@ -61,7 +67,9 @@ export async function operatorDefaultOnTimeout(ctx: ToolContext): Promise<"appro
  * equipe, registra `approval_requested` e `approval_decided`. É o mecanismo único de aprovação;
  * `request_approval` e qualquer ferramenta que precise de confirmação humana passam por aqui.
  */
-export async function askApproval(ctx: ToolContext, request: ApprovalRequest): Promise<ApprovalAnswer> {
+export async function askApproval(ctx: ToolContext, asked: ApprovalRequest): Promise<ApprovalAnswer> {
+  // Só o que a pessoa lê muda; `action`, que é o que a aprovação libera, segue como veio.
+  const request = { ...asked, question: showUnseen(asked.question), context: showUnseen(asked.context), ...(asked.details !== undefined && { details: showUnseen(asked.details) }) };
   const timeoutMs = request.timeoutSeconds * 1000;
   const expiresAt = new Date(ctx.clock.now().getTime() + timeoutMs);
   const approval = await ctx.q.one<{ id: string }>(
