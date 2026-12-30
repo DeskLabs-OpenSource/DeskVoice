@@ -98,7 +98,7 @@ const Trace = ({ trace, label }: { trace: unknown; label: string }) =>
   typeof trace === "object" && trace !== null ? (
     <details className="text-[0.87rem] text-muted">
       <summary className="cursor-pointer font-bold hover:text-ink">{label}</summary>
-      <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap text-ink">{JSON.stringify(trace, null, 2)}</pre>
+      <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap wrap-anywhere text-ink">{JSON.stringify(trace, null, 2)}</pre>
     </details>
   ) : null;
 
@@ -291,7 +291,7 @@ export function Timeline({
               {hasArgs ? (
                 <details className="text-[0.87rem] text-muted">
                   <summary className="cursor-pointer font-bold hover:text-ink">{e.tool_args}</summary>
-                  <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap text-ink">{JSON.stringify(p.args, null, 2)}</pre>
+                  <pre className="data mt-1.5 overflow-x-auto rounded-xs bg-sunken p-2.5 whitespace-pre-wrap wrap-anywhere text-ink">{JSON.stringify(p.args, null, 2)}</pre>
                 </details>
               ) : null}
             </Card>

@@ -451,6 +451,8 @@ describe("linha do tempo", () => {
     expect(html).toContain(ptBR.events.tool_trace);
     expect(html).toContain("chave-1");
     expect(html).toContain("compromisso-1");
+    // Aberto, o dado longo quebra: sem isto, um link alarga a página inteira.
+    expect(html).toMatch(/<pre class="[^"]*wrap-anywhere/);
     expect(render()).not.toContain(ptBR.events.tool_trace);
     expect(new Set([ptBR, enTimeline, esTimeline].map((dict) => dict.events.tool_trace)).size).toBe(3);
   });
