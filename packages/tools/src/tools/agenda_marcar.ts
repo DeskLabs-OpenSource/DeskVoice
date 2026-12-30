@@ -54,6 +54,7 @@ export function createAgendaMarcar(deps: ToolDeps = {}) {
           startsAt: input.starts_at,
           callerE164,
           callId: ctx.callId,
+          agentId: ctx.agentId,
         });
         return {
           ok: true,
@@ -64,6 +65,7 @@ export function createAgendaMarcar(deps: ToolDeps = {}) {
             : "Horário marcado. Confirme com a pessoa o dia e a hora que ela confirmou e diga que o horário está reservado. " +
               "Guarde o identificador do agendamento para uma remarcação.",
           data: { appointmentId: appointment.id, startsAt: appointment.startsAt, awaitingConfirmation: appointment.awaitingConfirmation },
+          trace: appointment.trace,
         };
       } catch (error) {
         return agendaFailure(error, "o horário não foi marcado", "o horário");

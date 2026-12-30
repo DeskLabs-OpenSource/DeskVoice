@@ -31,6 +31,15 @@ describe("runTool", () => {
     ]);
   });
 
+  it("o rastro da escrita em outro sistema vai à linha do tempo, na falha também, e nunca ao modelo", async () => {
+    const trace = { idempotencyKey: "00000000-0000-4000-8000-000000000001", requestId: "req-1", settledBy: "receipt" as const };
+    for (const ok of [true, false]) {
+      const remote = defineTool({ name: "remote_com_rastro", description: "Ferramenta de teste", inputSchema: z.object({}), run: async () => ({ ok, message: "respondeu", trace }) });
+      expect(await runTool(remote, {}, ctx)).toEqual({ ok, message: "respondeu" });
+      expect((await lastTwo())[1]?.payload).toEqual({ name: "remote_com_rastro", ok, message: "respondeu", trace });
+    }
+  });
+
   it("grava o tempo do servidor de fora em serverMs, à parte do tempo total da chamada, quando a ferramenta o mede", async () => {
     // O servidor de fora respondeu em 7 ms, e a chamada levou ~40 ms: a aprovação humana e o resto do
     // caminho acontecem dentro do `run`, e o número que vai à linha do tempo é o do servidor.

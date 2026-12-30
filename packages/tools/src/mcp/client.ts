@@ -65,6 +65,8 @@ export class McpHttpError extends Error {
     readonly status: number,
     /** O `WWW-Authenticate` da resposta, quando veio. */
     readonly wwwAuthenticate?: string,
+    /** O `X-Request-Id` da resposta, quando veio. */
+    readonly requestId?: string,
   ) {
     super(`MCP server answered HTTP ${status}`);
   }
@@ -102,6 +104,10 @@ export interface McpCallResult {
   text: string;
   /** Itens do `content` que não são texto, descartados. */
   dropped: number;
+  /** O `_meta` do resultado, quando veio. É dado de terceiro: quem o usa confere a forma. */
+  meta?: Record<string, unknown>;
+  /** O `X-Request-Id` da resposta, quando veio: é por ele que o outro lado acha o pedido no log dele. */
+  requestId?: string;
 }
 
 /** A impressão digital de uma ferramenta: o sha256 do JSON canônico de `{ name, description, inputSchema }`. */
@@ -145,6 +151,12 @@ function findSseResponse(body: string, id: number, ended: boolean): unknown {
 const looksLikeSse = (body: string): boolean => !/^﻿?\s*[[{]/.test(body) && body.trim() !== "";
 
 const SESSION_ID = /^[\x21-\x7E]{1,256}$/;
+const REQUEST_ID = /^[\w.:-]{1,128}$/;
+/** O `X-Request-Id`, ou `undefined` se não veio ou não parece um identificador. */
+const requestIdOf = (headers: Record<string, string> | undefined): string | undefined => {
+  const value = headers?.["x-request-id"];
+  return value !== undefined && REQUEST_ID.test(value) ? value : undefined;
+};
 
 class Session {
   private nextId = 1;
@@ -191,7 +203,7 @@ class Session {
           timeoutMs: this.remainingMs(),
           ...(maxBytes !== undefined && { maxBytes }),
           redirect: "error",
-          responseHeaders: ["content-type", "mcp-session-id", "www-authenticate"],
+          responseHeaders: ["content-type", "mcp-session-id", "www-authenticate", "x-request-id"],
           ...(id !== undefined && { stopWhen: (body: string) => looksLikeSse(body) && findSseResponse(body, id, false) !== undefined }),
         },
       );
@@ -202,10 +214,10 @@ class Session {
   }
 
   /** Um pedido com resposta. Devolve o `result` e quantos bytes a resposta ocupou. */
-  async request(method: string, params: Record<string, unknown>, maxBytes?: number): Promise<{ result: Record<string, unknown>; bytes: number; sessionId?: string }> {
+  async request(method: string, params: Record<string, unknown>, maxBytes?: number): Promise<{ result: Record<string, unknown>; bytes: number; sessionId?: string; requestId?: string }> {
     const id = this.nextId++;
     const response = await this.post({ id, method, params }, maxBytes, id);
-    if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"]);
+    if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"], requestIdOf(response.headers));
     // Nunca se lê JSON pela metade.
     if (response.truncated) throw new McpResponseTooLargeError(`MCP response to ${method} is larger than the limit`);
     const sse = (response.headers?.["content-type"] ?? "").toLowerCase().startsWith("text/event-stream");
@@ -225,7 +237,7 @@ class Session {
     const rpc: Rpc = parsed.data;
     if (rpc.id !== id) throw new McpProtocolError(`MCP response to ${method} answers another request`);
     if ("error" in rpc) throw new McpProtocolError(`MCP server answered ${method} with error ${rpc.error.code}: ${rpc.error.message.slice(0, 200)}`);
-    return { result: rpc.result, bytes: Buffer.byteLength(response.body), sessionId: response.headers?.["mcp-session-id"] };
+    return { result: rpc.result, bytes: Buffer.byteLength(response.body), sessionId: response.headers?.["mcp-session-id"], requestId: requestIdOf(response.headers) };
   }
 
   /** `initialize` e `notifications/initialized`: a sessão fica pronta para o pedido. */
@@ -241,7 +253,7 @@ class Session {
     this.sessionId = sessionId;
     this.protocolVersion = init.data.protocolVersion;
     const response = await this.post({ method: "notifications/initialized" }, undefined, undefined);
-    if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"]);
+    if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"], requestIdOf(response.headers));
   }
 }
 
@@ -289,7 +301,8 @@ export async function listTools(server: McpEndpoint, net: McpNet = {}): Promise<
 
 /**
  * Chama uma ferramenta do servidor numa sessão nova. `headers` vão em todos os pedidos da sessão (a
- * `Idempotency-Key` de uma marcação) e não trocam os que o cliente põe.
+ * `Idempotency-Key` de uma marcação) e não trocam os que o cliente põe. `meta` vai em `params._meta`: um
+ * servidor que não conhece as chaves dele as ignora.
  */
 export async function callTool(
   server: McpEndpoint,
@@ -297,12 +310,19 @@ export async function callTool(
   args: Record<string, unknown>,
   net: McpNet = {},
   headers: Readonly<Record<string, string>> = {},
+  meta?: Readonly<Record<string, unknown>>,
 ): Promise<McpCallResult> {
   const session = new Session(server, net, headers);
   await session.open();
-  const { result } = await session.request("tools/call", { name, arguments: args });
+  const { result, requestId } = await session.request("tools/call", { name, arguments: args, ...(meta !== undefined && { _meta: meta }) });
   const call = toolsCallResultSchema.safeParse(result);
   if (!call.success) throw new McpProtocolError("MCP tools/call result is out of the protocol");
   const texts = call.data.content.flatMap((item) => (item.type === "text" && typeof item.text === "string" ? [item.text] : []));
-  return { isError: call.data.isError === true, text: texts.join("\n"), dropped: call.data.content.length - texts.length };
+  return {
+    isError: call.data.isError === true,
+    text: texts.join("\n"),
+    dropped: call.data.content.length - texts.length,
+    ...(call.data._meta !== undefined && { meta: call.data._meta }),
+    ...(requestId !== undefined && { requestId }),
+  };
 }

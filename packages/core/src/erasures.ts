@@ -45,7 +45,8 @@ const EVENT_RULES: ReadonlyArray<{ where: string; set: string }> = [
   // Mesmo marcador do prazo de guarda (`purgeTranscripts`), para a tela não aprender dois.
   { where: "kind = 'recording_paused' and payload ? 'reason'", set: `(payload - 'reason') || '{"reasonPurged": true}'::jsonb || ${ERASED}` },
   { where: "kind = 'tool_called' and payload ? 'args'", set: `(payload - 'args') || ${ERASED}` },
-  { where: "kind = 'tool_result' and payload ?| array['message', 'error']", set: `(payload - array['message', 'error']) || ${ERASED}` },
+  // O rastro leva o id do compromisso no CRM, e por ele se chega à pessoa: sai junto.
+  { where: "kind = 'tool_result' and payload ?| array['message', 'error', 'trace']", set: `(payload - array['message', 'error', 'trace']) || ${ERASED}` },
   { where: "kind = 'approval_requested' and payload ?| array['question', 'context']", set: `(payload - array['question', 'context']) || ${ERASED}` },
   { where: "kind = 'human_notified' and payload ? 'message'", set: `(payload - 'message') || ${ERASED}` },
   // Só a transferência pedida pelo modelo tem `summary`, e o `reason` dela é texto livre. A do teto

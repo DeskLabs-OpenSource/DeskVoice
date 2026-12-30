@@ -27,6 +27,8 @@ export interface FakeMcpOptions {
   call?: (name: string, args: unknown) => Record<string, unknown>;
   sessionId?: string | null;
   protocolVersion?: string;
+  /** Cabeçalhos a mais em toda resposta (o `X-Request-Id` do CRM). */
+  headers?: Record<string, string>;
   /** Antes do pedido normal: devolve uma resposta própria para quebrar o protocolo. */
   override?: (rpc: McpRpc, index: number, signal: AbortSignal | undefined) => Reply | undefined;
   /** SSE: eventos antes da resposta (notificação, `ping`). */
@@ -80,7 +82,7 @@ export function fakeMcp(options: FakeMcpOptions = {}): FakeMcp {
 
   const encode = (rpc: McpRpc, reply: Exclude<Reply, Response>, signal: AbortSignal | undefined): Response => {
     const message = { jsonrpc: "2.0", id: rpc.id, ...reply };
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...options.headers };
     if (rpc.method === "initialize" && options.sessionId !== null) headers["mcp-session-id"] = options.sessionId ?? "sessao-1";
     if (transport === "json") return new Response(JSON.stringify(message), { status: 200, headers: { ...headers, "content-type": "application/json" } });
     return new Response(

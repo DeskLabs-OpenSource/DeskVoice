@@ -52,6 +52,7 @@ export function createAgendaRemarcar(deps: ToolDeps = {}) {
           appointmentId: input.appointment_id,
           startsAt: input.starts_at,
           callId: ctx.callId,
+          agentId: ctx.agentId,
         });
         return {
           ok: true,
@@ -60,6 +61,7 @@ export function createAgendaRemarcar(deps: ToolDeps = {}) {
               "e que a equipe confirma. NÃO diga que está confirmado nem garantido."
             : "Horário remarcado. Confirme com a pessoa o novo dia e a nova hora e diga que o compromisso anterior foi trocado.",
           data: { appointmentId: appointment.id, startsAt: appointment.startsAt, awaitingConfirmation: appointment.awaitingConfirmation },
+          trace: appointment.trace,
         };
       } catch (error) {
         return agendaFailure(error, "o horário não foi remarcado", "a remarcação");

@@ -71,7 +71,7 @@ async function seed(org: string, phone = PHONE): Promise<{ callId: string; file:
       ["transcript_user", { text: "Quero remarcar." }],
       ["transcript_agent", { text: "Claro, Helena." }],
       ["tool_called", { name: "book", args: { name: "Helena Prado" } }],
-      ["tool_result", { name: "book", ok: false, message: "Consulta de Helena às 15h.", error: "Helena Prado já tem horário" }],
+      ["tool_result", { name: "book", ok: false, message: "Consulta de Helena às 15h.", error: "Helena Prado já tem horário", trace: { idempotencyKey: "k", appointmentId: "compromisso-da-helena" } }],
       ["approval_requested", { approvalId: "a", question: "Remarcar a Helena?", context: "Ela prefere de manhã.", defaultOnTimeout: "denied" }],
       ["human_notified", { message: "Helena pediu retorno urgente.", urgency: "high", channels: ["panel"] }],
       ["transfer_started", { to: HUMAN, reason: "Quer falar com a gerente.", summary: "Helena, remarcação, já ofereci terça." }],

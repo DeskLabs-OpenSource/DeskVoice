@@ -48,6 +48,8 @@ export const toolsListResultSchema = z.object({
 export const toolsCallResultSchema = z.object({
   content: z.array(z.looseObject({ type: z.string() })),
   isError: z.boolean().optional(),
+  // Extensão opcional: fora da forma, o resultado continua valendo sem ela.
+  _meta: z.record(z.string(), z.unknown()).optional().catch(undefined),
 });
 
 /** Até quanto da descrição de um campo vai ao motor. */

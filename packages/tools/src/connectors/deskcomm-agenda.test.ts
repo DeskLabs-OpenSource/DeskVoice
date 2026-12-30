@@ -10,11 +10,13 @@ import { createDeskcommAgendaClient, type DeskcommAgendaConfig } from "./deskcom
 /** Terça, 17/11/2026, 12h em São Paulo. */
 const AGORA = new Date("2026-11-17T15:00:00.000Z");
 const CRM = "https://crm.exemplo.com";
-const CHAVE = "5f0c1c1e-8a52-4c7e-9a43-2f6d0f2b9e10";
+const CHAVE = "00000000-0000-4000-8000-000000000001";
 const QUEM_LIGOU = "+14155550123";
 const CONTATO = "0b6f6d38-3c7e-4f7e-9d0a-1f1d6c0f5e11";
 const OUTRO_CONTATO = "7c1e2a90-55d4-4b0b-8f3e-6a0d2b9c4e22";
 const CONTATO_NOVO = "c3a4b5d6-1e2f-4a3b-8c4d-5e6f7a8b9c33";
+const AGENTE = "2d3e4f50-6a7b-4c8d-9e0f-1a2b3c4d5e55";
+const INSTALACAO = "3e4f5061-7b8c-8d9e-8f10-2b3c4d5e6f66";
 const COMPROMISSO = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c44";
 
 /** O que o CRM devolveu de verdade em 24/11/2026 (`crm_list_event_types`), com um tipo a mais. */
@@ -64,6 +66,10 @@ interface CrmFalsoOptions {
   tools?: Partial<Record<string, (args: Record<string, unknown>) => unknown>>;
   /** Quebra o protocolo numa ferramenta (HTTP de erro, prazo, `isError`). */
   quebra?: (tool: string, signal: AbortSignal | undefined) => Reply | undefined;
+  /** O que vai ao lado de `content` no resultado (o `_meta`). */
+  meta?: (tool: string) => Record<string, unknown> | undefined;
+  /** O `X-Request-Id` de toda resposta. */
+  requestId?: string;
   /** A resposta do `open-with-contact`. */
   abrir?: () => Response;
 }
@@ -83,9 +89,14 @@ function crmFalso(options: CrmFalsoOptions = {}) {
     ...options.tools,
   };
   const mcp = fakeMcp({
-    call: (name, args) => ({ content: [{ type: "text", text: JSON.stringify(respostas[name]?.(args as Record<string, unknown>)) }] }),
+    call: (name, args) => ({ content: [{ type: "text", text: JSON.stringify(respostas[name]?.(args as Record<string, unknown>)) }], ...options.meta?.(name) }),
+    ...(options.requestId !== undefined && { headers: { "x-request-id": options.requestId } }),
     override: (rpc: McpRpc, _index, signal) =>
-      rpc.method === "tools/call" ? options.quebra?.(String(rpc.params?.name), signal) : undefined,
+      rpc.method !== "tools/call"
+        ? undefined
+        : (options.quebra?.(String(rpc.params?.name), signal) ??
+          // Ferramenta que este CRM não tem: é assim que um CRM anterior ao protocolo responde.
+          (respostas[String(rpc.params?.name)] === undefined ? { error: { code: -32602, message: "Tool not found" } } : undefined)),
   });
   const aberturas: { headers: Record<string, string>; body: unknown }[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -98,13 +109,13 @@ function crmFalso(options: CrmFalsoOptions = {}) {
   const chamadas = () =>
     mcp.requests
       .filter((request) => request.rpc.method === "tools/call")
-      .map((request) => ({ tool: request.rpc.params?.name, args: request.rpc.params?.arguments, headers: request.headers }));
+      .map((request) => ({ tool: request.rpc.params?.name, args: request.rpc.params?.arguments, meta: request.rpc.params?._meta, headers: request.headers }));
   return { fetch, mcp, aberturas, chamadas };
 }
 
 function cliente(crm: ReturnType<typeof crmFalso>, config: Partial<DeskcommAgendaConfig> = {}, clock: Clock = { now: () => AGORA }) {
   return createDeskcommAgendaClient(
-    { baseUrl: CRM, token: "dsk_teste", ...config },
+    { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO, ...config },
     { clock, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => CHAVE },
   );
 }
@@ -123,7 +134,7 @@ function relogio() {
 }
 
 const JANELA = { serviceType: "consulta", from: "2026-11-19T00:00:00-03:00", to: "2026-11-20T00:00:00-03:00", callId: "call-1" };
-const MARCAR = { serviceType: "Consulta", startsAt: "2026-11-19T14:00:00-03:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+const MARCAR = { serviceType: "Consulta", startsAt: "2026-11-19T14:00:00-03:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
 
 /** Espera a rejeição com o tipo e o motivo certos. Resolver é o fracasso que esta fatia não deixa passar. */
 async function rejeita(promise: Promise<unknown>, kind: AgendaErrorKind, refusal?: AgendaRefusal): Promise<AgendaError> {
@@ -358,7 +369,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
         tools: { crm_find_and_book_appointment: () => ({ ...responder({ dia: "2026-11-19", dias_a_frente: 1, limite: 24 }), marcado: false, motivo: "horario_indisponivel", mensagem: "x" }) },
       });
 
-      const result = await cliente(crm).bookAt({ serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" });
+      const result = await cliente(crm).bookAt({ serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE });
 
       expect(bytes[0]).toBeGreaterThan(16 * 1024);
       expect(result.booked === false && result.alternatives.length > 0).toBe(true);
@@ -371,7 +382,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
 
       const marcado = await cliente(crm).book(MARCAR);
 
-      expect(marcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-19T17:00:00+00:00", awaitingConfirmation: true });
+      expect(marcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-19T17:00:00+00:00", awaitingConfirmation: true, trace: { idempotencyKey: CHAVE, appointmentId: COMPROMISSO } });
       const chamadas = crm.chamadas();
       expect(chamadas.map(({ tool, args }) => ({ tool, args }))).toEqual([
         { tool: "crm_list_event_types", args: {} },
@@ -549,9 +560,9 @@ describe("cliente da agenda do DeskcommCRM", () => {
     it("move o compromisso com a chave de idempotência no cabeçalho, e nunca como argumento", async () => {
       const crm = crmFalso();
 
-      const remarcado = await cliente(crm).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" });
+      const remarcado = await cliente(crm).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1", agentId: AGENTE });
 
-      expect(remarcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-20T17:00:00+00:00", awaitingConfirmation: true });
+      expect(remarcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-20T17:00:00+00:00", awaitingConfirmation: true, trace: { idempotencyKey: CHAVE, appointmentId: COMPROMISSO } });
       const [chamada] = crm.chamadas();
       // Só o cabeçalho: um CRM anterior à 1.128.0 o ignora, e um argumento novo é contrato que ele não tem.
       expect(chamada?.args).toEqual({ appointment_id: COMPROMISSO, new_starts_at: "2026-11-20T14:00:00-03:00" });
@@ -559,7 +570,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
     });
 
     describe("a remarcação só é dita como certa com o horário conferido para o atendimento do compromisso", () => {
-      const QUINTA = { appointmentId: COMPROMISSO, startsAt: "2026-11-19T14:00:00-03:00", callId: "call-1" };
+      const QUINTA = { appointmentId: COMPROMISSO, startsAt: "2026-11-19T14:00:00-03:00", callId: "call-1", agentId: AGENTE };
       const comTipo = (slug: string) => ({ ...COMPROMISSOS, compromissos: COMPROMISSOS.compromissos.map((item) => ({ ...item, tipo: { id: CONTATO, slug, nome: slug } })) });
 
       it.each<[string, Partial<CrmFalsoOptions>, boolean]>([
@@ -582,7 +593,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
     it("remarcar para o mesmo horário: o CRM devolve só o id, e o horário é o pedido", async () => {
       const crm = crmFalso({ tools: { crm_reschedule_appointment: () => ({ remarcado: true, compromisso: { id: COMPROMISSO, inalterado: true } }) } });
 
-      expect(await cliente(crm).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" })).toMatchObject({
+      expect(await cliente(crm).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1", agentId: AGENTE })).toMatchObject({
         id: COMPROMISSO,
         startsAt: "2026-11-20T14:00:00-03:00",
       });
@@ -593,7 +604,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       ["prazo estourado", { quebra: (tool, signal) => (tool === "crm_reschedule_appointment" ? drippingPings(signal) : undefined) }, "uncertain"],
       ["resposta fora da forma", { tools: { crm_reschedule_appointment: () => ({ remarcado: true }) } }, "uncertain"],
     ])("%s: rejeita", async (_label, options, kind, refusal) => {
-      await rejeita(cliente(crmFalso(options), { timeoutSeconds: 0.2 }).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" }), kind, refusal);
+      await rejeita(cliente(crmFalso(options), { timeoutSeconds: 0.2 }).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1", agentId: AGENTE }), kind, refusal);
     });
   });
 
@@ -607,13 +618,13 @@ describe("cliente da agenda do DeskcommCRM", () => {
     function comChaves(crm: ReturnType<typeof crmFalso>, timeoutSeconds?: number) {
       let next = 0;
       return createDeskcommAgendaClient(
-        { baseUrl: CRM, token: "dsk_teste", ...(timeoutSeconds !== undefined && { timeoutSeconds }) },
+        { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO, ...(timeoutSeconds !== undefined && { timeoutSeconds }) },
         { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(next += 1)}` },
       );
     }
     const escritas = (crm: ReturnType<typeof crmFalso>, tool: string) =>
       crm.chamadas().filter((chamada) => chamada.tool === tool).map((chamada) => ({ key: chamada.headers["idempotency-key"], args: chamada.args }));
-    const remarcar = (startsAt: string, callId = "call-1") => ({ appointmentId: COMPROMISSO, startsAt, callId });
+    const remarcar = (startsAt: string, callId = "call-1") => ({ appointmentId: COMPROMISSO, startsAt, callId, agentId: AGENTE });
     const remarcado = (args: Record<string, unknown>) => ({ remarcado: true, compromisso: { ...MARCADO.compromisso, starts_at: args.new_starts_at } });
     /** Falha com HTTP 502 nas primeiras `times` chamadas da ferramenta, e depois responde. */
     const cai = (target: string, times: number) => {
@@ -669,10 +680,10 @@ describe("cliente da agenda do DeskcommCRM", () => {
         quebra: cai("crm_reschedule_appointment", 99),
       });
 
-      expect(await comChaves(crm).reschedule(remarcar(SEXTA))).toEqual({ id: COMPROMISSO, startsAt: SEXTA_EM_UTC, awaitingConfirmation: true });
+      expect(await comChaves(crm).reschedule(remarcar(SEXTA))).toEqual({ id: COMPROMISSO, startsAt: SEXTA_EM_UTC, awaitingConfirmation: true, trace: { idempotencyKey: "chave-1", appointmentId: COMPROMISSO, settledBy: "agenda" } });
 
-      expect(crm.chamadas().map((chamada) => chamada.tool)).toEqual(["crm_reschedule_appointment", "crm_list_appointments"]);
-      expect(crm.chamadas()[1]?.args).toEqual({ de: "2026-11-20T17:00:00.000Z", ate: "2026-11-20T17:01:00.000Z", limite: 50 });
+      expect(crm.chamadas().map((chamada) => chamada.tool)).toEqual(["crm_reschedule_appointment", "desklabs_get_receipt", "crm_list_appointments"]);
+      expect(crm.chamadas()[2]?.args).toEqual({ de: "2026-11-20T17:00:00.000Z", ate: "2026-11-20T17:01:00.000Z", limite: 50 });
     });
 
     it.each<[string, () => unknown]>([
@@ -706,7 +717,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
     it("marcar o dia e a hora ditos, de novo, depois de um resultado incerto: a mesma chave", async () => {
       const crm = crmFalso({ quebra: cai("crm_find_and_book_appointment", 1) });
       const agenda = comChaves(crm);
-      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
 
       await rejeita(agenda.bookAt(pedido), "uncertain");
       await agenda.bookAt(pedido);
@@ -718,11 +729,512 @@ describe("cliente da agenda do DeskcommCRM", () => {
       const ocupado = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
       const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ocupado }, quebra: cai("crm_find_and_book_appointment", 1) });
       const agenda = comChaves(crm);
-      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
 
       await rejeita(agenda.bookAt(pedido), "uncertain");
       await rejeita(agenda.bookAt(pedido), "uncertain");
       expect(await agenda.bookAt({ ...pedido, time: "15:00" })).toMatchObject({ booked: false });
+    });
+
+    // A escrita caiu sem resposta, e o CRM parou de vez: a repetição nem chega à escrita.
+    it.each(["crm_list_event_types", "crm_search_contacts"])("a repetição que falha em %s, antes da escrita, não desfaz a dúvida da primeira", async (leitura) => {
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
+      let caiu = false;
+      const crm = crmFalso({
+        quebra: (tool) => {
+          if (tool === "crm_book_appointment" || tool === "crm_find_and_book_appointment") return json({}, 502);
+          return caiu && tool === leitura ? json({}, 401) : undefined;
+        },
+      });
+      const agenda = comChaves(crm);
+      await rejeita(agenda.book(MARCAR), "uncertain");
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      caiu = true;
+
+      expect((await rejeita(agenda.book({ ...MARCAR, startsAt: "2026-11-19T17:00:00Z" }), "uncertain")).trace).toEqual({ idempotencyKey: "chave-1" });
+      expect(await rejeita(agenda.bookAt(pedido), "uncertain")).toMatchObject({ trace: { idempotencyKey: "chave-2" }, failure: "unauthorized" });
+      // Outro horário e outra ligação não têm escrita em dúvida: nada foi marcado.
+      await rejeita(agenda.bookAt({ ...pedido, time: "15:00" }), "unavailable");
+      await rejeita(agenda.book({ ...MARCAR, callId: "call-2" }), "unavailable");
+    });
+  });
+
+  // Os dois lados do protocolo da DeskLabs (decisão 0025): o contexto que vai, o recibo que volta e a
+  // consulta dele quando a resposta se perde.
+  describe("protocolo", () => {
+    const CHAVE_2 = "6a1d2d2f-9b63-4d8f-8b54-3a7e1a3c0f21";
+    const RECIBO_ID = "4f506172-8c9d-4eaf-9a21-3c4d5e6f7077";
+    const NOVO_HORARIO = "2026-11-20T14:00:00-03:00";
+    const REMARCAR = { appointmentId: COMPROMISSO, startsAt: NOVO_HORARIO, callId: "call-1", agentId: AGENTE };
+    const DITO = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
+    const recibo = (extra: Record<string, unknown> = {}) => ({
+      protocol_version: "0.1.0",
+      receipt_id: RECIBO_ID,
+      idempotency_key: CHAVE,
+      correlation_id: "call-1",
+      state: "completed",
+      outcome: "applied",
+      deduplicated: false,
+      occurred_at: "2026-11-17T15:00:01Z",
+      resource: { type: "appointment", id: COMPROMISSO },
+      ...extra,
+    });
+    const GUARDADO = { id: RECIBO_ID, state: "completed", outcome: "applied", deduplicated: false, occurredAt: "2026-11-17T15:00:01Z" };
+    const achado = (extra: Record<string, unknown> = {}) => () => ({ found: true, receipt: recibo(extra), absence_is_proof: true });
+    /** O CRM responde à escrita com HTTP 502, e a consulta do recibo responde `consulta`. */
+    const perdeu = (tool: string, consulta: () => unknown, extra: CrmFalsoOptions = {}) =>
+      crmFalso({ ...extra, tools: { desklabs_get_receipt: consulta, crm_list_appointments: () => ({ compromissos: [], proximo: null }), ...extra.tools }, quebra: (name) => (name === tool ? new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } }) : undefined) });
+    const nomes = (crm: ReturnType<typeof crmFalso>) => crm.chamadas().map((chamada) => chamada.tool);
+
+    it("a escrita leva o contexto em _meta, com a mesma chave do cabeçalho; a leitura, não", async () => {
+      const crm = crmFalso();
+      await cliente(crm).book(MARCAR);
+
+      const [tipos, , marcacao] = crm.chamadas();
+      expect(tipos?.meta).toBeUndefined();
+      expect(marcacao?.headers["idempotency-key"]).toBe(CHAVE);
+      expect(marcacao?.meta).toEqual({
+        "desklabs.protocol/context": {
+          protocol_version: "0.1.0",
+          idempotency_key: CHAVE,
+          correlation_id: "call-1",
+          hop: 0,
+          actor: { product: "deskvoice", installation_id: INSTALACAO, agent: AGENTE },
+        },
+      });
+    });
+
+    it("o recibo e o X-Request-Id da resposta vão no rastro, sem o que o CRM escreveu a mais", async () => {
+      const crm = crmFalso({
+        requestId: "req-9",
+        meta: (tool) => (tool === "crm_book_appointment" ? { _meta: { "desklabs.protocol/receipt": recibo({ contato: "Fulana", error: null }) } } : undefined),
+      });
+      expect((await cliente(crm).book(MARCAR)).trace).toEqual({ idempotencyKey: CHAVE, requestId: "req-9", appointmentId: COMPROMISSO, receipt: GUARDADO });
+    });
+
+    it.each<[string, unknown]>([
+      ["de outra chave", recibo({ idempotency_key: CHAVE_2 })],
+      ["fora da forma", recibo({ outcome: "talvez" })],
+      ["de uma versão que não se fala", recibo({ protocol_version: "0.2.0" })],
+      ["que não é objeto", "recibo"],
+    ])("recibo %s é ignorado, e a marcação vale pelo corpo", async (_label, valor) => {
+      const crm = crmFalso({ meta: () => ({ _meta: { "desklabs.protocol/receipt": valor } }) });
+      expect(await cliente(crm).book(MARCAR)).toMatchObject({ id: COMPROMISSO, trace: { idempotencyKey: CHAVE } });
+      expect((await cliente(crm).book(MARCAR)).trace).not.toHaveProperty("receipt");
+    });
+
+    it("a resposta se perdeu e o recibo diz applied: sucesso nas três escritas, sem segunda escrita nem leitura da agenda", async () => {
+      const marcou = perdeu("crm_book_appointment", achado());
+      expect(await cliente(marcou).book(MARCAR)).toEqual({
+        id: COMPROMISSO,
+        startsAt: MARCAR.startsAt,
+        awaitingConfirmation: true,
+        trace: { idempotencyKey: CHAVE, requestId: "req-1", appointmentId: COMPROMISSO, receipt: GUARDADO, settledBy: "receipt" },
+      });
+      expect(nomes(marcou)).toEqual(["crm_list_event_types", "crm_search_contacts", "crm_book_appointment", "desklabs_get_receipt"]);
+      expect(marcou.chamadas().at(-1)?.args).toEqual({ idempotency_key: CHAVE });
+
+      const remarcou = perdeu("crm_reschedule_appointment", achado());
+      expect(await cliente(remarcou).reschedule(REMARCAR)).toMatchObject({ id: COMPROMISSO, startsAt: NOVO_HORARIO });
+      expect(nomes(remarcou)).toEqual(["crm_reschedule_appointment", "desklabs_get_receipt"]);
+
+      // O recibo não diz se a agenda externa já foi lida: a equipe confirma, ainda que a ligação tenha consultado horários.
+      const dito = cliente(perdeu("crm_find_and_book_appointment", achado()));
+      await dito.freeSlots(JANELA);
+      expect(await dito.bookAt(DITO)).toMatchObject({ booked: true, appointment: { id: COMPROMISSO, startsAt: "2026-11-19T14:00:00", awaitingConfirmation: true } });
+    });
+
+    it("marcação provada só pelo recibo de um horário conferido na ligação: pode dizer que está marcado", async () => {
+      const agenda = cliente(perdeu("crm_book_appointment", achado()));
+      await agenda.freeSlots(JANELA);
+      expect((await agenda.book(MARCAR)).awaitingConfirmation).toBe(false);
+    });
+
+    it("compromisso à espera da equipe, remarcado e provado só pelo recibo: o recibo não diz a situação dele, e a equipe confirma", async () => {
+      const lista = { ...COMPROMISSOS, compromissos: [{ ...COMPROMISSOS.compromissos[0], situacao: "pending", tipo: { id: CONTATO, slug: "consulta", nome: "Consulta" } }] };
+      const agenda = cliente(perdeu("crm_reschedule_appointment", achado(), { tools: { crm_list_appointments: () => lista } }));
+      await agenda.upcoming({ callerE164: QUEM_LIGOU, callId: "call-1" });
+      await agenda.freeSlots(JANELA);
+      expect(await agenda.reschedule({ ...REMARCAR, startsAt: MARCAR.startsAt })).toMatchObject({ awaitingConfirmation: true, trace: { settledBy: "receipt" } });
+    });
+
+    it.each<[unknown, boolean]>([
+      [{ required: true, state: "pending" }, true],
+      [{ required: true }, true],
+      [{ required: true, state: "approved" }, false],
+      [{ required: false }, false],
+    ])("aprovação no recibo %j: a equipe ainda confirma? %s", async (approval, awaiting) => {
+      const agenda = cliente(perdeu("crm_book_appointment", achado({ approval })));
+      await agenda.freeSlots(JANELA);
+      expect((await agenda.book(MARCAR)).awaitingConfirmation).toBe(awaiting);
+    });
+
+    it("atendimento que a equipe confirma: o recibo não faz a marcação parecer confirmada", async () => {
+      const crm = perdeu("crm_book_appointment", achado(), { tools: { crm_list_event_types: () => ({ tipos: [{ ...TIPOS.tipos[0], precisa_confirmacao: true }] }) } });
+      const agenda = cliente(crm);
+      await agenda.freeSlots(JANELA);
+      expect((await agenda.book(MARCAR)).awaitingConfirmation).toBe(true);
+    });
+
+    it("not_applied no recibo: recusa, e o pedido seguinte é operação nova", async () => {
+      const chaves = [CHAVE, CHAVE_2];
+      const crm = perdeu("crm_reschedule_appointment", achado({ state: "failed", outcome: "not_applied" }));
+      const agenda = createDeskcommAgendaClient(
+        { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO },
+        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => chaves.shift() ?? "acabou" },
+      );
+      const error = await rejeita(agenda.reschedule(REMARCAR), "refused", "other");
+      expect(error.trace).toMatchObject({ idempotencyKey: CHAVE, receipt: { outcome: "not_applied", state: "failed" }, settledBy: "receipt" });
+      expect(nomes(crm)).toEqual(["crm_reschedule_appointment", "desklabs_get_receipt"]);
+
+      await agenda.reschedule(REMARCAR).catch(() => undefined);
+      expect(crm.chamadas().filter(({ tool }) => tool === "crm_reschedule_appointment").map(({ headers }) => headers["idempotency-key"])).toEqual([CHAVE, CHAVE_2]);
+    });
+
+    it("sem recibo e a ausência prova: recusa quando o CRM terminou de responder à escrita, com a mesma chave na repetição", async () => {
+      const crm = crmFalso({
+        requestId: "req-1",
+        tools: { desklabs_get_receipt: () => ({ found: false, absence_is_proof: true }) },
+        quebra: (tool) => (tool === "crm_reschedule_appointment" ? { result: { content: [{ type: "text", text: "papel insuficiente" }], isError: true } } : undefined),
+      });
+      let chaves = 0;
+      const agenda = createDeskcommAgendaClient(
+        { baseUrl: CRM, token: "dsk_teste", installationId: INSTALACAO },
+        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(chaves += 1)}` },
+      );
+      expect((await rejeita(agenda.reschedule(REMARCAR), "refused", "other")).trace).toEqual({ idempotencyKey: "chave-1", requestId: "req-1", settledBy: "absence" });
+      await rejeita(agenda.reschedule(REMARCAR), "refused");
+      expect(crm.chamadas().filter(({ tool }) => tool === "crm_reschedule_appointment").map(({ headers }) => headers["idempotency-key"])).toEqual(["chave-1", "chave-1"]);
+    });
+
+    it("sem recibo e a escrita ainda pode estar no caminho (o prazo estourou): a ausência não vira negativa", async () => {
+      const crm = crmFalso({
+        requestId: "req-1",
+        tools: { desklabs_get_receipt: () => ({ found: false, absence_is_proof: true }), crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (tool, signal) => (tool === "crm_reschedule_appointment" ? drippingPings(signal) : undefined),
+      });
+      // O relógio do cliente está parado: sobra prazo para a consulta depois de a escrita estourar o dela.
+      await rejeita(cliente(crm, { timeoutSeconds: 0.2 }).reschedule(REMARCAR), "uncertain");
+      expect(nomes(crm)).toEqual(["crm_reschedule_appointment", "desklabs_get_receipt", "crm_list_appointments"]);
+    });
+
+    it.each<[string, () => unknown]>([
+      ["recibo com outcome unknown", achado({ state: "working", outcome: "unknown" })],
+      ["trabalho que falhou sem saber do efeito", achado({ state: "failed", outcome: "unknown" })],
+      ["not_applied de um trabalho que não terminou", achado({ state: "working", outcome: "not_applied" })],
+      ["recibo de outra chave", achado({ idempotency_key: CHAVE_2 })],
+      ["recibo de outro compromisso", achado({ resource: { type: "appointment", id: OUTRO_CONTATO } })],
+      ["sem recibo, e a ausência não prova", () => ({ found: false, absence_is_proof: false })],
+      ["sem recibo, sem dizer se prova", () => ({ found: false })],
+      ["resposta fora da forma", () => ({ ok: true })],
+    ])("%s: segue para a leitura da agenda e continua incerto, nunca negativa", async (_label, consulta) => {
+      const crm = perdeu("crm_reschedule_appointment", consulta);
+      await rejeita(cliente(crm).reschedule(REMARCAR), "uncertain");
+      expect(nomes(crm)).toEqual(["crm_reschedule_appointment", "desklabs_get_receipt", "crm_list_appointments"]);
+    });
+
+    it.each<[string, () => Reply]>([
+      ["a ferramenta não existe (erro JSON-RPC)", () => ({ error: { code: -32602, message: "Tool desklabs_get_receipt not found" } })],
+      ["a ferramenta não existe (isError)", () => ({ result: { content: [{ type: "text", text: "Tool desklabs_get_receipt not found" }], isError: true } })],
+      ["a consulta cai", () => json({}, 500)],
+    ])("CRM antigo, %s: o caminho de sempre, com a leitura da agenda", async (_label, consulta) => {
+      const [compromisso] = COMPROMISSOS.compromissos;
+      const quebra = (tool: string): Reply | undefined => (tool === "crm_reschedule_appointment" || tool === "crm_book_appointment" ? json({}, 502) : tool === "desklabs_get_receipt" ? consulta() : undefined);
+      const achou = crmFalso({ quebra, tools: { crm_list_appointments: () => ({ compromissos: [{ ...compromisso, id: COMPROMISSO, inicio: "2026-11-20T17:00:00Z", situacao: "confirmed" }], proximo: null }) } });
+
+      expect(await cliente(achou).reschedule(REMARCAR)).toMatchObject({ id: COMPROMISSO, trace: { settledBy: "agenda" } });
+      await rejeita(cliente(achou).book(MARCAR), "uncertain");
+      await rejeita(cliente(crmFalso({ quebra, tools: { crm_list_appointments: () => ({ compromissos: [], proximo: null }) } })).reschedule(REMARCAR), "uncertain");
+    });
+
+    it("a recusa cujo próprio recibo diz que não se sabe não é negativa", async () => {
+      const crm = crmFalso({
+        tools: { crm_reschedule_appointment: () => ({ remarcado: false, motivo: "horario_indisponivel" }), crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        meta: (tool) => (tool === "crm_reschedule_appointment" ? { _meta: { "desklabs.protocol/receipt": recibo({ state: "working", outcome: "unknown" }) } } : undefined),
+      });
+      await rejeita(cliente(crm).reschedule(REMARCAR), "uncertain");
+    });
+
+    it("\"ocupado\" na repetição, com recibo de que a chave nada gravou: o horário é de outra pessoa, e os livres são oferecidos", async () => {
+      const ocupado = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
+      let quedas = 1;
+      const crm = crmFalso({
+        tools: { crm_find_and_book_appointment: () => ocupado },
+        // A primeira tentativa terminou: o CRM respondeu a ela, com o id do pedido.
+        quebra: (tool) => (tool === "crm_find_and_book_appointment" && quedas-- > 0 ? new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } }) : undefined),
+        meta: () => ({ _meta: { "desklabs.protocol/receipt": recibo({ state: "rejected", outcome: "not_applied", resource: undefined }) } }),
+      });
+      const agenda = cliente(crm);
+      await rejeita(agenda.bookAt(DITO), "uncertain");
+      expect(await agenda.bookAt(DITO)).toMatchObject({ booked: false, trace: { receipt: { outcome: "not_applied" } } });
+    });
+
+    /** `tool` some na primeira vez, sem resposta nenhuma; da segunda em diante devolve `corpo` com o recibo `extra`. */
+    const repeteERecusa = (tool: string, corpo: unknown, extra: Record<string, unknown>, consulta: () => unknown, primeira: () => Reply = () => json({}, 502)) => {
+      let quedas = 1;
+      return crmFalso({
+        requestId: "req-2",
+        tools: { [tool]: () => corpo, desklabs_get_receipt: consulta, crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (name) => (name === tool && quedas-- > 0 ? primeira() : undefined),
+        meta: (name) => (name === tool ? { _meta: { "desklabs.protocol/receipt": recibo({ state: "rejected", outcome: "not_applied", resource: undefined, ...extra }) } } : undefined),
+      });
+    };
+    const LIVRES = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
+    const SEM_RECIBO = () => ({ found: false, absence_is_proof: true });
+
+    it("a repetição recusada com not_applied, e a primeira tentativa sem resposta: ela ainda pode gravar, e nada vira negativa", async () => {
+      const dito = cliente(repeteERecusa("crm_find_and_book_appointment", LIVRES, {}, SEM_RECIBO));
+      await rejeita(dito.bookAt(DITO), "uncertain");
+      await rejeita(dito.bookAt(DITO), "uncertain");
+
+      const marcou = cliente(repeteERecusa("crm_book_appointment", { marcado: false, motivo: "agenda_horario_indisponivel" }, {}, SEM_RECIBO));
+      await rejeita(marcou.book(MARCAR), "uncertain");
+      await rejeita(marcou.book(MARCAR), "uncertain");
+
+      const remarcou = cliente(repeteERecusa("crm_reschedule_appointment", { remarcado: false, motivo: "horario_indisponivel" }, {}, SEM_RECIBO));
+      await rejeita(remarcou.reschedule(REMARCAR), "uncertain");
+      await rejeita(remarcou.reschedule(REMARCAR), "uncertain");
+    });
+
+    it("a mesma repetição, quando o recibo guardado diz que a primeira gravou: marcado, sem oferecer outro horário", async () => {
+      let consultas = 0;
+      const crm = repeteERecusa("crm_find_and_book_appointment", LIVRES, {}, () => ((consultas += 1) === 1 ? SEM_RECIBO() : achado()()));
+      const agenda = cliente(crm);
+      await rejeita(agenda.bookAt(DITO), "uncertain");
+      expect(await agenda.bookAt(DITO)).toMatchObject({ booked: true, appointment: { id: COMPROMISSO }, trace: { settledBy: "receipt" } });
+    });
+
+    it("idempotency_conflict na repetição diz que a chave já foi usada, e não que nada gravou: o recibo dele não prova", async () => {
+      const conflito = { marcado: false, motivo: "idempotency_conflict", mensagem: "x" };
+      const respondida = () => new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } });
+      const error = { code: "idempotency_conflict", retry: "never" };
+      for (const primeira of [() => json({}, 502), respondida]) {
+        const incerta = cliente(repeteERecusa("crm_find_and_book_appointment", conflito, { error }, () => ({ found: false }), primeira));
+        await rejeita(incerta.bookAt(DITO), "uncertain");
+        const falha = await rejeita(incerta.bookAt(DITO), "uncertain");
+        expect(falha.trace).not.toHaveProperty("receipt");
+
+        let consultas = 0;
+        const gravou = cliente(repeteERecusa("crm_find_and_book_appointment", conflito, { error }, () => ((consultas += 1) === 1 ? { found: false } : achado()()), primeira));
+        await rejeita(gravou.bookAt(DITO), "uncertain");
+        expect(await gravou.bookAt(DITO)).toMatchObject({ booked: true, appointment: { id: COMPROMISSO } });
+      }
+    });
+
+    it("recusa com recibo not_applied na primeira tentativa continua recusa, ainda que a resposta não traga o X-Request-Id", async () => {
+      const crm = crmFalso({
+        quebra: (tool) =>
+          tool === "crm_book_appointment"
+            ? { result: { content: [{ type: "text", text: "x" }], isError: true, _meta: { "desklabs.protocol/receipt": recibo({ state: "rejected", outcome: "not_applied", resource: undefined, error: { code: "rate_limited" } }) } } }
+            : undefined,
+      });
+      expect((await rejeita(cliente(crm).book(MARCAR), "refused", "other")).trace).toMatchObject({ settledBy: "receipt" });
+      expect(nomes(crm)).not.toContain("desklabs_get_receipt");
+    });
+
+    /** A resposta do CRM que recusa sem recibo: só o erro do protocolo em `_meta`. */
+    const erroSemRecibo = (code: string, outcome = "not_applied", extra: Record<string, unknown> = {}) => ({
+      result: { content: [{ type: "text", text: "x" }], isError: true, _meta: { "desklabs.protocol/error": { code, outcome, retry: "never" }, ...extra } },
+    });
+    const NAO_PROVA = () => ({ found: false, absence_is_proof: false });
+    const ESCRITAS: [string, (agenda: ReturnType<typeof cliente>) => Promise<unknown>][] = [
+      ["crm_book_appointment", (agenda) => agenda.book(MARCAR)],
+      ["crm_find_and_book_appointment", (agenda) => agenda.bookAt(DITO)],
+      ["crm_reschedule_appointment", (agenda) => agenda.reschedule(REMARCAR)],
+    ];
+    /** `tool` responde `respostas` na ordem, e a última se repete; a consulta do recibo nada prova. */
+    const responde = (tool: string, ...respostas: (() => Reply)[]) => {
+      let vez = 0;
+      return crmFalso({
+        tools: { desklabs_get_receipt: NAO_PROVA, crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (name) => (name === tool ? respostas[Math.min(vez++, respostas.length - 1)]?.() : undefined),
+      });
+    };
+
+    describe.each(ESCRITAS)("erro do protocolo sem recibo em %s", (tool, escreve) => {
+      it.each([["forbidden", "unauthorized"], ["rate_limited", "rate_limited"], ["invalid_request", undefined]])("%s com not_applied: recusa, sem consultar o recibo, e a seguinte também", async (code, motivo) => {
+        const crm = responde(tool, () => erroSemRecibo(code));
+        const agenda = cliente(crm);
+        for (let vez = 0; vez < 2; vez += 1) {
+          const error = await rejeita(escreve(agenda), "refused", "other");
+          expect(error.failure).toBe(motivo);
+          expect(error.trace).toEqual({ idempotencyKey: CHAVE });
+        }
+        expect(nomes(crm)).not.toContain("desklabs_get_receipt");
+      });
+
+      it("com uma tentativa anterior sem resposta, ela ainda pode gravar: continua incerto", async () => {
+        const agenda = cliente(responde(tool, () => json({}, 502), () => erroSemRecibo("forbidden")));
+        for (let vez = 0; vez < 3; vez += 1) await rejeita(escreve(agenda), "uncertain");
+      });
+
+      it("a anterior respondida, embora incerta, não segura a recusa", async () => {
+        const agenda = cliente(responde(tool, () => new Response("{}", { status: 502, headers: { "x-request-id": "req-1" } }), () => erroSemRecibo("forbidden")));
+        await rejeita(escreve(agenda), "uncertain");
+        await rejeita(escreve(agenda), "refused", "other");
+      });
+
+      it.each<[string, () => Reply]>([
+        ["idempotency_conflict só no erro: a chave já foi usada, e quem a usou pode ter gravado", () => erroSemRecibo("idempotency_conflict")],
+        ["outcome unknown", () => erroSemRecibo("forbidden", "unknown")],
+        ["erro sem outcome", () => ({ result: { content: [], isError: true, _meta: { "desklabs.protocol/error": { code: "forbidden" } } } })],
+        ["um recibo que diz que não se sabe vale mais que o erro", () => erroSemRecibo("forbidden", "not_applied", { "desklabs.protocol/receipt": recibo({ state: "working", outcome: "unknown" }) })],
+      ])("%s: incerto", async (_label, resposta) => {
+        await rejeita(escreve(cliente(responde(tool, resposta))), "uncertain");
+      });
+    });
+
+    describe.each(ESCRITAS)("%s: a resposta boa com um recibo que não a confirma", (tool, escreve) => {
+      const comRecibo = (extra: Record<string, unknown>, consulta: () => unknown) =>
+        crmFalso({
+          tools: { desklabs_get_receipt: consulta, crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+          meta: (name) => (name === tool ? { _meta: { "desklabs.protocol/receipt": recibo(extra) } } : undefined),
+        });
+      const NAO_SEI = { state: "working", outcome: "unknown", resource: undefined };
+
+      it("unknown: não é sucesso, consulta o recibo e continua incerto", async () => {
+        const crm = comRecibo(NAO_SEI, achado(NAO_SEI));
+        await rejeita(escreve(cliente(crm)), "uncertain");
+        expect(nomes(crm)).toContain("desklabs_get_receipt");
+      });
+
+      it("unknown, e o recibo guardado já diz que gravou: sucesso, provado pelo recibo", async () => {
+        expect(await escreve(cliente(comRecibo(NAO_SEI, achado())))).toMatchObject({ trace: { settledBy: "receipt" } });
+      });
+
+      it("not_applied: vale o recibo, e nada foi gravado", async () => {
+        await rejeita(escreve(cliente(comRecibo({ state: "rejected", outcome: "not_applied", resource: undefined }, achado(NAO_SEI)))), "refused", "other");
+      });
+    });
+
+    describe.each(ESCRITAS)("%s: a repetição de uma escrita incerta", (tool, escreve) => {
+      /** A escrita nunca responde; a consulta nada prova, e o manifesto declara `idempotency`. */
+      const mudo = (idempotency: unknown, consulta: () => unknown = NAO_PROVA) =>
+        crmFalso({
+          tools: {
+            desklabs_get_receipt: consulta,
+            crm_list_appointments: () => ({ compromissos: [], proximo: null }),
+            ...(idempotency !== undefined && { desklabs_get_manifest: () => ({ capabilities: [{ tool: "outra", idempotency: { honored: true } }, { tool, idempotency }] }) }),
+          },
+          quebra: (name) => (name === tool ? json({}, 502) : undefined),
+        });
+      const envios = (crm: ReturnType<typeof crmFalso>) => nomes(crm).filter((name) => name === tool).length;
+
+      it.each<[string, unknown, number]>([
+        ["declara que não honra a chave: não reenvia", { honored: false }, 1],
+        ["declara que honra: reenvia com a mesma chave", { honored: true, ttl_seconds: 86400 }, 2],
+        ["não tem manifesto: como antes", undefined, 2],
+      ])("o CRM %s", async (_label, idempotency, esperado) => {
+        const crm = mudo(idempotency);
+        const agenda = cliente(crm);
+        await rejeita(escreve(agenda), "uncertain");
+        await rejeita(escreve(agenda), "uncertain");
+        expect(envios(crm)).toBe(esperado);
+      });
+
+      it("sem reenviar, o recibo ainda resolve", async () => {
+        let consultas = 0;
+        const crm = mudo({ honored: false }, () => ((consultas += 1) === 1 ? NAO_PROVA() : achado()()));
+        const agenda = cliente(crm);
+        await rejeita(escreve(agenda), "uncertain");
+        expect(await escreve(agenda)).toMatchObject({ trace: { settledBy: "receipt" } });
+        expect(envios(crm)).toBe(1);
+      });
+    });
+
+    /** A primeira remarcação estoura o prazo; a segunda recebe `resposta`. */
+    const depoisDoSilencio = (resposta: () => Reply, consulta: () => unknown) => {
+      let tentativas = 0;
+      return crmFalso({
+        requestId: "req-2",
+        tools: { desklabs_get_receipt: consulta, crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (tool, signal) => (tool !== "crm_reschedule_appointment" ? undefined : (tentativas += 1) === 1 ? drippingPings(signal) : resposta()),
+      });
+    };
+
+    it("a repetição respondida não faz a ausência provar a primeira tentativa, que ficou sem resposta", async () => {
+      const crm = depoisDoSilencio(
+        () => ({ result: { content: [{ type: "text", text: "x" }], isError: true } }),
+        () => ({ found: false, absence_is_proof: true }),
+      );
+      const agenda = cliente(crm, { timeoutSeconds: 0.2 });
+      await rejeita(agenda.reschedule(REMARCAR), "uncertain");
+      await rejeita(agenda.reschedule(REMARCAR), "uncertain");
+    });
+
+    it("a repetição recusada na porta (HTTP 4xx) não prova nada sobre a primeira tentativa: continua incerto", async () => {
+      const crm = depoisDoSilencio(
+        () => json({}, 429),
+        () => ({ found: false, absence_is_proof: false }),
+      );
+      const agenda = cliente(crm, { timeoutSeconds: 0.2 });
+      await rejeita(agenda.reschedule(REMARCAR), "uncertain");
+      await rejeita(agenda.reschedule(REMARCAR), "uncertain");
+    });
+
+    it("a consulta que não responde fica no prazo dela, e sobra tempo para a leitura da agenda", async () => {
+      const { clock, after } = relogio();
+      const crm = crmFalso({
+        tools: { crm_list_appointments: () => ({ compromissos: [], proximo: null }) },
+        quebra: (tool, signal) => (tool === "crm_reschedule_appointment" ? (after(5000, json({}, 502))() as Response) : tool === "desklabs_get_receipt" ? drippingPings(signal, 100) : undefined),
+      });
+      const started = performance.now();
+      await rejeita(cliente(crm, { timeoutSeconds: 10 }, clock).reschedule(REMARCAR), "uncertain");
+      // Sobravam 5 s; a consulta fica com no máximo 2.
+      expect(performance.now() - started).toBeLessThan(3500);
+      expect(nomes(crm).at(-1)).toBe("crm_list_appointments");
+    });
+
+    /** A escrita não responde e estoura o prazo dela: sobrou, do 1 s da operação, tempo para consultar o recibo? */
+    async function sobrouParaConsultar(baseUrl: string): Promise<boolean> {
+      const crm = crmFalso({ quebra: (tool, signal) => (tool === "crm_reschedule_appointment" ? drippingPings(signal, 100) : undefined) });
+      const started = performance.now();
+      await rejeita(cliente(crm, { baseUrl, timeoutSeconds: 1 }, { now: () => new Date(AGORA.getTime() + (performance.now() - started) * 1.02) }).reschedule(REMARCAR), "uncertain");
+      return nomes(crm).includes("desklabs_get_receipt");
+    }
+
+    it("só o CRM que já mostrou falar o protocolo tem parte do prazo guardada para a consulta", async () => {
+      const novo = "https://crm-novo.exemplo.com";
+      // Antes do primeiro recibo, o CRM é tratado como antigo: a escrita fica com o prazo inteiro.
+      expect(await sobrouParaConsultar(novo)).toBe(false);
+      await cliente(crmFalso({ meta: () => ({ _meta: { "desklabs.protocol/receipt": recibo() } }) }), { baseUrl: novo }).book(MARCAR);
+      expect(await sobrouParaConsultar(novo)).toBe(true);
+      expect(await sobrouParaConsultar("https://crm-antigo.exemplo.com")).toBe(false);
+    });
+  });
+
+  // O operador precisa separar credencial de rede: o motivo sai fechado, sem nada do que o CRM escreveu.
+  describe("o motivo da falha, para o operador", () => {
+    const LIVRES = "crm_find_free_slots";
+    const semRede = () => Object.assign(new TypeError("fetch failed"), { cause: new Error("ECONNREFUSED 203.0.113.7") });
+    it.each<[string, (signal: AbortSignal | undefined) => Reply, string | undefined]>([
+      ["token revogado (401)", () => json({}, 401), "unauthorized"],
+      ["papel ou escopo recusado (403)", () => json({}, 403), "unauthorized"],
+      ["limite de chamadas (429)", () => json({}, 429), "rate_limited"],
+      ["erro do CRM (5xx)", () => json({}, 503), "server_error"],
+      ["prazo estourado", (signal) => drippingPings(signal), "timeout"],
+      ["rede", () => { throw semRede(); }, "network"],
+      ["resposta fora do protocolo", () => new Response("<html>"), undefined],
+    ])("%s", async (_label, resposta, motivo) => {
+      const crm = crmFalso({ quebra: (tool, signal) => (tool === LIVRES || tool === "crm_book_appointment" ? resposta(signal) : undefined) });
+      const leitura = await cliente(crm, { timeoutSeconds: 0.2 }).freeSlots(JANELA).catch((error: unknown) => error);
+      const escrita = await cliente(crm, { timeoutSeconds: 0.2 }).book(MARCAR).catch((error: unknown) => error);
+      expect([(leitura as AgendaError).failure, (escrita as AgendaError).failure]).toEqual([motivo, motivo]);
+    });
+
+    it("o contato novo que não abre, e o prazo gasto antes do pedido, também dizem por quê", async () => {
+      const semContato = { crm_search_contacts: () => ({ contacts: [], cursor: null, has_more: false }) };
+      expect((await rejeita(cliente(crmFalso({ tools: semContato, abrir: () => json({}, 403) })).book(MARCAR), "unavailable")).failure).toBe("unauthorized");
+      const { clock, after } = relogio();
+      expect((await rejeita(cliente(crmFalso({ tools: { crm_list_event_types: after(10_000, TIPOS) } }), {}, clock).book(MARCAR), "unavailable")).failure).toBe("timeout");
+    });
+
+    it.each([["rate_limited", "rate_limited"], ["forbidden", "unauthorized"], ["unauthenticated", "unauthorized"], ["not_found", undefined]])("o recibo rejeitado com %s: o motivo vem do código dele", async (code, motivo) => {
+      const recibo = { protocol_version: "0.1.0", receipt_id: CONTATO, idempotency_key: CHAVE, correlation_id: "call-1", state: "rejected", outcome: "not_applied", deduplicated: false, occurred_at: "2026-11-17T15:00:01Z", error: { code, retry: "same_key" } };
+      const crm = crmFalso({
+        quebra: (tool) => (tool === "crm_book_appointment" ? { result: { content: [{ type: "text", text: "x" }], isError: true, _meta: { "desklabs.protocol/receipt": recibo } } } : undefined),
+      });
+      expect((await rejeita(cliente(crm).book(MARCAR), "refused")).failure).toBe(motivo);
     });
   });
 
@@ -769,7 +1281,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
   });
 
   describe("marcar o horário pedido", () => {
-    const PEDIDO = { serviceType: "Visita de orçamento", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+    const PEDIDO = { serviceType: "Visita de orçamento", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
     const OCUPADO = {
       marcado: false,
       motivo: "horario_indisponivel",
@@ -790,6 +1302,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       expect(await cliente(crm).bookAt(PEDIDO)).toEqual({
         booked: true,
         appointment: { id: COMPROMISSO, startsAt: "2026-11-19T17:00:00+00:00", awaitingConfirmation: false },
+        trace: { idempotencyKey: CHAVE, appointmentId: COMPROMISSO },
       });
       const marcacao = crm.chamadas().find((chamada) => chamada.tool === "crm_find_and_book_appointment");
       expect(marcacao?.args).toEqual({ event_type_slug: "visita-de-orcamento", dia: "2026-11-19", horario: "14:00", contact_id: CONTATO });
@@ -803,6 +1316,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
         booked: false,
         timezone: "America/Sao_Paulo",
         alternatives: [{ startsAt: "2026-11-19T19:00:00.000Z", endsAt: "2026-11-19T20:00:00.000Z" }],
+        trace: { idempotencyKey: CHAVE },
       });
     });
 
@@ -811,7 +1325,7 @@ describe("cliente da agenda do DeskcommCRM", () => {
       const agenda = cliente(crm);
 
       await agenda.bookAt(PEDIDO);
-      const marcado = await agenda.book({ serviceType: PEDIDO.serviceType, startsAt: "2026-11-19T19:00:00.000Z", callerE164: QUEM_LIGOU, callId: PEDIDO.callId });
+      const marcado = await agenda.book({ serviceType: PEDIDO.serviceType, startsAt: "2026-11-19T19:00:00.000Z", callerE164: QUEM_LIGOU, callId: PEDIDO.callId, agentId: AGENTE });
 
       expect(marcado.awaitingConfirmation).toBe(true);
     });

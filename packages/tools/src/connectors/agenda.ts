@@ -21,6 +21,32 @@ export interface AgendaSlot {
   endsAt: string;
 }
 
+/** O recibo que o outro sistema guardou de uma escrita, só com o que serve para achá-lo lá. */
+export interface AgendaReceipt {
+  id: string;
+  state: "submitted" | "working" | "input_required" | "completed" | "failed" | "canceled" | "rejected";
+  outcome: "applied" | "not_applied" | "unknown";
+  /** `true`: o outro sistema reconheceu a repetição e não escreveu de novo. */
+  deduplicated: boolean;
+  occurredAt: string;
+  /** Presente: a escrita valeu, mas alguém da equipe do outro sistema ainda precisa aprovar. */
+  awaitingApproval?: true;
+}
+
+/**
+ * O rastro de uma escrita: o que permite achar a mesma operação nos dois sistemas. Vai para a linha do
+ * tempo e nunca ao modelo. Só identificadores e estados: nenhum dado pessoal, nenhum texto do outro sistema.
+ */
+export interface AgendaWriteTrace {
+  idempotencyKey: string;
+  /** O `X-Request-Id` da resposta à escrita. Ausente: não houve resposta, ou ela não o trouxe. */
+  requestId?: string;
+  appointmentId?: string;
+  receipt?: AgendaReceipt;
+  /** O desfecho não veio na resposta à escrita: quem o provou foi o recibo, a ausência dele, ou a leitura da agenda. */
+  settledBy?: "receipt" | "absence" | "agenda";
+}
+
 /** O compromisso que a agenda gravou. */
 export interface AgendaAppointment {
   id: string;
@@ -31,6 +57,7 @@ export interface AgendaAppointment {
    * equipe confirma", nunca "está reservado".
    */
   awaitingConfirmation: boolean;
+  trace?: AgendaWriteTrace;
 }
 
 /** O que a consulta devolve: os horários e o fuso em que a regra da agenda vale. */
@@ -62,6 +89,8 @@ export interface BookRequest {
   /** Quem será atendido: o número do registro da ligação, já em E.164. Nunca um argumento do modelo. */
   callerE164: string;
   callId: string;
+  /** O agente que está na linha, para o outro sistema saber quem pediu. */
+  agentId: string;
 }
 
 /** Os compromissos de quem está na linha. Só o número do registro da ligação, nunca um argumento do modelo. */
@@ -84,6 +113,8 @@ export interface BookAtRequest {
   /** Quem será atendido: o número do registro da ligação, já em E.164. Nunca um argumento do modelo. */
   callerE164: string;
   callId: string;
+  /** O agente que está na linha, para o outro sistema saber quem pediu. */
+  agentId: string;
 }
 
 /** Um compromisso que já existe para quem está na linha, do agora em diante. */
@@ -105,19 +136,22 @@ export interface AgendaUpcoming {
 
 /** O horário pedido estava livre e foi marcado, ou não estava, e nada foi gravado. */
 export type BookAtResult =
-  | { booked: true; appointment: AgendaAppointment }
+  | { booked: true; appointment: AgendaAppointment; trace?: AgendaWriteTrace }
   | {
       booked: false;
       /** O fuso dos horários de `alternatives`. */
       timezone: string;
       /** Os horários livres do mesmo dia, para oferecer na mesma volta. Vazio: o dia não tem vaga. */
       alternatives: AgendaSlot[];
+      trace?: AgendaWriteTrace;
     };
 
 export interface RescheduleRequest {
   appointmentId: string;
   startsAt: string;
   callId: string;
+  /** O agente que está na linha, para o outro sistema saber quem pediu. */
+  agentId: string;
 }
 
 /**
@@ -146,6 +180,12 @@ export type AgendaRefusal =
  */
 export type AgendaErrorKind = "refused" | "unavailable" | "uncertain";
 
+/**
+ * O motivo técnico da falha, para o operador saber onde mexer: credencial recusada, limite de chamadas,
+ * erro do outro sistema, prazo estourado, rede. Lista fechada: nunca o texto do outro sistema.
+ */
+export type AgendaFailure = "unauthorized" | "rate_limited" | "server_error" | "timeout" | "network";
+
 export class AgendaError extends Error {
   override name = "AgendaError";
   constructor(
@@ -153,6 +193,10 @@ export class AgendaError extends Error {
     /** Só para o log e a linha do tempo: sem dado pessoal, e nunca vai ao modelo. */
     detail: string,
     readonly refusal: AgendaRefusal = "other",
+    /** O rastro da escrita que falhou. Ausente: nenhuma escrita saiu. */
+    readonly trace?: AgendaWriteTrace,
+    /** Ausente: a falha não tem motivo técnico conhecido (recusa de negócio, resposta fora da forma). */
+    readonly failure?: AgendaFailure,
   ) {
     super(detail);
   }
