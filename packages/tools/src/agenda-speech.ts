@@ -78,7 +78,7 @@ export function agendaRefused(refusal: AgendaRefusal, outcome: string): string {
  */
 export function agendaUncertain(what: string): string {
   return (
-    `Não foi possível confirmar agora se ${what} ficou gravado na agenda. Diga à pessoa que você não conseguiu ` +
+    `Não foi possível confirmar agora se ${what} entrou na agenda. Diga à pessoa que você não conseguiu ` +
     "confirmar neste momento e que a equipe confere e retorna. NÃO diga que está marcado, NÃO diga que não foi marcado " +
     "e NÃO chame a ferramenta de novo."
   );

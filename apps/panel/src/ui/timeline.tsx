@@ -281,7 +281,7 @@ export function Timeline({
           icon: Wrench,
           body: (
             <Card tone={failed ? "fail" : undefined} title={<>{e.tool} <span className="font-medium">{t.names[text(p.name)] ?? text(p.name)}</span></>}>
-              <p className={failed ? "text-fail" : "text-muted"}>{outcome ? text(outcome.payload.message) : e.tool_running}</p>
+              <p className={failed ? "text-fail" : "text-muted"}>{outcome ? text(outcome.payload.message) : live ? e.tool_running : e.tool_no_answer}</p>
               {failure ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: {failure}</p> : null}
               {remote ? <p className="text-[0.87rem] text-muted">{remote}</p> : null}
               {text(outcome?.payload.error) ? <p className="text-[0.87rem] text-muted">{e.tool_operator_detail}: <span className="data">{text(outcome?.payload.error)}</span></p> : null}
@@ -308,8 +308,8 @@ export function Timeline({
           icon: SealQuestion,
           body: (
             <Card tone="accent" title={e.approval_requested}>
-              <p className="text-[1.07rem] leading-snug">{text(p.question)}</p>
-              {text(p.context) ? <p className="whitespace-pre-line text-muted">{text(p.context)}</p> : null}
+              <p className="whitespace-pre-wrap wrap-anywhere text-[1.07rem] leading-snug">{text(p.question)}</p>
+              {text(p.context) ? <p className="whitespace-pre-line wrap-anywhere text-muted">{text(p.context)}</p> : null}
               {p.defaultOnTimeout === "approved" || p.defaultOnTimeout === "denied" ? <p className="text-[0.87rem] text-muted">{e.approval_default[p.defaultOnTimeout]}</p> : null}
               <Withheld channels={p.withheld} label={e.withheld} />
               {p.erased === true ? <Erased>{e.erased}</Erased> : null}

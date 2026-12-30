@@ -67,22 +67,23 @@ export function ApprovalCard({ approval, now, compact = false, unknownCaller }: 
             </span>
           ) : null}
         </div>
-        <p className={`font-bold ${compact ? "text-[1rem]" : "text-[1.2rem] leading-snug"}`}>{approval.question}</p>
+        {/* O texto como será enviado, com as quebras dele; e palavra sem espaço, como um link, quebra em vez de alargar a tela. */}
+        <p className={`whitespace-pre-wrap wrap-anywhere font-bold ${compact ? "text-[1rem]" : "text-[1.2rem] leading-snug"}`}>{approval.question}</p>
         {contextText(approval.context) ? (
           compact ? (
             <details>
               <summary className="cursor-pointer text-[0.87rem] text-muted">{t.why}</summary>
-              <p className="max-w-[70ch] whitespace-pre-line text-muted">{contextText(approval.context)}</p>
+              <p className="max-w-[70ch] whitespace-pre-line wrap-anywhere text-muted">{contextText(approval.context)}</p>
             </details>
           ) : (
-            <p className="max-w-[70ch] whitespace-pre-line text-muted">{contextText(approval.context)}</p>
+            <p className="max-w-[70ch] whitespace-pre-line wrap-anywhere text-muted">{contextText(approval.context)}</p>
           )
         ) : null}
         {/* Aberto também na faixa: ninguém aprova sem ver que há dados, e a rolagem mostra todos. */}
         {details ? (
           <details open>
             <summary className="cursor-pointer text-[0.87rem] font-bold">{t.details}</summary>
-            <pre tabIndex={0} className={`data mt-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-sunken p-3 text-[0.87rem] ${compact ? "max-h-32" : "max-h-96"}`}>{details}</pre>
+            <pre tabIndex={0} className={`data mt-1 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border border-line bg-sunken p-3 text-[0.87rem] ${compact ? "max-h-32" : "max-h-96"}`}>{details}</pre>
           </details>
         ) : null}
         {!compact ? (

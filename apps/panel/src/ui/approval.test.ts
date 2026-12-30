@@ -36,6 +36,10 @@ describe("pedido de aprovação: quem aprova vê os dados inteiros", () => {
     expect(shown).toContain(ptBR.approve);
   });
 
+  it.each([[false], [true]])("pergunta, contexto e dados quebram palavra longa: um link não empurra o texto para fora da tela (faixa: %s)", (compact) => {
+    expect(html({ text: "Confira.", details }, compact).match(/wrap-anywhere/g)).toHaveLength(3);
+  });
+
   it("sem dados à parte (request_approval e WhatsApp), o bloco não aparece", () => {
     expect(html({ text: "Cliente antiga" }, false)).not.toContain(ptBR.details);
   });
