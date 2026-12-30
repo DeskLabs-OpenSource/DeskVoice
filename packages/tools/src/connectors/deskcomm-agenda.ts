@@ -701,7 +701,8 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
             const appointment = parsed.data.compromisso;
             trace.appointmentId = appointment.id;
             const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
-            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status === "pending" || !rescheduleChecked(request) };
+            // Sem a situação do compromisso (`inalterado`), não se sabe se a equipe já o confirmou.
+            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status !== "confirmed" || !rescheduleChecked(request) };
           },
           (id) =>
             id !== undefined && id !== request.appointmentId

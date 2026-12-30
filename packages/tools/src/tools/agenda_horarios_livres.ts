@@ -88,6 +88,7 @@ export function createAgendaHorariosLivres(deps: ToolDeps = {}) {
             `Leia em voz alta, uma por vez, e peça que a pessoa escolha: ${spoken}. ` +
             "Depois que ela confirmar o dia e a hora em voz alta, chame agenda_marcar com esse horário e confirmed=true. " +
             "Não ofereça horário fora da lista." +
+            (agenda.hasMore ? " A agenda tem mais horários do que estes: se nenhum servir, NÃO diga que está lotado, pergunte o dia e consulte de novo com uma janela menor." : "") +
             provisional,
           data,
         };
