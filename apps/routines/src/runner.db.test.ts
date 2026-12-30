@@ -207,6 +207,29 @@ describe("runner", () => {
     expect(await taskRow(id)).toMatchObject({ status: "failed", attempts: 3, last_error: TASK_INTERRUPTED });
   });
 
+  it("a parada normal não pega tarefa que não vai rodar", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const seen: string[] = [];
+    const runner = await start([{ kind: "stop_work", run: async (task) => { seen.push(task.id); await held; } }]);
+    const [first, second] = [await enqueue("stop_work", t0), await enqueue("stop_work", t0)];
+    await until(() => Promise.resolve(seen.length === 1), "the first task to start");
+    const closing = runner.close();
+    release();
+    await closing;
+    const waiting = seen[0] === first ? second : first;
+    expect(seen).toHaveLength(1);
+    expect(await taskRow(waiting)).toMatchObject({ status: "queued", attempts: 0, last_error: null });
+  });
+
+  it("a tarefa largada pela versão que não gravava a hora da reivindicação volta sem a marca de interrompida", async () => {
+    const id = await enqueue("old_version_work", t0);
+    expect((await claimTask(app, t0))?.id).toBe(id);
+    await withSystem(app, (q) => q.exec("update tasks set claimed_at = null where id = $1", [id]));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 11 * 60_000));
+    expect(await taskRow(id)).toMatchObject({ status: "queued", last_error: null });
+  });
+
   it("na partida apaga tarefa concluída há mais de 7 dias, e só ela", async () => {
     const day = 86_400_000;
     const oldDone = await enqueue("greet", new Date(t0.getTime() - 8 * day));
