@@ -1,4 +1,4 @@
-import { claimTask, completeTask, failTask, listenTasks, nextTaskRunAt, recordEvent, requeueStaleTasks, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
+import { claimTask, completeTask, failTask, listenTasks, nextTaskRunAt, recordEvent, requeueStaleTasks, resumeOpenAgendaWrites, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
 import type { Logger } from "./log";
 import { createOrganizationDeletions } from "./organization-deletions";
 import type { Routine, RoutineDeps } from "./types";
@@ -89,7 +89,8 @@ export async function startRunner(options: RunnerOptions): Promise<Runner> {
         // Tarefa que ficou `running` porque o processo morreu no meio volta para a fila, também a de
         // outro processo que morreu com este de pé.
         const recovered = await requeueStaleTasks(db, clock.now());
-        if (recovered > 0) log("info", "stale running tasks returned to the queue", { count: recovered });
+        if (recovered.queued > 0) log("info", "stale running tasks returned to the queue", { count: recovered.queued });
+        if (recovered.failed > 0) log("error", "stale running tasks given up after the last attempt", { count: recovered.failed });
         for (let task = await claimTask(db, clock.now()); task !== null && !closed; task = await claimTask(db, clock.now())) {
           await execute(task);
         }
@@ -119,6 +120,9 @@ export async function startRunner(options: RunnerOptions): Promise<Runner> {
     q.exec(`delete from tasks where status in ('done', 'canceled') and run_at < $1::timestamptz - make_interval(days => $2)`, [clock.now(), DONE_RETENTION_DAYS]),
   );
   if (purged > 0) log("info", "old finished tasks deleted", { count: purged });
+
+  const resumed = await resumeOpenAgendaWrites(db);
+  if (resumed > 0) log("info", "open agenda writes without a task returned to the queue", { count: resumed });
 
   const stopListening = await listenTasks(db, wake, options.onFatal);
   wake();

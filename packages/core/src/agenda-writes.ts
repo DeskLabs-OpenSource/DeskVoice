@@ -2,7 +2,8 @@ import { lockCall } from "./erasures";
 import { recordEvent } from "./events";
 import { createFollowUp } from "./follow-ups";
 import { enqueueTask } from "./queue";
-import type { OrgQuery } from "./types";
+import type { Db, OrgQuery } from "./types";
+import { withOrg, withSystem } from "./with-org";
 
 /**
  * As escritas na agenda do CRM, gravadas antes de saírem: o único ponto de escrita de `agenda_writes`
@@ -47,6 +48,26 @@ export async function openAgendaWrite(
            outcome = null, attempts = 0, handed_over_at = null`,
     [q.organizationId, write.idempotencyKey, write.callId, write.agentId, write.tool, write.crmOrigin, write.requestEnc, now, firstLookup],
   );
+}
+
+/**
+ * Põe de volta na fila, na partida, a operação em aberto que ficou sem tarefa: a versão anterior, que não
+ * conhece esta rotina, desiste da tarefa depois de três tentativas. Diz quantas.
+ */
+export async function resumeOpenAgendaWrites(db: Db): Promise<number> {
+  const orphans = await withSystem(db, (q) =>
+    q.many<{ organization_id: string; idempotency_key: string; next_attempt_at: Date }>(
+      `select organization_id, idempotency_key, next_attempt_at from agenda_writes w
+        where handed_over_at is null
+          and not exists (select 1 from tasks t where t.organization_id = w.organization_id and t.kind = $1
+                             and t.status in ('queued', 'running') and t.payload->>'idempotencyKey' = w.idempotency_key::text)`,
+      [SETTLE_AGENDA_WRITE_TASK],
+    ),
+  );
+  for (const { organization_id, idempotency_key, next_attempt_at } of orphans) {
+    await withOrg(db, organization_id, (q) => enqueueTask(q, { kind: SETTLE_AGENDA_WRITE_TASK, payload: { idempotencyKey: idempotency_key }, runAt: next_attempt_at }));
+  }
+  return orphans.length;
 }
 
 /**

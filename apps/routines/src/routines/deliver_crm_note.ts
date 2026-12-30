@@ -77,7 +77,7 @@ export function noteBody(row: Pick<NoteRow, "direction" | "started_at" | "ended_
 /**
  * Grava a nota no CRM. Cada tentativa deixa `crm_note_sent` ou `crm_note_failed` na linha do tempo,
  * com o motivo. Só a falha que pode passar sozinha, e que não arrisca nota duplicada, volta à fila.
- * A que pode ter gravado a nota (`uncertain`) não é repetida.
+ * A que pode ter gravado a nota (`uncertain`) não é repetida, e a de um processo que morreu no meio é uma delas.
  *
  * O conector que deixou de ser o `deskcomm` com o CRM conta como opção desligada: a tela só mostra o
  * interruptor com esse conector, e a opção ligada por baixo não pode virar um cartão de falha em toda
@@ -117,6 +117,8 @@ const routine: Routine = {
       return { connector: await loadWhatsAppConnector(q, deps.secretKey), phone, body: noteBody(row) };
     });
     if ("refused" in ready) return record({ ok: false, reason: ready.refused, retrying: false });
+    // O CRM não tem chave de idempotência na nota: a vez interrompida pode tê-la gravado.
+    if (task.interrupted) return record({ ok: false, reason: "uncertain", retrying: false });
 
     const result = await postCallNoteToDeskcomm(ready.connector, { phoneE164: ready.phone, body: ready.body }, deps);
     if (result.ok) return record({ ok: true, status: result.status });

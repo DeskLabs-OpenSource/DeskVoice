@@ -107,6 +107,12 @@ describe("agenda_horarios_livres", () => {
     expect(result.message).not.toContain("Não há horário livre");
   });
 
+  it.each([true, false])("lista com horários diz ao agente se a agenda tem mais (hasMore: %s)", async (hasMore) => {
+    const result = await createAgendaHorariosLivres({ agenda: crmSimulado({ hasMore }) }).run({ service_type: "Consulta" }, contextoDaAgenda());
+
+    expect(result.message.includes("tem mais horários do que estes")).toBe(hasMore);
+  });
+
   it("horário provisório é oferecido pedindo confirmação", async () => {
     const crm = crmSimulado({ provisional: true });
 

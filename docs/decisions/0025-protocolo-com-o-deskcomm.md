@@ -30,6 +30,12 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
 4. **Escrita incerta pergunta antes de concluir.** `desklabs_get_receipt` com a chave: `applied` é sucesso;
    `not_applied` num estado terminal é recusa. Todo o resto (`unknown`, recibo de outra operação, resposta
    fora da forma, ferramenta que não existe, erro) segue pelo caminho da 0022, e nunca vira negativa.
+   **O recibo vale mais que o corpo da resposta:** um corpo de sucesso com recibo que não diz `applied` não é
+   sucesso, e o cliente consulta. **A repetição só é reenviada se houver base para crer que o CRM honra a
+   chave.** Com um CRM que já falou o protocolo, quem diz é o manifesto dele, pedido só na repetição; se ele
+   não declara `honored: true` para a ferramenta, o cliente consulta o recibo e não reenvia. Sem manifesto que
+   se leia, vale o que se sabe das versões, como antes: a marcação já honrava a chave na 1.127.0, e a
+   remarcação honra desde a 1.128.0.
 5. **A ausência do recibo só vira recusa com duas condições:** o CRM declara `absence_is_proof: true` e já
    tinha respondido, com `X-Request-Id` ou recibo, a toda tentativa da escrita. A ausência prova o instante da consulta. Uma escrita que
    ficou sem resposta pode estar a caminho e gravar depois dele. Nesse caso, a repetição mantém a chave.
@@ -58,7 +64,9 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
     ligação, não supre o que o recibo não diz. A mesma regra vale para a resposta do CRM: só
     `agenda_externa_nunca_lida: false`, da própria operação, permite dizer que está marcado, e o campo ausente
     é "não sei". A pessoa pode ouvir que falta confirmar um horário já confirmado; o contrário seria uma
-    promessa sem base. O que vale para as outras duas escritas está na 0022.
+    promessa sem base. **A remarcação provada só pelo recibo segue a mesma regra:** ela mantém a situação do
+    compromisso, que pode estar à espera da equipe, e o recibo dela não diz a situação. Nas outras duas, o que
+    vale está na 0022, e um `approval` do recibo que ainda não foi aprovado também é "a equipe ainda confirma".
 10. **A falha técnica diz o motivo ao operador** (`reason` no `tool_result`): credencial recusada, limite de
     chamadas, erro do outro sistema, prazo ou rede. É uma lista fechada, sem nada do que o CRM escreveu.
 11. **Toda escrita é gravada antes de sair, e uma rotina retoma sozinha a que ficou sem desfecho.** É o
@@ -68,6 +76,9 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
       pedido não sai, e o agente diz que não foi marcado.
     - **A tarefa que retoma entra na fila antes da linha**, marcada para um minuto depois. O processo que morre
       em qualquer ponto não deixa operação sem quem a retome.
+    - **Na partida, a operação em aberto que ficou sem tarefa volta à fila.** É o que acontece depois de voltar a uma
+      versão anterior a esta e atualizar de novo: a anterior não conhece a rotina e desiste da tarefa. Enquanto ela
+      estiver no ar, as dúvidas em aberto ficam paradas; a que passar de 24 horas vai para a equipe como expirada.
     - **`settle_agenda_write` só pergunta pelo recibo; nunca envia a escrita de novo.** Pergunta 1, 5, 15 e 60
       minutos depois do envio. Com prova, ou quando não há mais a quem perguntar, grava `agenda_write_settled`
       na linha do tempo e abre uma pendência para a equipe, porque ninguém disse o desfecho à pessoa. Aqui a
@@ -77,7 +88,10 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
       tempo que o CRM guarda o recibo. A pendência diz o que foi pedido e por que não há desfecho.
     - **Dois consumidores não resolvem a mesma operação duas vezes:** a vez é reivindicada na linha, e a próxima
       já fica na fila na mesma transação. A tarefa que um processo morto deixou `running` volta à fila 10 minutos
-      depois de reivindicada (`tasks.claimed_at`), sem esperar outra partida. Isso vale para toda rotina.
+      depois de reivindicada (`tasks.claimed_at`), sem esperar outra partida. Isso vale para toda rotina, até o
+      limite de três tentativas; depois dele, a tarefa fica `failed`.
+    - **A rotina sabe que a vez anterior foi interrompida** (`ClaimedTask.interrupted`), e a que escreve noutro
+      sistema sem chave de repetição não escreve de novo: a nota no CRM (`deliver_crm_note`) fica como incerta.
     - **Cada operação é uma linha, achada só pela chave.** Uma ligação nova que peça o mesmo abre outra. A
       repetição na mesma ligação continua sendo a mesma operação, e recomeça a contagem.
     - **A linha sai quando o desfecho está registrado.** Sem prova, ela fica como incerta, sem os argumentos, até o
@@ -97,12 +111,17 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
 
 ## O que falta
 
+- **A repetição de uma remarcação num CRM anterior à 1.128.0 não tem a proteção da chave.** O cliente não sabe a
+  versão de um CRM sem o protocolo. Lá, repetir para o horário em que o compromisso já está não muda nada
+  (lido no código da 1.127.0); se a equipe o moveu entre as duas tentativas, a repetição o move de volta.
 - A retomada (item 11) está provada com Postgres e com um CRM simulado por HTTP: a morte do processo da ligação
   antes e depois do envio e a do processo de rotinas no meio da consulta foram feitas matando processos de
   verdade. Com o código real do CRM, ela ainda não foi exercitada.
 - Os horários das consultas (1, 5, 15 e 60 minutos) são proposta. A pendência não some se, depois dela, a mesma
   ligação repetir o pedido e conseguir: a linha do tempo mostra as duas coisas.
-- A criação do contato, a mensagem e a nota não passam por esta gravação.
+- A criação do contato, a mensagem e a nota não passam por esta gravação. O aviso por WhatsApp
+  (`deliver_notification`) não olha `interrupted`: a proteção dele é a reserva gravada antes do envio, da mudança do
+  envio sem confirmação, e as duas precisam sair na mesma versão.
 - O limite de chamadas que o CRM responde dentro do MCP a uma leitura vem sem código, só com texto: a linha
   do tempo fica sem o motivo. No HTTP 429 e no recibo da escrita, ele aparece.
 - As leituras, a criação do contato pela REST, a mensagem e a nota não levam contexto.

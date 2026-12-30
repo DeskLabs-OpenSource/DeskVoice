@@ -111,6 +111,18 @@ describe("deliver_crm_note: o resumo da ligação como nota no CRM (#330, fatia 
     ]);
   });
 
+  it("o processo morreu na tentativa anterior: a nota pode já estar no CRM, e não vai de novo", async () => {
+    const { org, callId } = await ligacao("nota interrompida");
+    await conectaCrm(org);
+    await ligaNota(org);
+    await withSystem(app, (q) => q.exec("update calls set summary = 'Quer orçamento.' where id = $1", [callId]));
+    const net = crmQueResponde();
+
+    await deliverCrmNote.run({ ...comTentativa(org, callId, 2), interrupted: true }, depsFor(app, { fetch: net.fetch, lookup: fakeLookup() }));
+    expect(net.requests).toEqual([]);
+    expect(await eventos(callId, "crm_note_failed")).toEqual([{ reason: "uncertain", status: null, attempt: 2, retrying: false }]);
+  });
+
   it("sem conversa no CRM (sem canal): diz o motivo e não repete", async () => {
     const { org, callId } = await ligacao("nota sem conversa");
     await conectaCrm(org);
