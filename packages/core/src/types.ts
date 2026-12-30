@@ -146,6 +146,11 @@ export interface ClaimedTask {
   kind: string;
   payload: Record<string, unknown>;
   attempts: number;
+  /**
+   * O processo da vez anterior morreu no meio: o que ela fez fora do banco pode ter acontecido. A rotina que
+   * escreve noutro sistema sem chave de idempotência não repete.
+   */
+  interrupted?: true;
 }
 
 export interface Config {

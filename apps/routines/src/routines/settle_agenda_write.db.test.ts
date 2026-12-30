@@ -297,6 +297,26 @@ describe("a retomada", () => {
     expect(await followUps(at.organizationId)).toHaveLength(1);
   });
 
+  it("a versão anterior desistiu da tarefa que não conhece: na partida seguinte, a dúvida em aberto volta à fila, uma vez só", async () => {
+    const at = await scene("agenda-descida");
+    await uncertain(at);
+    crm.state.receiptDown = false;
+    const tarefas = () => withSystem(app, (q) => q.many<{ status: string }>("select status from tasks where organization_id = $1 and kind = $2 order by created_at", [at.organizationId, settle.kind]));
+    await withSystem(app, (q) => q.exec("update tasks set status = 'failed', attempts = 3 where organization_id = $1", [at.organizationId]));
+
+    // Antes da hora da consulta: só se vê a tarefa que a partida pôs na fila.
+    const start = (now: Date) => startRunner({ db: app, clock: { now: () => now }, secretKey, schedule: () => () => undefined, fetch: crm.fetch, lookup: fakeLookup(), routines: new Map([[settle.kind, settle]]) });
+    await (await start(t0)).close();
+    await (await start(t0)).close();
+    expect(await tarefas()).toEqual([{ status: "failed" }, { status: "queued" }]);
+
+    const runner = await start(minutes(1));
+    await until(async () => (await followUps(at.organizationId)).length === 1, "the follow-up");
+    await runner.close();
+    expect(crm.state.writes).toHaveLength(1);
+    expect(await settledEvents(at.callId)).toMatchObject([{ outcome: "applied", settledBy: "receipt" }]);
+  });
+
   it("dois consumidores ao mesmo tempo: uma consulta, um evento e uma pendência", async () => {
     const at = await scene("agenda-dois-consumidores");
     const key = await uncertain(at);

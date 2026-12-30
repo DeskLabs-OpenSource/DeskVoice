@@ -20,7 +20,7 @@ import {
   type BookAtResult,
   type AgendaWriteTrace,
 } from "./agenda";
-import { callContextMeta, errorCodeInMeta, GET_RECEIPT_TOOL, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape, refusedInMeta } from "./desklabs-protocol";
+import { callContextMeta, errorCodeInMeta, GET_MANIFEST_TOOL, GET_RECEIPT_TOOL, manifestShape, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape, refusedInMeta } from "./desklabs-protocol";
 
 /**
  * O cliente da agenda do DeskcommCRM, pelo MCP do CRM (decisão
@@ -97,7 +97,8 @@ const RECEIPT_LOOKUP_MS = 2000;
 
 /**
  * Os CRMs que já responderam no protocolo desde que o processo subiu. O cliente nasce a cada ligação, e por
- * isso a lembrança é do processo. Só decide quanto a escrita espera, nunca o desfecho dela.
+ * isso a lembrança é do processo. Só decide quanto a escrita espera e se a repetição pergunta antes ao
+ * manifesto, nunca o desfecho dela.
  * ponytail: não esquece o CRM que voltou de versão; lá a escrita espera menos até o processo reiniciar.
  */
 const speaksProtocol = new Set<string>();
@@ -227,6 +228,8 @@ interface WriteAttempt {
   operation: UncertainWrite;
   trace: AgendaWriteTrace;
   refused?: boolean;
+  /** A repetição não saiu: o CRM declara que não honra a chave. */
+  unsent?: boolean;
 }
 
 /**
@@ -381,6 +384,22 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
   const settledAs = (key: string, outcome: AgendaWriteOutcome): Promise<void> => deps.journal.settled(key, outcome).catch(() => undefined);
 
   /**
+   * O CRM que fala o protocolo honra a chave de `tool`? Quem diz é o manifesto dele. Sem manifesto que se
+   * leia, vale o que se sabe das versões: a marcação já honrava a chave na 1.127.0, e a remarcação, desde a
+   * 1.128.0; antes dela, mover para o horário em que o compromisso já está não muda nada.
+   */
+  async function honorsKey(deadline: number, tool: string): Promise<boolean> {
+    if (!speaksProtocol.has(endpoint.url)) return true;
+    try {
+      const manifest = manifestShape.safeParse(await call(Math.min(deadline, deps.clock.now().getTime() + RECEIPT_LOOKUP_MS), GET_MANIFEST_TOOL, {}));
+      return !manifest.success || manifest.data.capabilities.some((capability) => capability.tool === tool && capability.idempotency?.honored === true);
+    } catch {
+      // A pergunta é o melhor esforço: sem resposta, segue o que se sabe das versões.
+      return true;
+    }
+  }
+
+  /**
    * Uma escrita, com a identidade dela. `target` é o que a operação muda, dentro da ligação; `identity`
    * é o pedido, sem depender de como o instante foi escrito.
    *
@@ -399,7 +418,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     request: { callId: string; agentId: string },
     args: Record<string, unknown>,
     read: (payload: unknown, inDoubt: () => boolean, trace: AgendaWriteTrace) => T,
-    applied: (appointmentId: string | undefined) => T | null,
+    applied: (appointmentId: string | undefined, trace: AgendaWriteTrace) => T | null,
   ): Promise<T & { trace: AgendaWriteTrace }> {
     const slot = `${name}|${target}`;
     const pending = uncertainWrites.get(slot);
@@ -420,15 +439,22 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     const inDoubt = (): boolean => operation.unanswered === true || ((repeated || trace.receipt !== undefined) && provenOutcome(trace.receipt) !== "not_applied");
     const reserved = speaksProtocol.has(endpoint.url) ? Math.min(RECEIPT_LOOKUP_MS, (deadline - deps.clock.now().getTime()) / 2) : 0;
     try {
+      if (repeated && !(await honorsKey(deadline, name))) {
+        attempt.unsent = true;
+        throw new AgendaError("uncertain", `${name} was not sent again: the CRM does not honor the idempotency key`);
+      }
       try {
         await deps.journal.open({ idempotencyKey: operation.key, callId: request.callId, agentId: request.agentId, tool: name, crmOrigin: base.origin, args: operation.args });
       } catch (error) {
         throw new AgendaError("unavailable", `the write was not recorded, so it was not sent: ${error instanceof Error ? error.name : "unknown"}`);
       }
       const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, attempt), inDoubt, trace));
+      // O corpo diz que gravou e o recibo não o confirma: vale o recibo, e quem resolve é a consulta.
+      const wrote = !("booked" in result && result.booked === false);
+      if (wrote && trace.receipt !== undefined && trace.receipt.outcome !== "applied") throw new AgendaError("uncertain", `${name} answered success with a receipt that says ${trace.receipt.outcome}`);
       uncertainWrites.delete(slot);
       // A marcação que achou o horário ocupado responde sem erro, e nada gravou.
-      await settledAs(operation.key, "booked" in result && result.booked === false ? "not_applied" : "applied");
+      await settledAs(operation.key, wrote ? "applied" : "not_applied");
       return { ...result, trace };
     } catch (error) {
       if (!(error instanceof AgendaError)) throw error;
@@ -444,9 +470,9 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         await settledAs(operation.key, "not_applied");
         throw new AgendaError("refused", `${name} was refused before it was applied`, "other", trace, error.failure);
       }
-      if (trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
+      if (attempt.unsent !== true && trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
       const settled = await settle(deadline, operation, trace);
-      const result = settled === "applied" ? applied(trace.appointmentId) : null;
+      const result = settled === "applied" ? applied(trace.appointmentId, trace) : null;
       if (result !== null) {
         uncertainWrites.delete(slot);
         await settledAs(operation.key, "applied");
@@ -663,10 +689,10 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
             awaitingConfirmation: parsed.data.aguarda_confirmacao || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)),
           };
         },
-        (id) => {
+        (id, { receipt }) => {
           if (id === undefined) return null;
           rememberService(id, service.slug);
-          return { id, startsAt: request.startsAt, awaitingConfirmation: service.needsConfirmation || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)) };
+          return { id, startsAt: request.startsAt, awaitingConfirmation: service.needsConfirmation || receipt?.awaitingApproval === true || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)) };
         },
       );
     },
@@ -735,12 +761,11 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
             const appointment = parsed.data.compromisso;
             trace.appointmentId = appointment.id;
             const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
-            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status === "pending" || !rescheduleChecked(request) };
+            // Sem a situação do compromisso (`inalterado`), não se sabe se a equipe já o confirmou.
+            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status !== "confirmed" || !rescheduleChecked(request) };
           },
-          (id) =>
-            id !== undefined && id !== request.appointmentId
-              ? null
-              : { id: request.appointmentId, startsAt: request.startsAt, awaitingConfirmation: !rescheduleChecked(request) },
+          // Remarcar mantém a situação do compromisso, e o recibo não a diz: a equipe confirma (0025, item 9).
+          (id) => (id !== undefined && id !== request.appointmentId ? null : { id: request.appointmentId, startsAt: request.startsAt, awaitingConfirmation: true }),
         );
       } catch (error) {
         if (!(error instanceof AgendaError) || error.kind !== "uncertain") throw error;

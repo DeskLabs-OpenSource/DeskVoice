@@ -12,6 +12,7 @@ const CONTEXT_KEY = "desklabs.protocol/context";
 const RECEIPT_KEY = "desklabs.protocol/receipt";
 const ERROR_KEY = "desklabs.protocol/error";
 export const GET_RECEIPT_TOOL = "desklabs_get_receipt";
+export const GET_MANIFEST_TOOL = "desklabs_get_manifest";
 
 /**
  * O contexto de uma ação pedida durante a ligação. A correlação é o id da ligação, e `hop` é 0: a causa
@@ -39,7 +40,11 @@ const receiptShape = z.object({
   deduplicated: z.boolean(),
   occurred_at: z.iso.datetime({ offset: true }),
   resource: z.object({ type: z.string(), id: z.string() }).nullish(),
+  approval: z.object({ required: z.boolean(), state: z.string().optional() }).nullish(),
 });
+
+/** Do manifesto, só o que se usa: que ação honra a chave de idempotência. */
+export const manifestShape = z.object({ capabilities: z.array(z.object({ tool: z.string().optional(), idempotency: z.object({ honored: z.boolean() }).optional() })) });
 
 export const receiptLookupShape = z.object({ found: z.boolean(), receipt: z.unknown().optional(), absence_is_proof: z.boolean().optional() });
 
@@ -47,9 +52,10 @@ export const receiptLookupShape = z.object({ found: z.boolean(), receipt: z.unkn
 export function parseReceipt(value: unknown, key: string): { receipt: AgendaReceipt; appointmentId?: string } | undefined {
   const parsed = receiptShape.safeParse(value);
   if (!parsed.success || parsed.data.idempotency_key !== key) return undefined;
-  const { receipt_id, state, outcome, deduplicated, occurred_at, resource } = parsed.data;
+  const { receipt_id, state, outcome, deduplicated, occurred_at, resource, approval } = parsed.data;
   const appointmentId = resource?.type === "appointment" ? z.uuid().safeParse(resource.id).data : undefined;
-  return { receipt: { id: receipt_id, state, outcome, deduplicated, occurredAt: occurred_at }, ...(appointmentId !== undefined && { appointmentId }) };
+  const awaitingApproval = approval?.required === true && approval.state !== "approved";
+  return { receipt: { id: receipt_id, state, outcome, deduplicated, occurredAt: occurred_at, ...(awaitingApproval && { awaitingApproval }) }, ...(appointmentId !== undefined && { appointmentId }) };
 }
 
 const errorShape = z.object({ code: z.string() });

@@ -80,15 +80,25 @@ const ELIGIBLE = "(tasks.kind = any($1::text[]) or not exists (select 1 from org
  */
 export async function claimTask(db: Db, now: Date): Promise<ClaimedTask | null> {
   const row = await withSystem(db, (q) =>
-    q.one<{ id: string; organization_id: string; call_id: string | null; kind: string; payload: Record<string, unknown>; attempts: number }>(
+    q.one<{ id: string; organization_id: string; call_id: string | null; kind: string; payload: Record<string, unknown>; attempts: number; last_error: string | null }>(
       `update tasks set status = 'running', attempts = attempts + 1, claimed_at = $2
         where id = (select id from tasks where status = 'queued' and run_at <= $2 and ${ELIGIBLE}
                      order by run_at, created_at for update skip locked limit 1)
-        returning id, organization_id, call_id, kind, payload, attempts`,
+        returning id, organization_id, call_id, kind, payload, attempts, last_error`,
       [KEEPS_RUNNING_WHEN_SUSPENDED, now],
     ),
   );
-  return row && { id: row.id, organizationId: row.organization_id, callId: row.call_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
+  return (
+    row && {
+      id: row.id,
+      organizationId: row.organization_id,
+      callId: row.call_id,
+      kind: row.kind,
+      payload: row.payload,
+      attempts: row.attempts,
+      ...(row.last_error === TASK_INTERRUPTED && { interrupted: true as const }),
+    }
+  );
 }
 
 /** Uma tarefa `running` há mais que isto é de um processo que morreu. */
@@ -96,12 +106,27 @@ const STALE_RUNNING_MINUTES = 10;
 // A reivindicada antes de a coluna existir não a tem: vale o `run_at`.
 const STALE_AT = `coalesce(claimed_at, run_at) + make_interval(mins => ${STALE_RUNNING_MINUTES})`;
 
+/** O `last_error` da tarefa largada por um processo que morreu. É o que `ClaimedTask.interrupted` lê. */
+export const TASK_INTERRUPTED = "the process stopped while running this task";
+
 /**
- * Devolve à fila a tarefa que ficou `running` porque o processo dela morreu, e diz quantas. Uma rotina
- * que passe de 10 minutos noutro processo rodaria duas vezes: por isso toda rotina é segura de repetir.
+ * Devolve à fila a tarefa que ficou `running` porque o processo dela morreu, e diz quantas. A que já gastou
+ * as tentativas fica `failed`: pode ser ela que derruba o processo. Quem a pega de novo sabe, por
+ * `interrupted`, que a vez anterior pode ter agido fora do banco.
  */
-export function requeueStaleTasks(db: Db, now: Date): Promise<number> {
-  return withSystem(db, (q) => q.exec(`update tasks set status = 'queued', run_at = $1 where status = 'running' and ${STALE_AT} <= $1::timestamptz`, [now]));
+export async function requeueStaleTasks(db: Db, now: Date): Promise<{ queued: number; failed: number }> {
+  const rows = await withSystem(db, (q) =>
+    q.many<{ status: "queued" | "failed" }>(
+      `update tasks set last_error = $2,
+              status = case when attempts >= $3 then 'failed' else 'queued' end,
+              run_at = case when attempts >= $3 then run_at else $1::timestamptz end
+        where status = 'running' and ${STALE_AT} <= $1::timestamptz
+        returning status`,
+      [now, TASK_INTERRUPTED, MAX_TASK_ATTEMPTS],
+    ),
+  );
+  const failed = rows.filter((row) => row.status === "failed").length;
+  return { queued: rows.length - failed, failed };
 }
 
 /**
