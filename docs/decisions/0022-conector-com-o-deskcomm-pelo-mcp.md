@@ -109,6 +109,7 @@ marcar e para remarcar:
   Se o prazo inteiro foi gasto esperando a resposta, não há conferência, e a equipe confere.
 - Antes da leitura da agenda, o cliente consulta o recibo da operação no CRM (0025). Um CRM sem essa
   consulta segue pelo caminho acima.
+- Se o CRM fala o protocolo e o manifesto dele diz que não honra a chave, a repetição não é reenviada (0025).
 - Recusa na repetição de uma escrita incerta não é negativa: "horário ocupado" pode ser a própria marcação.
 
 **O que permite dizer "está marcado" (29/12/2026).** A resposta de `crm_find_and_book_appointment` com
