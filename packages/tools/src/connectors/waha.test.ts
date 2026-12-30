@@ -113,8 +113,9 @@ describe("waha client", () => {
     expect(await code(wahaCheckExists(waha.options, "s1", "+5531999998888"))).toBe("invalid_response");
     waha.override("GET /api/contacts/check-exists", { status: 200, body: { numberExists: true } });
     expect(await code(wahaCheckExists(waha.options, "s1", "+5531999998888"))).toBe("invalid_response");
+    // O envio aceito com resposta ilegível pode ter saído: é dúvida, e não falha.
     waha.override("POST /api/sendText", { status: 201, body: "sent" });
-    expect(await code(wahaSendText(waha.options, "s1", "x@c.us", "Olá"))).toBe("invalid_response");
+    await expect(wahaSendText(waha.options, "s1", "x@c.us", "Olá")).rejects.toMatchObject({ name: "UncertainSendError", cause: { code: "invalid_response" } });
   });
 });
 

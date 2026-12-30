@@ -134,7 +134,7 @@ const settings: SettingsDictionary = {
   crmUrlHint: "Only the start of the address, like https://crm.yourcompany.com. The message goes out through the CRM messages route.",
   crmUrlInsecure: "The saved CRM address uses http, and the token travels unencrypted. It keeps working, but change it to the address that starts with https:// and paste the token again, under Advanced. Replacing the token in the CRM is also a good idea.",
   crmLegacyHint: "The address receives { to, text, callId }, as before. Use this format only if you run your own relay between the system and the CRM.",
-  crmTokenHint: "Use a CRM token with read and write (mcp:read and mcp:write) that is not MCP-only. Scheduling goes through the CRM MCP, but the message and the contact creation go through REST, which refuses an MCP-only token.",
+  crmTokenHint: "Use a CRM token with read and write (mcp:read and mcp:write), with the ai_operator role, that is not MCP-only. That is the lowest role that books and reschedules. If the CRM screen does not offer that role yet, check the option that treats the token as a manager. With neither, the agent reads the schedule but cannot book. Scheduling goes through the CRM MCP, but the message and the contact creation go through REST, which refuses an MCP-only token.",
   crmTitle: "Connector CRM",
   crmLead: "Checks the CRM with the saved token, on the MCP port and on REST. The check only reads: nothing is written to the CRM and no message goes out.",
   crmChannelSaved: "Messages go out through the {name} channel.",

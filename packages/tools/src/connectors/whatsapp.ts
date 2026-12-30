@@ -1,11 +1,13 @@
 import { decryptSecret, TRUST_CALLER_ID_KEY, WHATSAPP_CONNECTOR_KEY, type OrgQuery } from "@deskvoice/core";
 import { z } from "zod";
-import { safeFetch, type SafeFetchOptions, type SafeResponse } from "../net/safe-fetch";
-import { connectorBody, connectorHeaders } from "./http-request";
+import { safeFetch, type SafeFetchOptions } from "../net/safe-fetch";
+import { connectorBody, connectorHeaders, deliver } from "./http-request";
 import { readSetting } from "../settings";
 import { sendViaDeskcomm } from "./deskcomm";
 import { sendViaWaha, wahaFromEnv, wahaSessionName, type WahaOptions } from "./waha";
 
+export { deliver } from "./http-request";
+export { UncertainSendError } from "../net/safe-fetch";
 export { TRUST_CALLER_ID_KEY, WHATSAPP_CONNECTOR_KEY };
 export { checkDeskcomm, DESKCOMM_CHECK_MAX_CHANNELS, DESKCOMM_CHECK_TIMEOUT_SECONDS, type DeskcommChannel, type DeskcommCheck, type DeskcommPortResult } from "./deskcomm";
 
@@ -43,7 +45,7 @@ export interface WhatsAppMessage {
   to: string;
   text: string;
   callId?: string | null;
-  /** Chave de repetição segura (`Idempotency-Key`) nos conectores HTTP. */
+  /** A identidade da operação, um UUID: vai em `Idempotency-Key` nos conectores HTTP, a mesma em toda repetição dela. */
   idempotencyKey?: string;
 }
 
@@ -80,18 +82,14 @@ export async function loadWhatsAppConnector(q: OrgQuery, secretKey: Buffer): Pro
 }
 
 /**
- * Envia a mensagem pelo conector. Lança erro se o destino recusar: quem chama decide o que dizer.
+ * Envia a mensagem pelo conector. Lança erro comum se é certo que ela não saiu, e
+ * `UncertainSendError` se pode ter saído: quem chama não repete, e uma pessoa confere.
  * `addressVerified: false` só acontece no número conectado por QR Code, quando o WhatsApp não pôde
  * confirmar o endereço do número antes do envio.
  */
 export async function sendWhatsApp(connector: WhatsAppConnector, message: WhatsAppMessage, net: WhatsAppDeps = {}): Promise<{ addressVerified: boolean }> {
   if (connector.type === "waha") return sendViaWaha(net.waha ?? wahaFromEnv(), connector.session, message);
-  const response = connector.type === "deskcomm" ? await sendViaDeskcomm(connector, message, net) : await sendViaWebhook(connector, message, net);
-  if (!response.ok) throw new Error(`WhatsApp connector (${connector.type}) answered HTTP ${response.status}`);
+  if (connector.type === "deskcomm") await sendViaDeskcomm(connector, message, net);
+  else await deliver("WhatsApp connector (webhook)", () => safeFetch(connector.url, { method: "POST", headers: connectorHeaders(connector.token, message), body: connectorBody(message) }, net));
   return { addressVerified: true };
-}
-
-function sendViaWebhook(connector: HttpConnector, message: WhatsAppMessage, net: SafeFetchOptions): Promise<SafeResponse> {
-  const body = connectorBody(message);
-  return safeFetch(connector.url, { method: "POST", headers: connectorHeaders(connector.token, message), body }, net);
 }

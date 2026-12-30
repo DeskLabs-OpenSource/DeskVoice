@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { phoneOfWhatsAppId } from "@deskvoice/core";
+import { neverConnected, UncertainSendError } from "../net/safe-fetch";
 
 /**
  * Cliente do WAHA, o serviço da própria instalação que mantém a sessão do WhatsApp lido por
@@ -42,8 +43,9 @@ export class WahaError extends Error {
     message: string,
     /** Código HTTP, quando a falha foi uma resposta do WAHA. */
     readonly status?: number,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -106,7 +108,7 @@ async function call<T>(options: WahaOptions, path: string, schema: z.ZodType<T>,
     text = await response.text();
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-    throw timedOut ? new WahaError("timeout", `WAHA did not answer ${method} ${path} in time`) : new WahaError("unreachable", `Could not reach WAHA (${method} ${path})`);
+    throw timedOut ? new WahaError("timeout", `WAHA did not answer ${method} ${path} in time`) : new WahaError("unreachable", `Could not reach WAHA (${method} ${path})`, undefined, { cause: error });
   }
   if (tolerate.includes(response.status)) return null;
   if (response.status === 401) throw new WahaError("unauthorized", "WAHA refused the installation key", 401);
@@ -204,8 +206,20 @@ export async function wahaCheckExists(options: WahaOptions, name: string, e164: 
   return result.chatId;
 }
 
+/**
+ * Pede o envio. Só a recusa 4xx e a conexão que nem abriu provam que nada saiu; o resto (prazo, conexão
+ * cortada, 5xx, resposta fora do contrato) lança `UncertainSendError`. Não há a quem perguntar depois:
+ * o `sendText` não aceita uma chave de quem chama, e a leitura das mensagens da conversa pede, no motor
+ * NOWEB desta instalação, o Store, que o DeskVoice não liga (documentação do WAHA, 29/12/2026).
+ */
 export async function wahaSendText(options: WahaOptions, name: string, chatId: string, text: string): Promise<void> {
-  await call(options, "/api/sendText", anyObject, { method: "POST", body: { session: name, chatId, text } });
+  try {
+    await call(options, "/api/sendText", anyObject, { method: "POST", body: { session: name, chatId, text } });
+  } catch (error) {
+    if (!(error instanceof WahaError)) throw error;
+    const refused = error.code === "not_configured" || (error.status !== undefined && error.status < 500) || (error.code === "unreachable" && neverConnected(error.cause));
+    throw refused ? error : new UncertainSendError(error.message, { cause: error });
+  }
 }
 
 /**

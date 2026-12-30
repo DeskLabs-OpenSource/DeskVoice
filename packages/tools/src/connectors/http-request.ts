@@ -1,3 +1,5 @@
+import { provenUnsent, UncertainSendError, type SafeResponse } from "../net/safe-fetch";
+
 /**
  * O que os conectores HTTP (`deskcomm` e `webhook`) mandam: o número, o texto e, quando existe, a
  * chamada de origem.
@@ -25,4 +27,26 @@ export function connectorHeaders(token: string, message: HttpMessage): Record<st
     Authorization: `Bearer ${token}`,
     ...(message.idempotencyKey !== undefined && { "Idempotency-Key": message.idempotencyKey }),
   };
+}
+
+/** `idempotency_conflict` e `idempotency_in_progress` do CRM: a chave já entrou lá, por um pedido anterior. */
+const KEY_ALREADY_USED = /"code"\s*:\s*"idempotency_\w+"/;
+
+/**
+ * Faz o POST e separa os três desfechos. Volta com a resposta 2xx; lança `UncertainSendError` quando o
+ * destino pode ter agido (prazo, conexão cortada, 5xx, chave que já está em uso lá); e lança erro comum
+ * quando é certo que não agiu: o pedido não saiu, ou foi recusado com 4xx.
+ */
+export async function deliver(label: string, post: () => Promise<SafeResponse>): Promise<SafeResponse> {
+  let response: SafeResponse;
+  try {
+    response = await post();
+  } catch (error) {
+    if (provenUnsent(error)) throw error;
+    throw new UncertainSendError(`${label} did not confirm: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+  if (response.ok) return response;
+  const message = `${label} answered HTTP ${response.status}`;
+  if (response.status >= 500 || (response.status === 409 && KEY_ALREADY_USED.test(response.body))) throw new UncertainSendError(message);
+  throw new Error(message);
 }

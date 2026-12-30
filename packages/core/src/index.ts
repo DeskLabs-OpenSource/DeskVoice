@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./accounts";
 export * from "./business-hours";
+export * from "./agenda-writes";
 export * from "./agent-tests";
 export * from "./analysis";
 export * from "./agent-analysis-brain";
@@ -32,6 +33,7 @@ export * from "./password";
 export * from "./phone";
 export * from "./public-address";
 export * from "./queue";
+export * from "./unconfirmed-sends";
 export * from "./recorded-speech";
 export * from "./recordings";
 export * from "./remembered-text";

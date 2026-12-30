@@ -284,15 +284,17 @@ describe("test message", () => {
     expect(waha.sent).toEqual([]);
   });
 
-  it("says the connector refused, instead of a nameless server error", async () => {
+  it("says the connector refused, or did not confirm, instead of a nameless server error", async () => {
     const { org, owner } = await bareOrg("wa test connector refuses");
     await setWhatsapp(org, owner.id, "+5531999998888");
     await call(writeSetting, { method: "PUT", cookie: owner.cookie, params: { key: "whatsapp.connector" }, body: { value: { type: "deskcomm", url: "https://crm.example.test/send", token: "hook-token" } } });
 
     const before = panel.deps.fetch;
-    panel.deps.fetch = async () => new Response("no", { status: 500 });
     try {
+      panel.deps.fetch = async () => new Response("no", { status: 403 });
       expect(refusal(await call(sendTest, { method: "POST", cookie: owner.cookie, body: {} }))).toEqual([502, "whatsapp_connector_refused"]);
+      panel.deps.fetch = async () => new Response("no", { status: 500 });
+      expect(refusal(await call(sendTest, { method: "POST", cookie: owner.cookie, body: {} }))).toEqual([502, "whatsapp_unconfirmed"]);
     } finally {
       panel.deps.fetch = before;
     }

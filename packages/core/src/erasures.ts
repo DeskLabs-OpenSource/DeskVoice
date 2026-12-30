@@ -45,7 +45,9 @@ const EVENT_RULES: ReadonlyArray<{ where: string; set: string }> = [
   // Mesmo marcador do prazo de guarda (`purgeTranscripts`), para a tela não aprender dois.
   { where: "kind = 'recording_paused' and payload ? 'reason'", set: `(payload - 'reason') || '{"reasonPurged": true}'::jsonb || ${ERASED}` },
   { where: "kind = 'tool_called' and payload ? 'args'", set: `(payload - 'args') || ${ERASED}` },
-  { where: "kind = 'tool_result' and payload ?| array['message', 'error']", set: `(payload - array['message', 'error']) || ${ERASED}` },
+  // O rastro leva o id do compromisso no CRM, e por ele se chega à pessoa: sai junto.
+  { where: "kind = 'tool_result' and payload ?| array['message', 'error', 'trace']", set: `(payload - array['message', 'error', 'trace']) || ${ERASED}` },
+  { where: "kind = 'agenda_write_settled' and payload ? 'trace'", set: `(payload - 'trace') || ${ERASED}` },
   { where: "kind = 'approval_requested' and payload ?| array['question', 'context']", set: `(payload - array['question', 'context']) || ${ERASED}` },
   { where: "kind = 'human_notified' and payload ? 'message'", set: `(payload - 'message') || ${ERASED}` },
   // Só a transferência pedida pelo modelo tem `summary`, e o `reason` dela é texto livre. A do teto
@@ -225,6 +227,8 @@ export async function eraseCaller(q: OrgQuery, options: { dir: string; phoneE164
   // A nota é o que a pessoa disse: sai inteira, e não trocada por marcador (como no prazo da memória).
   const notes = await q.exec(`delete from caller_notes where ${NOTES_WHERE}`, [phoneE164, ids]);
   const approvals = await q.exec(`update approvals set question = $2, context = ${ERASED}, action_hash = null where call_id = any($1::uuid[])`, [ids, ERASED_TEXT]);
+  // A escrita na agenda ainda sem desfecho leva o contato e o compromisso (cifrados), e a chave chega à pessoa no CRM.
+  await q.exec("delete from agenda_writes where call_id = any($1::uuid[])", [ids]);
   // A religação guarda o número de quem ligou (`call_backs.to_e164`): sai, e a que ainda não saiu fica
   // cancelada, porque sem o número não há a quem ligar.
   await q.exec(

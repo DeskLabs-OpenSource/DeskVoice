@@ -1050,7 +1050,7 @@ describe("review_call: o modo whatsapp (fatia 2)", () => {
   describe("a entrega", () => {
     const deliver = (org: string, notificationId: string, respond: () => Response, attempts = 1) =>
       deliverNotification.run({ ...task(org, "deliver_notification", { notificationId }), attempts }, depsFor(app, { fetch: fakeFetch(respond).fetch, lookup: fakeLookup() }));
-    const down = () => new Response("down", { status: 502 });
+    const down = () => new Response("no", { status: 403 });
     const queuedScene = async (label: string): Promise<Scene & { notice: string }> => {
       const s = await whatsappScene(label, { message: MESSAGE });
       await review(s.org, s.callId);
@@ -1070,18 +1070,18 @@ describe("review_call: o modo whatsapp (fatia 2)", () => {
     it("a tentativa que falha antes da última não grava nada; a última abre exatamente uma pendência e grava whatsapp_failed", async () => {
       const s = await queuedScene("wa deliver fail");
       for (let attempt = 1; attempt < MAX_TASK_ATTEMPTS; attempt += 1) {
-        await expect(deliver(s.org, s.notice, down, attempt)).rejects.toThrow("HTTP 502");
+        await expect(deliver(s.org, s.notice, down, attempt)).rejects.toThrow("HTTP 403");
         expect(await results(s.callId)).toEqual([]);
         expect(await followUpsOf(s.org)).toEqual([]);
       }
-      await expect(deliver(s.org, s.notice, down, MAX_TASK_ATTEMPTS)).rejects.toThrow("HTTP 502");
+      await expect(deliver(s.org, s.notice, down, MAX_TASK_ATTEMPTS)).rejects.toThrow("HTTP 403");
       expect(await results(s.callId)).toEqual([{ action: "whatsapp_failed" }]);
       expect(await followUpsOf(s.org)).toEqual([
         expect.objectContaining({ call_id: s.callId, caller_e164: CALLER, title: callerMessageFailedTitle(CALLER), details: CALLER_MESSAGE_FAILED_DETAILS, owner_user_id: s.person, source: "review_call", status: "open" }),
       ]);
       expect(callerMessageFailedTitle(CALLER)).toBe(`Retornar para ${CALLER}: a mensagem para quem ligou não saiu`);
       // A última tentativa repetida (a fila devolve a tarefa presa) não abre a segunda nem grava de novo.
-      await expect(deliver(s.org, s.notice, down, MAX_TASK_ATTEMPTS)).rejects.toThrow("HTTP 502");
+      await expect(deliver(s.org, s.notice, down, MAX_TASK_ATTEMPTS)).rejects.toThrow("HTTP 403");
       expect(await results(s.callId)).toHaveLength(1);
       expect(await followUpsOf(s.org)).toHaveLength(1);
     });
@@ -1108,7 +1108,7 @@ describe("review_call: o modo whatsapp (fatia 2)", () => {
 
     it("o número na lista entre uma tentativa que falhou e a seguinte também não recebe", async () => {
       const s = await queuedScene("wa deliver dnc retry");
-      await expect(deliver(s.org, s.notice, down, 1)).rejects.toThrow("HTTP 502");
+      await expect(deliver(s.org, s.notice, down, 1)).rejects.toThrow("HTTP 403");
       await withSystem(app, (q) => q.exec("insert into do_not_call (organization_id, e164) values ($1, $2)", [s.org, CALLER]));
       const net = fakeFetch();
       await deliverNotification.run({ ...task(s.org, "deliver_notification", { notificationId: s.notice }), attempts: 2 }, depsFor(app, { fetch: net.fetch, lookup: fakeLookup() }));
@@ -1142,7 +1142,7 @@ describe("review_call: o modo whatsapp (fatia 2)", () => {
 
     it("a tentativa que falha e depois sai grava só whatsapp_sent, sem pendência", async () => {
       const s = await queuedScene("wa deliver retry");
-      await expect(deliver(s.org, s.notice, down, 1)).rejects.toThrow("HTTP 502");
+      await expect(deliver(s.org, s.notice, down, 1)).rejects.toThrow("HTTP 403");
       await deliver(s.org, s.notice, () => new Response("ok"), 2);
       expect(await results(s.callId)).toEqual([{ action: "whatsapp_sent" }]);
       expect(await followUpsOf(s.org)).toEqual([]);
@@ -1153,7 +1153,7 @@ describe("review_call: o modo whatsapp (fatia 2)", () => {
       const team = await withSystem(app, (q) =>
         q.one<{ id: string }>("insert into notifications (organization_id, call_id, channel, target, body) values ($1, $2, 'whatsapp', '+5531977776666', 'Aviso') returning id", [s.org, s.callId]),
       );
-      await expect(deliver(s.org, team?.id ?? "", down, MAX_TASK_ATTEMPTS)).rejects.toThrow("HTTP 502");
+      await expect(deliver(s.org, team?.id ?? "", down, MAX_TASK_ATTEMPTS)).rejects.toThrow("HTTP 403");
       expect(await results(s.callId)).toEqual([]);
       expect(await followUpsOf(s.org)).toEqual([]);
     });

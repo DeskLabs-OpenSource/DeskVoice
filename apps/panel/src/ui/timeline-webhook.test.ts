@@ -79,4 +79,13 @@ describe("linha do tempo: a integração recusada por estar fora da lista do age
       expect(visible(locale, [refusal(undefined, "5")])).not.toContain(dict.events.tool_not_allowed_for_agent);
     }
   });
+
+  it("o motivo da falha da agenda aparece traduzido, nos três idiomas: credencial não se confunde com rede", () => {
+    for (const [locale, dict] of [["pt-BR", ptBR], ["en", en], ["es", es]] as const) {
+      const frases = Object.entries(dict.events.tool_failures);
+      expect(frases.map(([reason]) => reason).sort()).toEqual(["network", "rate_limited", "server_error", "timeout", "unauthorized"]);
+      for (const [reason, frase] of frases) expect(visible(locale, [refusal(reason, "6")])).toContain(frase);
+      expect(visible(locale, [refusal("motivo_novo", "7")])).not.toContain(dict.events.tool_operator_detail);
+    }
+  });
 });

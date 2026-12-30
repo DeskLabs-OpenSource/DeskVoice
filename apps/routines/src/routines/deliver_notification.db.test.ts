@@ -47,7 +47,7 @@ describe("deliver_notification", () => {
     const net = fakeFetch();
     await run(org, id, net);
     expect(net.requests).toEqual([
-      { url: "https://alerts.example.com/in", method: "POST", headers: { authorization: "Bearer hook-token", "content-type": "application/json" }, body: { notificationId: id, callId: null, body: "Cliente pediu retorno." } },
+      { url: "https://alerts.example.com/in", method: "POST", headers: { authorization: "Bearer hook-token", "content-type": "application/json", "idempotency-key": id }, body: { notificationId: id, callId: null, body: "Cliente pediu retorno." } },
     ]);
     expect(await rowOf(id)).toEqual({ status: "sent", error: null });
   });
@@ -57,8 +57,8 @@ describe("deliver_notification", () => {
     await putWhatsAppConnector(app, org);
     const id = await createNotification(app, org, "whatsapp", "+5531988887777");
 
-    await expect(run(org, id, fakeFetch(() => new Response("down", { status: 502 })))).rejects.toThrow("WhatsApp connector (webhook) answered HTTP 502");
-    expect(await rowOf(id)).toEqual({ status: "failed", error: "WhatsApp connector (webhook) answered HTTP 502" });
+    await expect(run(org, id, fakeFetch(() => new Response("no", { status: 403 })))).rejects.toThrow("WhatsApp connector (webhook) answered HTTP 403");
+    expect(await rowOf(id)).toEqual({ status: "failed", error: "WhatsApp connector (webhook) answered HTTP 403" });
 
     await run(org, id, fakeFetch());
     expect(await rowOf(id)).toEqual({ status: "sent", error: null });
