@@ -155,6 +155,8 @@ describe("send_whatsapp quando o serviço não confirma", () => {
     await runTool(tool, { text: "Oi" }, ctx);
     await withSystem(app, (q) => q.exec("update calls set status = 'completed', ended_at = $2 where id = $1", [ctx.callId, t0]));
     await withOrg(app, ctx.organizationId, (q) => eraseCaller(q, { dir: "/nonexistent", phoneE164: CALLER, now: t0 }));
+    // O resumo do número e do texto também sai da fila.
+    expect((await checksOf(ctx.organizationId)).map((check) => check.payload)).toEqual([{}]);
     await runPendingChecks(ctx.organizationId);
     expect(await followUpsOf(ctx.organizationId)).toEqual([]);
   });

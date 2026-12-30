@@ -125,6 +125,19 @@ describe("runMigrations", () => {
     ]);
   });
 
+  it("o envio sem confirmação entra depois da escrita na agenda e não recusa as pendências dela", async () => {
+    const UNCONFIRMED = "20261229T194213_envio_sem_confirmacao.sql";
+    for (const name of await readdir(REAL_MIGRATIONS)) if (name !== UNCONFIRMED) await copyFile(path.join(REAL_MIGRATIONS, name), path.join(dir, name));
+    await runMigrations(db, dir);
+    const org = (await db.pool.query<{ id: string }>("insert into organizations (name) values ('A') returning id")).rows[0]?.id;
+    const followUp = (source: string) => db.pool.query("insert into follow_ups (organization_id, title, due_at, created_at, source) values ($1, 'Conferir', now(), now(), $2)", [org, source]);
+    await followUp("settle_agenda_write");
+    await copyFile(path.join(REAL_MIGRATIONS, UNCONFIRMED), path.join(dir, UNCONFIRMED));
+    expect(await runMigrations(db, dir)).toEqual([UNCONFIRMED]);
+    for (const source of ["review_call", "unconfirmed_send", "settle_agenda_write"]) await followUp(source);
+    await expect(followUp("outra")).rejects.toThrow(/follow_ups_source_check/);
+  });
+
   it("as chamadas que já existem herdam o canal do evento, a simulada vira simulada, o resto fica como linha, e a coluna perde o padrão", async () => {
     const CHANNEL = "20261114T014000_canal_da_chamada.sql";
     for (const name of await readdir(REAL_MIGRATIONS)) if (name < CHANNEL) await copyFile(path.join(REAL_MIGRATIONS, name), path.join(dir, name));

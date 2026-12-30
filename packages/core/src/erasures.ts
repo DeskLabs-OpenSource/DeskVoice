@@ -224,6 +224,8 @@ export async function eraseCaller(q: OrgQuery, options: { dir: string; phoneE164
   ]);
   // A tarefa de lembrete de antes da atualização leva o título e os detalhes da pendência no payload.
   await q.exec(`update tasks set payload = payload || jsonb_build_object('title', $2::text, 'details', '') where call_id = any($1::uuid[]) and payload ? 'title'`, [ids, ERASED_TEXT]);
+  // A conferência do envio guarda o resumo (sha256) do número e do texto.
+  await q.exec("update tasks set payload = payload - 'fingerprint' where call_id = any($1::uuid[]) and kind = 'settle_send'", [ids]);
   // A nota é o que a pessoa disse: sai inteira, e não trocada por marcador (como no prazo da memória).
   const notes = await q.exec(`delete from caller_notes where ${NOTES_WHERE}`, [phoneE164, ids]);
   const approvals = await q.exec(`update approvals set question = $2, context = ${ERASED}, action_hash = null where call_id = any($1::uuid[])`, [ids, ERASED_TEXT]);

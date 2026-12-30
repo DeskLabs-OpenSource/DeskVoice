@@ -77,6 +77,8 @@ describe("o status que o CRM grava no 201", () => {
     ["sem status", { id: "m-1" }],
     ["failed sem a marca de recusa definitiva", { status: "failed", metadata: null }],
     ["failed que o próprio CRM diz ser incerto", { status: "failed", error_code: "envio_incerto", resultado_incerto: true, metadata: { falha_de_envio: { natureza: "permanente" } } }],
+    ["queued com um código de bloqueio", { status: "queued", error_code: "channel_disabled" }],
+    ["failed com código de bloqueio que o CRM diz ser incerto", { status: "failed", error_code: "channel_disabled", resultado_incerto: true }],
     ["failed com a marca fora da forma", { status: "failed", metadata: { falha_de_envio: "x" } }],
   ])("%s não é envio, e não se repete", async (_label, data) => {
     crm.state.data = data;
@@ -87,6 +89,11 @@ describe("o status que o CRM grava no 201", () => {
   it("failed que o CRM marca como recusa definitiva é falha certa", async () => {
     crm.state.data = { status: "failed", error_code: "waha_422", metadata: { falha_de_envio: { natureza: "permanente" } } };
     expect(await outcomeOf(sendWhatsApp(CRM, message, net))).toBe('refused: WhatsApp connector (deskcomm) accepted the message with status "failed" (waha_422)');
+  });
+
+  it.each(["channel_archived", "channel_disabled", "missing_phone_number", "pre_go_live", "pre_go_live_indisponivel"])("failed com %s é falha certa: o CRM barrou antes de falar com o canal", async (code) => {
+    crm.state.data = { status: "failed", error_code: code, metadata: {} };
+    expect(await outcomeOf(sendWhatsApp(CRM, message, net))).toBe(`refused: WhatsApp connector (deskcomm) accepted the message with status "failed" (${code})`);
   });
 });
 
