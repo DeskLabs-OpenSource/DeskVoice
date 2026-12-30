@@ -289,6 +289,9 @@ env_unset "$ENV_FILE" DESKVOICE_IMAGE_PREFIX
 ensure_agent_token || true
 
 step "Aplicando as mudanças no banco"
+# As rotinas param primeiro e com prazo largo: a tarefa em curso termina, e painel e voz seguem no ar
+# enquanto isso. O prazo vai no comando porque o contêiner da versão anterior nasceu com o padrão de 10 s.
+dc stop -t 270 routines >/dev/null 2>&1 || true
 # shellcheck disable=SC2086
 dc stop $APP_SERVICES >/dev/null 2>&1 || true
 dc run --rm migrate || roll_back "As migrations da versão $target falharam."
