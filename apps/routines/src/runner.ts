@@ -91,7 +91,10 @@ export async function startRunner(options: RunnerOptions): Promise<Runner> {
         const recovered = await requeueStaleTasks(db, clock.now());
         if (recovered.queued > 0) log("info", "stale running tasks returned to the queue", { count: recovered.queued });
         if (recovered.failed > 0) log("error", "stale running tasks given up after the last attempt", { count: recovered.failed });
-        for (let task = await claimTask(db, clock.now()); task !== null && !closed; task = await claimTask(db, clock.now())) {
+        // `closed` vem antes de reivindicar: a tarefa pega na parada ficaria presa, com uma tentativa a menos.
+        while (!closed) {
+          const task = await claimTask(db, clock.now());
+          if (task === null) break;
           await execute(task);
         }
         // Tarefa agendada e tarefa reagendada depois de falha não avisam quando a hora chega:

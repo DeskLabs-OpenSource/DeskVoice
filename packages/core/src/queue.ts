@@ -112,12 +112,13 @@ export const TASK_INTERRUPTED = "the process stopped while running this task";
 /**
  * Devolve à fila a tarefa que ficou `running` porque o processo dela morreu, e diz quantas. A que já gastou
  * as tentativas fica `failed`: pode ser ela que derruba o processo. Quem a pega de novo sabe, por
- * `interrupted`, que a vez anterior pode ter agido fora do banco.
+ * `interrupted`, que a vez anterior pode ter agido fora do banco. Sem `claimed_at`, quem a largou foi a
+ * versão anterior, que na parada reivindicava tarefa sem rodar: essa volta sem a marca, como sempre voltou.
  */
 export async function requeueStaleTasks(db: Db, now: Date): Promise<{ queued: number; failed: number }> {
   const rows = await withSystem(db, (q) =>
     q.many<{ status: "queued" | "failed" }>(
-      `update tasks set last_error = $2,
+      `update tasks set last_error = case when claimed_at is null and attempts < $3 then last_error else $2 end,
               status = case when attempts >= $3 then 'failed' else 'queued' end,
               run_at = case when attempts >= $3 then run_at else $1::timestamptz end
         where status = 'running' and ${STALE_AT} <= $1::timestamptz
