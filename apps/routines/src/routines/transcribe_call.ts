@@ -81,6 +81,8 @@ const routine: Routine = {
   kind: "transcribe_call",
   async run(task, deps) {
     try {
+      // O `catch` abaixo não roda quando o processo cai. Se a vez anterior o derrubou, a última não arrisca.
+      if (task.interrupted && task.attempts >= MAX_TASK_ATTEMPTS) throw new Error("the previous attempt stopped the process; the call goes on without a transcript");
       await transcribe(task, deps);
     } catch (cause) {
       // Com as tentativas esgotadas, o resumo que esta rotina enfileiraria no fim não sai, e com ele

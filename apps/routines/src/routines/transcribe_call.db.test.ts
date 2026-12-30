@@ -346,4 +346,15 @@ describe("a transcrição automática do fim da chamada", () => {
     expect(await resumos(org, callId)).toBe(1);
     expect(await falas(callId)).toHaveLength(0);
   });
+
+  it("a última tentativa depois de uma queda não arrisca de novo: o resumo sai sem texto, e o provedor não é chamado", async () => {
+    const { org, callId } = await comAgente("Interrompida");
+    await ligar(org);
+    const deps = depsFor(app, { recordingsDir: await gravar(org, callId) });
+    PROVEDOR.transcribe.mockClear();
+    const last = { ...task(org, "transcribe_call", {}, callId), attempts: MAX_TASK_ATTEMPTS, interrupted: true as const };
+    await expect(transcribeCall.run(last, deps)).rejects.toThrow(/stopped the process/);
+    expect(await resumos(org, callId)).toBe(1);
+    expect(PROVEDOR.transcribe).not.toHaveBeenCalled();
+  });
 });
