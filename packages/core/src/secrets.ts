@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 
 const VERSION = "v1";
 const KEY_BYTES = 32;
@@ -30,6 +30,20 @@ export function decryptSecret(enc: string, key: Buffer): string {
   const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_BYTES });
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(Buffer.from(dataPart, "base64")), decipher.final()]).toString("utf8");
+}
+
+/**
+ * O id desta instalação para outro produto da DeskLabs, tirado da chave da instalação: é o mesmo depois de
+ * reiniciar, atualizar e restaurar um backup com a configuração, e não pede tabela nem passo de quem
+ * opera. O HMAC não deixa voltar do id à chave. Duas cópias da mesma instalação têm o mesmo id.
+ * A forma é UUIDv8 (RFC 9562), a versão reservada a valores calculados por quem os emite.
+ */
+export function installationIdOf(key: Buffer): string {
+  assertKey(key);
+  const bytes = createHmac("sha256", key).update("deskvoice:installation-id").digest().subarray(0, 16);
+  bytes.writeUInt8((bytes.readUInt8(6) & 0x0f) | 0x80, 6);
+  bytes.writeUInt8((bytes.readUInt8(8) & 0x3f) | 0x80, 8);
+  return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 function assertKey(key: Buffer): void {

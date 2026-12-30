@@ -12,7 +12,7 @@ describe("agenda_marcar_pedido", () => {
     const result = await createAgendaMarcarPedido({ agenda: crm }).run(PEDIDO, contextoDaAgenda());
 
     expect(result).toMatchObject({ ok: true, data: { startsAt: "2026-11-18T14:00:00-03:00" } });
-    expect(crm.pedidos.pedidosDiretos).toEqual([{ serviceType: "Consulta", day: "2026-11-18", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" }]);
+    expect(crm.pedidos.pedidosDiretos).toEqual([{ serviceType: "Consulta", day: "2026-11-18", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: "agent-1" }]);
     expect(crm.compromissos.size).toBe(1);
   });
 
@@ -42,7 +42,7 @@ describe("agenda_marcar_pedido", () => {
     const result = await createAgendaMarcarPedido({ agenda: crm }).run(PEDIDO, contextoDaAgenda("pt-BR", undefined, false));
 
     expect(result.ok).toBe(true);
-    expect(crm.pedidos.pedidosDiretos).toEqual([{ serviceType: "Consulta", day: "2026-11-18", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" }]);
+    expect(crm.pedidos.pedidosDiretos).toEqual([{ serviceType: "Consulta", day: "2026-11-18", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: "agent-1" }]);
   });
 
   it("o compromisso marcado fica no número da ligação: a agenda_compromissos o acha para remarcar", async () => {

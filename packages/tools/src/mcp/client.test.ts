@@ -38,6 +38,23 @@ describe.each(TRANSPORTS)("cliente MCP, resposta %s", (transport) => {
     expect(fake.requests[2]?.headers.authorization).toBe("Bearer s3cret");
   });
 
+  it("meta vai em params._meta, e o _meta e o X-Request-Id da resposta voltam a quem chamou", async () => {
+    const fake = mcp({ headers: { "x-request-id": "req-1" }, call: () => ({ content: [{ type: "text", text: "ok" }], _meta: { "exemplo/recibo": { a: 1 } } }) });
+    const result = await callTool(server, "consultar_pedido", {}, net(fake), {}, { "exemplo/contexto": { b: 2 } });
+    expect(fake.requests[2]?.rpc.params).toEqual({ name: "consultar_pedido", arguments: {}, _meta: { "exemplo/contexto": { b: 2 } } });
+    expect(result).toEqual({ isError: false, text: "ok", dropped: 0, meta: { "exemplo/recibo": { a: 1 } }, requestId: "req-1" });
+  });
+
+  it("_meta fora da forma e X-Request-Id com caractere estranho são ignorados: a resposta continua valendo", async () => {
+    const fake = mcp({ headers: { "x-request-id": "req 1;<b>" }, call: () => ({ content: [{ type: "text", text: "ok" }], _meta: "solto" }) });
+    expect(await callTool(server, "consultar_pedido", {}, net(fake))).toEqual({ isError: false, text: "ok", dropped: 0 });
+  });
+
+  it("o HTTP de erro também leva o X-Request-Id", async () => {
+    const fake = mcp({ override: (rpc) => (rpc.method === "tools/call" ? new Response("boom", { status: 502, headers: { "x-request-id": "req-2" } }) : undefined) });
+    await expect(callTool(server, "consultar_pedido", {}, net(fake))).rejects.toMatchObject({ status: 502, requestId: "req-2" });
+  });
+
   it("servidor sem sessão: nenhum Mcp-Session-Id é inventado", async () => {
     const fake = mcp({ sessionId: null });
     await callTool(server, "consultar_pedido", {}, net(fake));

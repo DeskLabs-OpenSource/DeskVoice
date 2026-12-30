@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { type Clock, toE164 } from "@deskvoice/core";
+import { type AgendaWriteOutcome, type AgendaWriteTool, type Clock, toE164 } from "@deskvoice/core";
 import { z } from "zod";
-import { callTool, McpHttpError, type McpEndpoint, type McpNet } from "../mcp/client";
-import { safeFetch } from "../net/safe-fetch";
+import { callTool, McpHttpError, McpResponseTooLargeError, type McpEndpoint, type McpNet } from "../mcp/client";
+import { safeFetch, SafeFetchTimeoutError } from "../net/safe-fetch";
 import {
   AgendaError,
   type AgendaAppointment,
   type AgendaClient,
+  type AgendaFailure,
   type AgendaFreeSlots,
   type AgendaRefusal,
+  type AgendaSlot,
   type BookRequest,
   type FreeSlotsRequest,
   type RescheduleRequest,
@@ -16,7 +18,9 @@ import {
   type UpcomingRequest,
   type BookAtRequest,
   type BookAtResult,
+  type AgendaWriteTrace,
 } from "./agenda";
+import { callContextMeta, errorCodeInMeta, GET_RECEIPT_TOOL, parseReceipt, provenOutcome, receiptInMeta, receiptLookupShape, refusedInMeta } from "./desklabs-protocol";
 
 /**
  * O cliente da agenda do DeskcommCRM, pelo MCP do CRM (decisão
@@ -36,11 +40,16 @@ import {
  * leitura do código.
  */
 
-/** Onde fica o CRM e com que token. O token é `dsk_…`, com `mcp:read` e `mcp:write`. */
+/**
+ * Onde fica o CRM e com que token. O token é `dsk_…`, com `mcp:read` e `mcp:write` e o papel `ai_operator`,
+ * o menor que marca e remarca: com `agent`, só as leituras passam.
+ */
 export interface DeskcommAgendaConfig {
   /** O endereço do CRM, sem caminho: `https://crm.exemplo.com`. */
   baseUrl: string;
   token: string;
+  /** Que instalação do DeskVoice está pedindo (`installationIdOf`). Vai no contexto do protocolo. */
+  installationId: string;
   /** O canal por onde o CRM cria a conversa de um contato novo. Ausente: a regra do CRM escolhe. */
   channelSessionId?: string;
   /**
@@ -50,10 +59,20 @@ export interface DeskcommAgendaConfig {
   timeoutSeconds?: number;
 }
 
+/**
+ * Onde a escrita fica gravada fora deste processo, para outro perguntar por ela se este morrer
+ * (`agenda_writes`). `open` vem antes do envio, e se falhar nada sai.
+ */
+export interface AgendaWriteJournal {
+  open(write: { idempotencyKey: string; callId: string; agentId: string; tool: AgendaWriteTool; crmOrigin: string; args: Record<string, unknown> }): Promise<void>;
+  settled(idempotencyKey: string, outcome: AgendaWriteOutcome): Promise<void>;
+}
+
 export interface DeskcommAgendaDeps {
   clock: Clock;
+  journal: AgendaWriteJournal;
   net?: McpNet;
-  /** A chave de idempotência de cada marcação. Em teste, fixa. */
+  /** A chave de idempotência de cada escrita nova. O CRM só aceita UUID. Em teste, fixa. */
   newIdempotencyKey?: () => string;
 }
 
@@ -65,13 +84,40 @@ export interface DeskcommAgendaDeps {
  */
 export const DESKCOMM_AGENDA_OPERATION_TIMEOUT_SECONDS = 10;
 
+/**
+ * O prazo da consulta do recibo, quando a resposta de uma escrita se perde. A consulta é uma sessão MCP só
+ * (três pedidos) e uma leitura por chave. Dos 10 s da operação, uma marcação usa de três a seis sessões, o
+ * que dá de 1,7 a 3,3 s para cada: 2 s é a parte de uma sessão. Como o prazo da operação, é proposta a
+ * confirmar com a latência medida do `/api/mcp`.
+ *
+ * É também o que a escrita deixa guardado, no máximo a metade do que resta, mas só com um CRM que já
+ * mostrou falar o protocolo (`speaksProtocol`): com os outros, cortar a escrita antes só criaria incerteza.
+ */
+const RECEIPT_LOOKUP_MS = 2000;
+
+/**
+ * Os CRMs que já responderam no protocolo desde que o processo subiu. O cliente nasce a cada ligação, e por
+ * isso a lembrança é do processo. Só decide quanto a escrita espera, nunca o desfecho dela.
+ * ponytail: não esquece o CRM que voltou de versão; lá a escrita espera menos até o processo reiniciar.
+ */
+const speaksProtocol = new Set<string>();
+
 /** Quantos dias o CRM olha, no máximo, numa consulta (`MAXIMO_DE_DIAS` do CRM). */
 const MAX_DAYS_AHEAD = 62;
 /** Quantos horários o CRM devolve, no máximo, numa consulta (`HORARIOS_MAX` do CRM). */
 const MAX_SLOTS = 50;
 /** Quantas páginas da busca de contato são lidas antes de desistir de escolher. */
 const MAX_CONTACT_PAGES = 3;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/**
+ * O teto de cada resposta do CRM, no lugar dos 16 KB da `safeFetch`. Num serviço com salas, o CRM manda,
+ * além dos horários pedidos, uma linha por horário da grade, livre ou não, e o `limite` não a encurta: com
+ * duas salas e grade de 30 minutos, 16 KB num dia e 75 KB em sete (medido em 29/12/2026).
+ */
+const MAX_RESPONSE_BYTES = 128 * 1024;
+/** Quantas vezes uma consulta de horários vai ao CRM: a que não coube volta com menos dias, e o resto vem em pedaços. */
+const MAX_WINDOW_REQUESTS = 6;
 
 // As formas que o CRM devolve. `looseObject`: campo novo do lado de lá não quebra o cliente; campo
 // que falta, sim.
@@ -107,7 +153,7 @@ const bookedShape = z.looseObject({
 const rescheduledShape = z.looseObject({
   remarcado: z.literal(true),
   // Remarcar para o mesmo horário devolve só `{ id, inalterado: true }`.
-  compromisso: z.union([appointmentShape, z.looseObject({ id: z.uuid(), inalterado: z.literal(true) })]),
+  compromisso: z.union([appointmentShape.extend({ status: z.string().optional() }), z.looseObject({ id: z.uuid(), inalterado: z.literal(true) })]),
 });
 
 /** As situações em que o compromisso ainda vai acontecer. `cancelled`, `completed` e `no_show` ficam de fora. */
@@ -128,6 +174,7 @@ const upcomingShape = z.looseObject({
       fim: z.iso.datetime({ offset: true }),
       fuso: z.string().min(1),
       situacao: z.string(),
+      tipo: z.looseObject({ slug: z.string() }).nullish().catch(undefined),
     }),
   ),
   proximo: z.string().nullable().optional(),
@@ -143,7 +190,10 @@ const notFreeShape = z.looseObject({
   agenda_externa_nunca_lida: z.boolean(),
 });
 
-/** A marcação de `crm_find_and_book_appointment` traz o aviso de agenda externa nunca lida. */
+/**
+ * A marcação de `crm_find_and_book_appointment` diz se a agenda externa nunca foi lida quando marcou. Sem o
+ * campo, o CRM não sabe (a repetição de uma marcação gravada por uma versão anterior dele): não é `false`.
+ */
 const bookedAtShape = bookedShape.extend({ agenda_externa_nunca_lida: z.boolean().optional() });
 
 const openedShape = z.looseObject({ data: z.looseObject({ contact_id: z.uuid() }) });
@@ -162,8 +212,35 @@ const REFUSALS: Readonly<Record<string, AgendaRefusal>> = {
   agenda_autoridade_externa: "appointment_not_found",
 };
 
-/** Recusas em que a escrita pode ter acontecido: a mesma chave ainda corre, ou outro sistema não confirmou. */
-const UNCERTAIN = new Set(["idempotency_in_progress", "agenda_amigo_unconfirmed"]);
+/** Uma escrita, com o que a repetição dela precisa levar igual. */
+interface UncertainWrite {
+  identity: string;
+  key: string;
+  args: Record<string, unknown>;
+  meta: Record<string, unknown>;
+  /** Alguma tentativa ficou sem resposta: ela ainda pode estar a caminho do CRM. */
+  unanswered?: boolean;
+}
+
+/** Uma tentativa de escrita: a operação, o rastro e se o CRM a recusou com um erro que diz que nada foi gravado. */
+interface WriteAttempt {
+  operation: UncertainWrite;
+  trace: AgendaWriteTrace;
+  refused?: boolean;
+}
+
+/**
+ * Recusas em que a escrita pode ter acontecido: a mesma chave ainda corre, já foi usada (cada operação tem a
+ * sua, então quem a usou foi uma entrega anterior deste pedido), ou outro sistema não confirmou.
+ */
+const UNCERTAIN = new Set(["idempotency_in_progress", "idempotency_conflict", "agenda_amigo_unconfirmed"]);
+
+/** O código de erro do protocolo que tem motivo técnico para o operador. Os outros são recusa de negócio. */
+const FAILURE_BY_CODE = new Map<string, AgendaFailure>([
+  ["unauthenticated", "unauthorized"],
+  ["forbidden", "unauthorized"],
+  ["rate_limited", "rate_limited"],
+]);
 
 /** Tira acento e caixa: "Visita de Orçamento" e "visita de orcamento" são o mesmo atendimento. */
 const fold = (text: string): string =>
@@ -182,13 +259,24 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     headerName: "Authorization",
     secret: `Bearer ${config.token}`,
   };
-  const net = deps.net ?? {};
+  const net: McpNet = { ...deps.net, maxBytes: MAX_RESPONSE_BYTES };
   const newKey = deps.newIdempotencyKey ?? randomUUID;
   /**
-   * A última consulta de cada ligação foi provisória? A marcação que vem dela é dita como
-   * "a equipe confirma". Guardado pela ligação, com teto, porque o cliente é da organização.
+   * Os horários que esta agenda ofereceu com ela conferida por inteiro, por ligação, atendimento e instante.
+   * A marcação e a remarcação não dizem se a agenda externa já foi lida: só este horário, deste atendimento,
+   * consultado nesta ligação, permite dizer que está reservado. Sem isso, "a equipe confirma".
    */
-  const provisionalByCall = new Map<string, boolean>();
+  const checkedSlots = new Set<string>();
+  /** O atendimento de cada compromisso que esta agenda marcou ou listou, para conferir a remarcação dele. */
+  const serviceByAppointment = new Map<string, string>();
+  /**
+   * A última escrita de resultado incerto, por ligação e por alvo. Repetir o MESMO pedido enquanto ele
+   * está incerto é a mesma operação: leva a mesma chave e o mesmo corpo, e o CRM devolve o recibo em vez
+   * de gravar duas vezes. Gravou, ou o pedido mudou: é operação nova, com chave nova. Por isso a chave
+   * não sai de um hash dos argumentos: sexta, segunda e sexta de novo são três intenções, e a terceira
+   * receberia o recibo da primeira sem mover nada.
+   */
+  const uncertainWrites = new Map<string, UncertainWrite>();
   /** O relógio de uma operação: o instante em que ela acaba, pelo `Clock`. */
   const startOperation = (): number => deps.clock.now().getTime() + operationMs;
   /**
@@ -197,29 +285,227 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
    */
   const remainingMs = (deadline: number, name: string): number => {
     const remaining = deadline - deps.clock.now().getTime();
-    if (remaining <= 0) throw new AgendaError("unavailable", `operation deadline passed before ${name}`);
+    if (remaining <= 0) throw new AgendaError("unavailable", `operation deadline passed before ${name}`, "other", undefined, "timeout");
     return remaining;
   };
 
-  const rememberProvisional = (callId: string, provisional: boolean): void => {
-    provisionalByCall.delete(callId);
-    provisionalByCall.set(callId, provisional);
-    if (provisionalByCall.size > 500) provisionalByCall.delete(provisionalByCall.keys().next().value as string);
+  const slotKey = (callId: string, slug: string, startsAt: string): string => `${callId}|${slug}|${new Date(startsAt).getTime()}`;
+  const rememberSlots = (callId: string, slug: string, slots: readonly { startsAt: string }[], provisional: boolean): void => {
+    for (const { startsAt } of slots) {
+      const key = slotKey(callId, slug, startsAt);
+      checkedSlots.delete(key);
+      if (!provisional) checkedSlots.add(key);
+    }
+    while (checkedSlots.size > 5000) checkedSlots.delete(checkedSlots.values().next().value as string);
+  };
+  const rememberService = (appointmentId: string, slug: string): void => {
+    serviceByAppointment.set(appointmentId, slug);
+    if (serviceByAppointment.size > 500) serviceByAppointment.delete(serviceByAppointment.keys().next().value as string);
+  };
+  /** O horário novo de um compromisso foi conferido nesta ligação, para o atendimento dele? */
+  const rescheduleChecked = (request: RescheduleRequest): boolean => {
+    const slug = serviceByAppointment.get(request.appointmentId);
+    return slug !== undefined && checkedSlots.has(slotKey(request.callId, slug, request.startsAt));
   };
 
   /**
    * Chama uma ferramenta e devolve o JSON da resposta. `isError` do MCP e resposta que não é JSON são
-   * `unavailable` numa leitura e `uncertain` numa escrita: o CRM pode ter gravado antes de falhar.
+   * `unavailable` numa leitura e `uncertain` numa escrita: o CRM pode ter gravado antes de falhar. Na
+   * escrita (`writing`), o que a resposta traz de rastro entra em `trace` antes de qualquer conferência.
    */
-  async function call(deadline: number, name: string, args: Record<string, unknown>, writing = false, headers: Record<string, string> = {}): Promise<unknown> {
-    const timeoutSeconds = remainingMs(deadline, name) / 1000;
-    const result = await callTool({ ...endpoint, timeoutSeconds }, name, args, net, headers);
-    const failed = writing ? "uncertain" : "unavailable";
-    if (result.isError) throw new AgendaError(failed, `${name} answered isError`);
+  async function call(deadline: number, name: string, args: Record<string, unknown>, writing?: WriteAttempt): Promise<unknown> {
+    const server = { ...endpoint, timeoutSeconds: remainingMs(deadline, name) / 1000 };
+    const result = await (writing === undefined ? callTool(server, name, args, net) : callWriting(server, name, args, writing));
+    const failed = writing !== undefined ? "uncertain" : "unavailable";
+    if (result.isError) throw new AgendaError(failed, `${name} answered isError`, "other", undefined, FAILURE_BY_CODE.get(errorCodeInMeta(result.meta) ?? ""));
     try {
       return JSON.parse(result.text) as unknown;
     } catch {
       throw new AgendaError(failed, `${name} answered something that is not JSON`);
+    }
+  }
+
+  async function callWriting(server: McpEndpoint, name: string, args: Record<string, unknown>, attempt: WriteAttempt) {
+    const { operation, trace } = attempt;
+    try {
+      const result = await callTool(server, name, args, net, { "Idempotency-Key": operation.key }, operation.meta);
+      trace.requestId = result.requestId;
+      noteReceipt(trace, receiptInMeta(result.meta, operation.key));
+      attempt.refused = result.isError && refusedInMeta(result.meta);
+      if (attempt.refused) speaksProtocol.add(endpoint.url);
+      return result;
+    } catch (error) {
+      if (error instanceof McpHttpError) trace.requestId = error.requestId;
+      throw error;
+    }
+  }
+
+  function noteReceipt(trace: AgendaWriteTrace, found: ReturnType<typeof parseReceipt>): void {
+    if (found === undefined) return;
+    speaksProtocol.add(endpoint.url);
+    trace.receipt = found.receipt;
+    if (found.appointmentId !== undefined) trace.appointmentId = found.appointmentId;
+  }
+
+  /**
+   * O que aconteceu com uma escrita incerta, perguntado ao CRM pela chave. `null`: ninguém provou nada, e
+   * quem chama segue como se não houvesse protocolo. CRM antigo, sem a ferramenta, cai aqui.
+   *
+   * A ausência do recibo só prova que nada foi gravado se o CRM o declara E já tinha respondido a toda
+   * tentativa da escrita: a que ficou sem resposta pode ainda estar a caminho, e gravar depois da consulta.
+   * Pelo mesmo motivo, com uma tentativa sem resposta, o `not_applied` que veio na recusa de outra não
+   * basta: ele fala da que foi recusada. O que a consulta acha é da chave, e vale para todas.
+   */
+  async function settle(deadline: number, operation: UncertainWrite, trace: AgendaWriteTrace): Promise<"applied" | "not_applied" | "absent" | null> {
+    const answered = provenOutcome(trace.receipt);
+    if (answered === "applied" || (answered === "not_applied" && operation.unanswered !== true)) return answered;
+    try {
+      const lookupDeadline = Math.min(deadline, deps.clock.now().getTime() + RECEIPT_LOOKUP_MS);
+      const lookup = receiptLookupShape.safeParse(await call(lookupDeadline, GET_RECEIPT_TOOL, { idempotency_key: trace.idempotencyKey }));
+      if (!lookup.success) return null;
+      speaksProtocol.add(endpoint.url);
+      if (!lookup.data.found) return lookup.data.absence_is_proof === true && operation.unanswered !== true ? "absent" : null;
+      const found = parseReceipt(lookup.data.receipt, trace.idempotencyKey);
+      noteReceipt(trace, found);
+      return provenOutcome(found?.receipt) ?? null;
+    } catch {
+      // A consulta é o melhor esforço: quem chama já tem o erro da escrita, e é ele que vale.
+      return null;
+    }
+  }
+
+  /**
+   * O desfecho que a ligação soube, no que ficou gravado. Se a gravação falha, a operação continua em aberto
+   * lá: a rotina pergunta ao CRM e chega ao mesmo desfecho. O que o CRM respondeu não muda por causa disso.
+   */
+  const settledAs = (key: string, outcome: AgendaWriteOutcome): Promise<void> => deps.journal.settled(key, outcome).catch(() => undefined);
+
+  /**
+   * Uma escrita, com a identidade dela. `target` é o que a operação muda, dentro da ligação; `identity`
+   * é o pedido, sem depender de como o instante foi escrito.
+   *
+   * A chave vai no cabeçalho e no contexto do protocolo, nunca como argumento. Um CRM anterior à 1.128.0
+   * a aceita e a ignora na remarcação: lá a repetição não tem proteção do servidor, e por isso o cliente
+   * nunca repete por conta própria. Resultado incerto é resolvido por consulta (`settle`): `applied`
+   * monta o resultado com o compromisso do recibo, e `null` diz que o recibo não basta.
+   *
+   * Todo envio é gravado antes de sair (`journal`), a repetição também. Sem a gravação o pedido não sai.
+   */
+  async function write<T extends object>(
+    deadline: number,
+    name: AgendaWriteTool,
+    target: string,
+    identity: string,
+    request: { callId: string; agentId: string },
+    args: Record<string, unknown>,
+    read: (payload: unknown, inDoubt: () => boolean, trace: AgendaWriteTrace) => T,
+    applied: (appointmentId: string | undefined) => T | null,
+  ): Promise<T & { trace: AgendaWriteTrace }> {
+    const slot = `${name}|${target}`;
+    const pending = uncertainWrites.get(slot);
+    const repeated = pending?.identity === identity;
+    let operation: UncertainWrite;
+    if (repeated) operation = pending;
+    else {
+      const key = newKey();
+      operation = { identity, key, args, meta: callContextMeta({ idempotencyKey: key, callId: request.callId, agentId: request.agentId, installationId: config.installationId }) };
+    }
+    const trace: AgendaWriteTrace = { idempotencyKey: operation.key };
+    const attempt: WriteAttempt = { operation, trace };
+    /**
+     * Uma recusa desta tentativa deixa em aberto se a operação gravou? Sim, se uma anterior ficou sem
+     * resposta (o CRM a recusou antes de ver a outra gravar), ou se há uma anterior, ou um recibo, e o
+     * recibo não prova que esta chave nada gravou.
+     */
+    const inDoubt = (): boolean => operation.unanswered === true || ((repeated || trace.receipt !== undefined) && provenOutcome(trace.receipt) !== "not_applied");
+    const reserved = speaksProtocol.has(endpoint.url) ? Math.min(RECEIPT_LOOKUP_MS, (deadline - deps.clock.now().getTime()) / 2) : 0;
+    try {
+      try {
+        await deps.journal.open({ idempotencyKey: operation.key, callId: request.callId, agentId: request.agentId, tool: name, crmOrigin: base.origin, args: operation.args });
+      } catch (error) {
+        throw new AgendaError("unavailable", `the write was not recorded, so it was not sent: ${error instanceof Error ? error.name : "unknown"}`);
+      }
+      const result = await guard(true, async () => read(await call(deadline - reserved, name, operation.args, attempt), inDoubt, trace));
+      uncertainWrites.delete(slot);
+      // A marcação que achou o horário ocupado responde sem erro, e nada gravou.
+      await settledAs(operation.key, "booked" in result && result.booked === false ? "not_applied" : "applied");
+      return { ...result, trace };
+    } catch (error) {
+      if (!(error instanceof AgendaError)) throw error;
+      const doubtful = error.kind === "refused" && inDoubt();
+      // `unavailable` diz que esta tentativa não gravou. A anterior, incerta, continua incerta.
+      const stillUncertain = error.kind === "unavailable" && repeated;
+      if (error.kind !== "uncertain" && !doubtful && !stillUncertain) {
+        await settledAs(operation.key, "not_applied");
+        throw new AgendaError(error.kind, error.message, error.refusal, trace, error.failure);
+      }
+      if (attempt.refused === true && operation.unanswered !== true) {
+        uncertainWrites.delete(slot);
+        await settledAs(operation.key, "not_applied");
+        throw new AgendaError("refused", `${name} was refused before it was applied`, "other", trace, error.failure);
+      }
+      if (trace.requestId === undefined && trace.receipt === undefined) operation.unanswered = true;
+      const settled = await settle(deadline, operation, trace);
+      const result = settled === "applied" ? applied(trace.appointmentId) : null;
+      if (result !== null) {
+        uncertainWrites.delete(slot);
+        await settledAs(operation.key, "applied");
+        return { ...result, trace: { ...trace, settledBy: "receipt" } };
+      }
+      if (settled === "not_applied") {
+        uncertainWrites.delete(slot);
+        await settledAs(operation.key, "not_applied");
+        throw new AgendaError("refused", `${name} was not applied, says the receipt`, "other", { ...trace, settledBy: "receipt" }, error.failure);
+      }
+      // Sem recibo, a repetição é a mesma operação e leva a mesma chave.
+      uncertainWrites.delete(slot);
+      uncertainWrites.set(slot, operation);
+      if (uncertainWrites.size > 500) uncertainWrites.delete(uncertainWrites.keys().next().value as string);
+      if (settled === "absent") {
+        await settledAs(operation.key, "not_applied");
+        throw new AgendaError("refused", `${name} left no receipt, and the CRM says that proves it did not happen`, "other", { ...trace, settledBy: "absence" }, error.failure);
+      }
+      throw new AgendaError("uncertain", error.message, error.refusal, trace, error.failure);
+    }
+  }
+
+  /**
+   * As leituras que vêm antes de uma marcação. A falha delas diz que esta tentativa não gravou; se a mesma
+   * marcação já está incerta nesta ligação, ela continua incerta. Sem as leituras não há contato nem tipo
+   * para comparar, e a operação é reconhecida pela ferramenta, pela ligação e pelo horário (`when`).
+   */
+  async function beforeBooking(deadline: number, name: string, when: string, request: { serviceType: string; callerE164: string; callId: string }) {
+    try {
+      return await guard(false, async () => ({ service: await serviceOf(deadline, request.serviceType), contactId: await contactOf(deadline, request.callerE164) }));
+    } catch (error) {
+      const pending = [...uncertainWrites].find(([slot, operation]) => slot.startsWith(`${name}|${request.callId}|`) && operation.identity.endsWith(`|${when}`))?.[1];
+      if (!(error instanceof AgendaError) || pending === undefined) throw error;
+      throw new AgendaError("uncertain", error.message, error.refusal, { idempotencyKey: pending.key }, error.failure);
+    }
+  }
+
+  /**
+   * O compromisso já está no horário pedido? Só uma leitura, com o que sobrou do prazo: serve em qualquer
+   * versão do CRM e não repete efeito. Achou: a remarcação aconteceu. Não achou, ou a leitura falhou: não
+   * prova nada (a escrita pode ainda estar correndo), e o resultado segue incerto.
+   */
+  async function rescheduledTo(deadline: number, appointmentId: string, startsAt: string): Promise<AgendaAppointment | null> {
+    const at = new Date(startsAt).getTime();
+    try {
+      const payload = await call(deadline, "crm_list_appointments", {
+        de: new Date(at).toISOString(),
+        ate: new Date(at + 60_000).toISOString(),
+        limite: MAX_SLOTS,
+      });
+      const parsed = upcomingShape.safeParse(payload);
+      if (!parsed.success) return null;
+      const found = parsed.data.compromissos.find(
+        (appointment) => appointment.id === appointmentId && new Date(appointment.inicio).getTime() === at && STILL_ON.has(appointment.situacao),
+      );
+      return found === undefined ? null : { id: found.id, startsAt: found.inicio, awaitingConfirmation: found.situacao === "pending" };
+    } catch {
+      // A conferência é o melhor esforço: quem chama já tem o erro da escrita, e é ele que vale.
+      return null;
     }
   }
 
@@ -286,7 +572,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
       },
       { ...net, timeoutMs, redirect: "error" },
     );
-    if (!response.ok) throw new AgendaError("unavailable", `open-with-contact answered HTTP ${response.status}`);
+    if (!response.ok) throw new AgendaError("unavailable", `open-with-contact answered HTTP ${response.status}`, "other", undefined, failureOfStatus(response.status));
     let payload: unknown;
     try {
       payload = JSON.parse(response.body) as unknown;
@@ -305,105 +591,169 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         const { slug } = await serviceOf(deadline, request.serviceType);
         const from = new Date(request.from).getTime();
         const to = new Date(request.to).getTime();
-        // O CRM conta os dias a partir de agora, no fuso da agenda. O cliente nunca monta `dia` a
-        // partir de um instante em UTC: pede os dias que cobrem a janela e filtra pelo instante.
-        const days = Math.min(MAX_DAYS_AHEAD, Math.max(1, Math.ceil((to - deps.clock.now().getTime()) / DAY_MS)));
-        const payload = await call(deadline, "crm_find_free_slots", {
-          event_type_slug: slug,
-          dias_a_frente: days,
-          limite: MAX_SLOTS,
-        });
-        const parsed = freeSlotsShape.safeParse(payload);
-        if (!parsed.success) throw refusalOf("crm_find_free_slots", payload, false);
-        const agenda = parsed.data;
-        if (!agenda.publicou_horarios) throw new AgendaError("refused", "schedule not published", "not_published");
-
-        const slots = agenda.horarios
-          .filter((slot) => {
+        const now = deps.clock.now().getTime();
+        const found = new Map<number, AgendaSlot>();
+        let timezone: string | undefined;
+        let provisional = false;
+        let hasMore = false;
+        let start = Math.max(from, now);
+        let maxDays = MAX_DAYS_AHEAD;
+        for (let requests = 1; ; requests += 1) {
+          const { period, until } = periodOf(now, start, to, maxDays);
+          let agenda: z.infer<typeof freeSlotsShape>;
+          try {
+            const payload = await call(deadline, "crm_find_free_slots", { event_type_slug: slug, ...period, limite: MAX_SLOTS - found.size });
+            const parsed = freeSlotsShape.safeParse(payload);
+            if (!parsed.success) throw refusalOf("crm_find_free_slots", payload, false);
+            agenda = parsed.data;
+          } catch (error) {
+            const tooLarge = error instanceof McpResponseTooLargeError;
+            if (tooLarge && period.dias_a_frente > 1 && requests < MAX_WINDOW_REQUESTS) {
+              maxDays = Math.ceil(period.dias_a_frente / 3);
+              continue;
+            }
+            // O que já veio vale, e a lista diz que não está completa.
+            if (timezone === undefined) throw error;
+            hasMore = true;
+            break;
+          }
+          if (!agenda.publicou_horarios) throw new AgendaError("refused", "schedule not published", "not_published");
+          timezone = agenda.fuso_da_regra;
+          provisional ||= agenda.fuso_suposto || agenda.agenda_externa_nunca_lida;
+          hasMore ||= agenda.ha_mais;
+          for (const slot of agenda.horarios) {
             const at = new Date(slot.inicio).getTime();
-            return at >= from && at < to;
-          })
-          .map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim }));
-        const provisional = agenda.fuso_suposto || agenda.agenda_externa_nunca_lida;
-        rememberProvisional(request.callId, provisional);
-        return { timezone: agenda.fuso_da_regra, slots, hasMore: agenda.ha_mais, provisional };
+            if (at >= from && at < to) found.set(at, { startsAt: slot.inicio, endsAt: slot.fim });
+          }
+          if (until >= to) break;
+          if (found.size >= MAX_SLOTS || requests >= MAX_WINDOW_REQUESTS) {
+            hasMore = true;
+            break;
+          }
+          // Uma hora de sobra: o "agora" do CRM pode estar um pouco atrás do nosso.
+          start = until - HOUR_MS;
+        }
+        const slots = [...found.values()];
+        rememberSlots(request.callId, slug, slots, provisional);
+        return { timezone, slots, hasMore, provisional };
       });
     },
 
     async book(request: BookRequest): Promise<AgendaAppointment> {
       // Um relógio só para a marcação inteira: cada pedido herda o que sobra dele.
       const deadline = startOperation();
-      const service = await guard(false, () => serviceOf(deadline, request.serviceType));
-      const contactId = await guard(false, () => contactOf(deadline, request.callerE164));
+      const when = String(new Date(request.startsAt).getTime());
+      const { service, contactId } = await beforeBooking(deadline, "crm_book_appointment", when, request);
       // Daqui em diante o pedido de escrita sai: falha que não é recusa é resultado incerto.
-      return guard(true, async () => {
-        const payload = await call(
-          deadline,
-          "crm_book_appointment",
-          { event_type_slug: service.slug, starts_at: request.startsAt, contact_id: contactId },
-          true,
-          { "Idempotency-Key": newKey() },
-        );
-        const parsed = bookedShape.safeParse(payload);
-        if (!parsed.success) throw refusalOf("crm_book_appointment", payload, true);
-        const provisional = provisionalByCall.get(request.callId) === true;
-        return {
-          id: parsed.data.compromisso.id,
-          startsAt: parsed.data.compromisso.starts_at,
-          awaitingConfirmation: parsed.data.aguarda_confirmacao || provisional,
-        };
-      });
+      return write(
+        deadline,
+        "crm_book_appointment",
+        `${request.callId}|${contactId}`,
+        `${service.slug}|${when}`,
+        request,
+        { event_type_slug: service.slug, starts_at: request.startsAt, contact_id: contactId },
+        (payload, _inDoubt, trace) => {
+          const parsed = bookedShape.safeParse(payload);
+          if (!parsed.success) throw refusalOf("crm_book_appointment", payload, true);
+          trace.appointmentId = parsed.data.compromisso.id;
+          rememberService(parsed.data.compromisso.id, service.slug);
+          return {
+            id: parsed.data.compromisso.id,
+            startsAt: parsed.data.compromisso.starts_at,
+            awaitingConfirmation: parsed.data.aguarda_confirmacao || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)),
+          };
+        },
+        (id) => {
+          if (id === undefined) return null;
+          rememberService(id, service.slug);
+          return { id, startsAt: request.startsAt, awaitingConfirmation: service.needsConfirmation || !checkedSlots.has(slotKey(request.callId, service.slug, request.startsAt)) };
+        },
+      );
     },
 
     async bookAt(request: BookAtRequest): Promise<BookAtResult> {
       const deadline = startOperation();
-      const service = await guard(false, () => serviceOf(deadline, request.serviceType));
-      const contactId = await guard(false, () => contactOf(deadline, request.callerE164));
+      const when = `${request.day}|${request.time}`;
+      const { service, contactId } = await beforeBooking(deadline, "crm_find_and_book_appointment", when, request);
       // A consulta e a marcação são uma chamada só do lado do CRM: daqui em diante é escrita.
-      return guard(true, async () => {
-        const payload = await call(
-          deadline,
-          "crm_find_and_book_appointment",
-          { event_type_slug: service.slug, dia: request.day, horario: request.time, contact_id: contactId },
-          true,
-          { "Idempotency-Key": newKey() },
-        );
-        const booked = bookedAtShape.safeParse(payload);
-        if (booked.success) {
-          return {
-            booked: true,
-            appointment: {
-              id: booked.data.compromisso.id,
-              startsAt: booked.data.compromisso.starts_at,
-              awaitingConfirmation: booked.data.aguarda_confirmacao || booked.data.agenda_externa_nunca_lida === true,
-            },
-          };
-        }
-        const notFree = notFreeShape.safeParse(payload);
-        if (notFree.success) {
-          // A resposta de ocupado é uma consulta: a marcação ou a remarcação da alternativa, na mesma ligação, herda o aviso.
-          rememberProvisional(request.callId, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
-          return {
-            booked: false,
-            timezone: notFree.data.fuso_da_regra,
-            alternatives: notFree.data.horarios.map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim })),
-          };
-        }
-        throw refusalOf("crm_find_and_book_appointment", payload, true);
-      });
+      return write<BookAtResult>(
+        deadline,
+        "crm_find_and_book_appointment",
+        `${request.callId}|${contactId}`,
+        `${service.slug}|${when}`,
+        request,
+        { event_type_slug: service.slug, dia: request.day, horario: request.time, contact_id: contactId },
+        (payload, inDoubt, trace) => {
+          const booked = bookedAtShape.safeParse(payload);
+          if (booked.success) {
+            trace.appointmentId = booked.data.compromisso.id;
+            rememberService(booked.data.compromisso.id, service.slug);
+            return {
+              booked: true,
+              appointment: {
+                id: booked.data.compromisso.id,
+                startsAt: booked.data.compromisso.starts_at,
+                awaitingConfirmation: booked.data.aguarda_confirmacao || booked.data.agenda_externa_nunca_lida !== false,
+              },
+            };
+          }
+          const notFree = notFreeShape.safeParse(payload);
+          // O CRM confere a vaga antes de olhar a chave. Depois de um resultado incerto, "ocupado" pode ser a
+          // própria marcação que gravou: oferecer outro horário deixaria a pessoa com dois compromissos.
+          if (notFree.success && inDoubt()) throw new AgendaError("uncertain", "slot taken after an uncertain booking of the same slot");
+          if (notFree.success) {
+            // A resposta de ocupado é uma consulta destes horários: a marcação de um deles, na mesma ligação, se apoia nela.
+            const alternatives = notFree.data.horarios.map((slot) => ({ startsAt: slot.inicio, endsAt: slot.fim }));
+            rememberSlots(request.callId, service.slug, alternatives, notFree.data.fuso_suposto || notFree.data.agenda_externa_nunca_lida);
+            return { booked: false, timezone: notFree.data.fuso_da_regra, alternatives };
+          }
+          throw refusalOf("crm_find_and_book_appointment", payload, true);
+        },
+        // O recibo não traz o instante nem o aviso de agenda externa nunca lida: o horário é o local que a pessoa
+        // disse, sem fuso, e a equipe confirma, ainda que a ligação tenha consultado outros horários (0025, item 9).
+        (id) => {
+          if (id === undefined) return null;
+          rememberService(id, service.slug);
+          return { booked: true, appointment: { id, startsAt: `${request.day}T${request.time.padStart(5, "0")}:00`, awaitingConfirmation: true } };
+        },
+      );
     },
 
     async reschedule(request: RescheduleRequest): Promise<AgendaAppointment> {
-      // O CRM não repassa a chave de idempotência na remarcação: ela não é repetida em caso nenhum.
       const deadline = startOperation();
-      return guard(true, async () => {
-        const payload = await call(deadline, "crm_reschedule_appointment", { appointment_id: request.appointmentId, new_starts_at: request.startsAt }, true);
-        const parsed = rescheduledShape.safeParse(payload);
-        if (!parsed.success) throw refusalOf("crm_reschedule_appointment", payload, true);
-        const appointment = parsed.data.compromisso;
-        const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
-        return { id: appointment.id, startsAt, awaitingConfirmation: provisionalByCall.get(request.callId) === true };
-      });
+      try {
+        return await write(
+          deadline,
+          "crm_reschedule_appointment",
+          `${request.callId}|${request.appointmentId}`,
+          String(new Date(request.startsAt).getTime()),
+          request,
+          { appointment_id: request.appointmentId, new_starts_at: request.startsAt },
+          (payload, _inDoubt, trace) => {
+            const parsed = rescheduledShape.safeParse(payload);
+            if (!parsed.success) throw refusalOf("crm_reschedule_appointment", payload, true);
+            const appointment = parsed.data.compromisso;
+            trace.appointmentId = appointment.id;
+            const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
+            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status === "pending" || !rescheduleChecked(request) };
+          },
+          (id) =>
+            id !== undefined && id !== request.appointmentId
+              ? null
+              : { id: request.appointmentId, startsAt: request.startsAt, awaitingConfirmation: !rescheduleChecked(request) },
+        );
+      } catch (error) {
+        if (!(error instanceof AgendaError) || error.kind !== "uncertain") throw error;
+        const confirmed = await rescheduledTo(deadline, request.appointmentId, request.startsAt);
+        if (confirmed === null) throw error;
+        uncertainWrites.delete(`crm_reschedule_appointment|${request.callId}|${request.appointmentId}`);
+        if (error.trace !== undefined) await settledAs(error.trace.idempotencyKey, "applied");
+        return {
+          ...confirmed,
+          awaitingConfirmation: confirmed.awaitingConfirmation || !rescheduleChecked(request),
+          ...(error.trace !== undefined && { trace: { ...error.trace, appointmentId: confirmed.id, settledBy: "agenda" } }),
+        };
+      }
     },
 
     async upcoming(request: UpcomingRequest): Promise<AgendaUpcoming> {
@@ -422,6 +772,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
         const parsed = upcomingShape.safeParse(payload);
         // A recusa do CRM vem como lista vazia com `motivo`: não é "não tem compromisso".
         if (!parsed.success || refusalShape.safeParse(payload).success) throw refusalOf("crm_list_appointments", payload, false);
+        for (const { id, tipo } of parsed.data.compromissos) if (tipo) rememberService(id, tipo.slug);
         const appointments = parsed.data.compromissos
           .filter((appointment) => STILL_ON.has(appointment.situacao))
           .map((appointment) => ({
@@ -437,6 +788,19 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
   };
 }
 
+function failureOfStatus(status: number): AgendaFailure | undefined {
+  if (status === 401 || status === 403) return "unauthorized";
+  if (status === 429) return "rate_limited";
+  return status >= 500 ? "server_error" : undefined;
+}
+
+/** O motivo de um pedido que não trouxe resposta útil. A falha de conexão traz a causa (`fetch failed`) ou o código (DNS). */
+function failureOf(error: unknown): AgendaFailure | undefined {
+  if (error instanceof McpHttpError) return failureOfStatus(error.status);
+  if (error instanceof SafeFetchTimeoutError) return "timeout";
+  return error instanceof Error && (error.cause !== undefined || "code" in error) ? "network" : undefined;
+}
+
 /**
  * Todo erro sai como `AgendaError`. Antes da escrita, é `unavailable`. Depois que o pedido de escrita
  * saiu, só a recusa HTTP 4xx (o CRM não chegou a executar) continua `unavailable`; o resto é `uncertain`.
@@ -448,8 +812,26 @@ async function guard<T>(writing: boolean, run: () => Promise<T>): Promise<T> {
     if (error instanceof AgendaError) throw error;
     const name = error instanceof Error ? error.name : "unknown";
     if (writing && !(error instanceof McpHttpError && error.status >= 400 && error.status < 500)) {
-      throw new AgendaError("uncertain", `write did not finish: ${name}`);
+      throw new AgendaError("uncertain", `write did not finish: ${name}`, "other", undefined, failureOf(error));
     }
-    throw new AgendaError("unavailable", error instanceof McpHttpError ? `HTTP ${error.status}` : `request failed: ${name}`);
+    throw new AgendaError("unavailable", error instanceof McpHttpError ? `HTTP ${error.status}` : `request failed: ${name}`, "other", undefined, failureOf(error));
   }
+}
+
+/**
+ * O período de um pedido de horários, e até que instante a resposta o cobre por inteiro. Começando já, são
+ * os dias a partir de agora. Mais adiante, é o dia civil do começo e os dias seguintes, para não pedir o que
+ * vem antes. O CRM aplica o fuso da agenda, que aqui não se sabe: o dia é o de 12 horas antes, que em nenhum
+ * fuso passa do começo. A cobertura vai até 14 horas depois do último dia em UTC, que é até onde o CRM lê.
+ */
+function periodOf(now: number, start: number, end: number, maxDays: number): { period: { dia?: string; dias_a_frente: number }; until: number } {
+  if (start - now < 12 * HOUR_MS) {
+    const days = Math.min(maxDays, Math.max(1, Math.ceil((end - now) / DAY_MS)));
+    return { period: { dias_a_frente: days }, until: now + days * DAY_MS };
+  }
+  const dia = new Date(start - 12 * HOUR_MS).toISOString().slice(0, 10);
+  const covered = new Date(`${dia}T00:00:00.000Z`).getTime() + 14 * HOUR_MS;
+  // O CRM recusa mais de 62 dias, contadas as bordas que ele abre dos dois lados: 60 cabe em qualquer fuso.
+  const days = Math.min(maxDays, 60, Math.max(1, Math.ceil((end - covered) / DAY_MS)));
+  return { period: { dia, dias_a_frente: days }, until: covered + days * DAY_MS };
 }

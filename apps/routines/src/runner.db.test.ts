@@ -1,4 +1,4 @@
-import { enqueueTask, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
+import { claimTask, enqueueTask, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createCall, createOrganization, eventsOf, openTestDbs, secretKey, until } from "../test/helpers";
 import { startRunner, type Runner, type Schedule } from "./runner";
@@ -161,6 +161,24 @@ describe("runner", () => {
 
     await until(statusIs(known, "done"), "the known task to run after the unknown one");
     expect(await taskRow(unknown)).toMatchObject({ status: "queued", attempts: 1, last_error: 'Unknown task kind "mystery": no file in src/routines handles it' });
+  });
+
+  it("com o runner de pé, a tarefa que outro processo reivindicou e largou volta à fila 10 minutos depois", async () => {
+    // Entra antes da partida: o NOTIFY dela com o runner no ar acordaria uma volta a mais no meio do teste.
+    const id = await enqueue("later", new Date(t0.getTime() + 60_000));
+    await start([{ kind: "greet", run: async () => undefined }]);
+    await until(() => liveTimer()?.delayMs === 60_000, "a timer armed for the scheduled task");
+    // Outro processo a pega na hora dela e morre: ninguém mais vai dizer como ela terminou.
+    expect((await claimTask(app, new Date(t0.getTime() + 60_000)))?.id).toBe(id);
+    await withSystem(app, (q) => q.exec("update tasks set kind = 'greet' where id = $1", [id]));
+
+    fire(liveTimer() as FakeTimer);
+    await until(() => liveTimer()?.delayMs === 600_000, "a timer armed for when the claim goes stale");
+    expect(await taskRow(id)).toMatchObject({ status: "running", attempts: 1 });
+
+    fire(liveTimer() as FakeTimer);
+    await until(statusIs(id, "done"), "the abandoned task to run");
+    expect(await taskRow(id)).toMatchObject({ attempts: 2 });
   });
 
   it("na partida devolve à fila a tarefa presa em running há mais de 10 minutos, e só ela", async () => {

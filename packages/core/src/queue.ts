@@ -47,6 +47,8 @@ export const TASK_KIND_ON_SUSPENSION = {
   end_support_access: "keeps_running",
   // Só abre a pendência do envio que ficou sem confirmação: não envia nada.
   settle_send: "keeps_running",
+  // Suspensa, não fala com o CRM: entrega à equipe a escrita que ficou sem desfecho, para ela não sumir.
+  settle_agenda_write: "keeps_running",
   classify_call_outcome: "canceled",
   call_back: "canceled",
   deliver_crm_note: "canceled",
@@ -79,7 +81,7 @@ const ELIGIBLE = "(tasks.kind = any($1::text[]) or not exists (select 1 from org
 export async function claimTask(db: Db, now: Date): Promise<ClaimedTask | null> {
   const row = await withSystem(db, (q) =>
     q.one<{ id: string; organization_id: string; call_id: string | null; kind: string; payload: Record<string, unknown>; attempts: number }>(
-      `update tasks set status = 'running', attempts = attempts + 1
+      `update tasks set status = 'running', attempts = attempts + 1, claimed_at = $2
         where id = (select id from tasks where status = 'queued' and run_at <= $2 and ${ELIGIBLE}
                      order by run_at, created_at for update skip locked limit 1)
         returning id, organization_id, call_id, kind, payload, attempts`,
@@ -89,13 +91,32 @@ export async function claimTask(db: Db, now: Date): Promise<ClaimedTask | null> 
   return row && { id: row.id, organizationId: row.organization_id, callId: row.call_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
 }
 
+/** Uma tarefa `running` há mais que isto é de um processo que morreu. */
+const STALE_RUNNING_MINUTES = 10;
+// A reivindicada antes de a coluna existir não a tem: vale o `run_at`.
+const STALE_AT = `coalesce(claimed_at, run_at) + make_interval(mins => ${STALE_RUNNING_MINUTES})`;
+
+/**
+ * Devolve à fila a tarefa que ficou `running` porque o processo dela morreu, e diz quantas. Uma rotina
+ * que passe de 10 minutos noutro processo rodaria duas vezes: por isso toda rotina é segura de repetir.
+ */
+export function requeueStaleTasks(db: Db, now: Date): Promise<number> {
+  return withSystem(db, (q) => q.exec(`update tasks set status = 'queued', run_at = $1 where status = 'running' and ${STALE_AT} <= $1::timestamptz`, [now]));
+}
+
 /**
  * Quando o consumidor da fila precisa acordar de novo: o `run_at` mais próximo entre as tarefas que
- * `claimTask` pegaria, ou `null` se nenhuma. Mesma regra de elegibilidade: com uma tarefa vencida
- * de organização suspensa na fila, uma conta sem o filtro acordaria em 0 ms para sempre.
+ * `claimTask` pegaria, ou a hora de devolver à fila a de um processo morto; `null` se nenhuma. Mesma
+ * regra de elegibilidade: com uma tarefa vencida de organização suspensa na fila, uma conta sem o filtro
+ * acordaria em 0 ms para sempre.
  */
 export async function nextTaskRunAt(db: Db): Promise<Date | null> {
-  const row = await withSystem(db, (q) => q.one<{ at: Date | null }>(`select min(run_at) as at from tasks where status = 'queued' and ${ELIGIBLE}`, [KEEPS_RUNNING_WHEN_SUSPENDED]));
+  const row = await withSystem(db, (q) =>
+    q.one<{ at: Date | null }>(
+      `select least((select min(run_at) from tasks where status = 'queued' and ${ELIGIBLE}), (select min(${STALE_AT}) from tasks where status = 'running')) as at`,
+      [KEEPS_RUNNING_WHEN_SUSPENDED],
+    ),
+  );
   return row?.at ?? null;
 }
 

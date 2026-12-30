@@ -14,7 +14,7 @@ describe("agenda_marcar", () => {
 
     expect(result).toMatchObject({ ok: true, data: { appointmentId: "agendamento-1", startsAt: ESCOLHIDO } });
     expect(result.message).toContain("marcado");
-    expect(crm.pedidos.marcacoes).toEqual([{ serviceType: "Consulta", startsAt: ESCOLHIDO, callerE164: QUEM_LIGOU, callId: "call-1" }]);
+    expect(crm.pedidos.marcacoes).toEqual([{ serviceType: "Consulta", startsAt: ESCOLHIDO, callerE164: QUEM_LIGOU, callId: "call-1", agentId: "agent-1" }]);
     expect(ctx.said).toEqual(["Um instante, estou marcando."]);
   });
 

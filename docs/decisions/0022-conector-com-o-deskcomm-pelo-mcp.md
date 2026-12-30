@@ -9,7 +9,8 @@
   [#580](https://github.com/DeskLabs-OpenSource/DeskVoice/pull/580)).
 - **Atualiza:** [`0001`](0001-fronteira-com-o-deskcomm.md)
 - **Atualizada por:** [`0023`](0023-agenda-do-crm-por-organizacao.md), que fixa como a ligação acha
-  o cliente da agenda da organização
+  o cliente da agenda da organização; e por [`0025`](0025-protocolo-com-o-deskcomm.md), que fixa o
+  contexto, o recibo e a consulta de uma escrita incerta
 
 ## Contexto
 
@@ -85,12 +86,42 @@ continua como a 0001 descreve.
   marcado por engano.
 - **Uma credencial nova cifrada por organização** (o token `dsk_`), gravada pela tela do conector.
   As fatias que tocam a tela, a sessão da ligação ou a credencial guardada são caminho sensível e
-  passam pelo dono do projeto.
+  passam pelo dono do projeto. O menor papel do token é `ai_operator`: no CRM, as leituras da agenda e do
+  contato e as rotas REST pedem `agent`, e as três escritas da agenda pedem `ai_operator`. Um token sem papel
+  vale `agent`, e com ele a ligação consulta e não marca. A tela de tokens do CRM, lida em 29/12/2026, só
+  oferece gerente e administrador: até ela oferecer `ai_operator`, o que resta é gerente, que pode mais do
+  que o conector usa.
 - **O CRM precisa ser alcançado por endereço público.** O `safeFetch` recusa destino privado, e esta
   decisão não o afrouxa. Um CRM no mesmo servidor, por endereço privado, volta a ser pergunta.
 - **O que falta no CRM fica com o CRM:** nota de conversa por token (resumo da ligação), origem do
-  contato por token, criação de contato sem afirmar WhatsApp, e a chave de idempotência também na
-  remarcação. O DeskVoice não contorna nenhuma dessas faltas.
+  contato por token e criação de contato sem afirmar WhatsApp. O DeskVoice não contorna nenhuma
+  dessas faltas. A chave de idempotência na remarcação, que estava nesta lista, chegou no CRM 1.128.0.
+
+**Resultado incerto (29/12/2026).** Quando o pedido de escrita sai e a resposta não volta, vale para
+marcar e para remarcar:
+
+- Repetir o mesmo pedido, na mesma ligação, leva a mesma `Idempotency-Key` e o mesmo corpo. Depois de
+  gravado, ou se o pedido muda, a chave é nova: voltar a um horário anterior é outra intenção.
+- A chave vai no cabeçalho e no contexto do protocolo (0025), nunca como argumento. Um CRM anterior à 1.128.0 a ignora na remarcação, e por isso o cliente
+  nunca repete uma escrita por conta própria.
+- Na remarcação, o cliente confere a agenda por leitura com o que sobrou do prazo. Achou o compromisso
+  no horário novo: remarcado. Não achou: continua incerto, porque a escrita pode ainda estar correndo.
+  Se o prazo inteiro foi gasto esperando a resposta, não há conferência, e a equipe confere.
+- Antes da leitura da agenda, o cliente consulta o recibo da operação no CRM (0025). Um CRM sem essa
+  consulta segue pelo caminho acima.
+- Recusa na repetição de uma escrita incerta não é negativa: "horário ocupado" pode ser a própria marcação.
+
+**O que permite dizer "está marcado" (29/12/2026).** A resposta de `crm_find_and_book_appointment` com
+`agenda_externa_nunca_lida: false` e sem `aguarda_confirmacao`. Sem o campo, o CRM não sabe o que valia
+quando marcou, e a fala é "a equipe ainda confirma". `crm_book_appointment` e `crm_reschedule_appointment`
+não trazem o campo: ali só vale o mesmo horário, do mesmo atendimento, consultado na mesma ligação com a
+agenda conferida. Consulta de outro atendimento ou de outro horário não prova nada.
+
+**O tamanho das respostas (29/12/2026).** Num serviço com salas, o CRM manda uma linha por horário da
+grade, livre ou não, fora do `limite`: com duas salas e grade de 30 minutos, 16 KB num dia e 75 KB em sete.
+O cliente da agenda lê até 128 KB por resposta (o teto geral segue em 16 KB), pede a partir do dia em que a
+janela começa e, se não couber, pede menos dias e junta os pedaços, em até seis pedidos. O que ficar de fora
+sai como "há mais horários", nunca como agenda cheia. Um dia só que passe de 128 KB continua sem resposta.
 
 **Fatias:** a ordem e o que cada uma entrega estão na issue
 [#330](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/330). Este registro só fixa a porta e
