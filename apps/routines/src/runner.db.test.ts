@@ -1,4 +1,4 @@
-import { enqueueTask, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
+import { claimTask, enqueueTask, requeueStaleTasks, TASK_INTERRUPTED, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createCall, createOrganization, eventsOf, openTestDbs, secretKey, until } from "../test/helpers";
 import { startRunner, type Runner, type Schedule } from "./runner";
@@ -163,6 +163,24 @@ describe("runner", () => {
     expect(await taskRow(unknown)).toMatchObject({ status: "queued", attempts: 1, last_error: 'Unknown task kind "mystery": no file in src/routines handles it' });
   });
 
+  it("com o runner de pé, a tarefa que outro processo reivindicou e largou volta à fila 10 minutos depois", async () => {
+    // Entra antes da partida: o NOTIFY dela com o runner no ar acordaria uma volta a mais no meio do teste.
+    const id = await enqueue("later", new Date(t0.getTime() + 60_000));
+    await start([{ kind: "greet", run: async () => undefined }]);
+    await until(() => liveTimer()?.delayMs === 60_000, "a timer armed for the scheduled task");
+    // Outro processo a pega na hora dela e morre: ninguém mais vai dizer como ela terminou.
+    expect((await claimTask(app, new Date(t0.getTime() + 60_000)))?.id).toBe(id);
+    await withSystem(app, (q) => q.exec("update tasks set kind = 'greet' where id = $1", [id]));
+
+    fire(liveTimer() as FakeTimer);
+    await until(() => liveTimer()?.delayMs === 600_000, "a timer armed for when the claim goes stale");
+    expect(await taskRow(id)).toMatchObject({ status: "running", attempts: 1 });
+
+    fire(liveTimer() as FakeTimer);
+    await until(statusIs(id, "done"), "the abandoned task to run");
+    expect(await taskRow(id)).toMatchObject({ attempts: 2 });
+  });
+
   it("na partida devolve à fila a tarefa presa em running há mais de 10 minutos, e só ela", async () => {
     const stale = await enqueue("greet", new Date(t0.getTime() - 11 * 60_000));
     const recent = await enqueue("greet", new Date(t0.getTime() - 9 * 60_000));
@@ -174,6 +192,57 @@ describe("runner", () => {
     expect(await taskRow(stale)).toMatchObject({ status: "done", attempts: 2 });
     expect(await taskRow(recent)).toMatchObject({ status: "running", attempts: 1 });
     await withSystem(app, (q) => q.exec("delete from tasks where id = $1", [recent]));
+  });
+
+  it("a tarefa que derruba o processo para no limite de tentativas, e a rotina sabe que a vez anterior foi interrompida", async () => {
+    const id = await enqueue("greet", t0);
+    const seen: (true | undefined)[] = [];
+    // Cada volta: um processo a reivindica e morre, e 10 minutos depois outro devolve o que ficou.
+    for (let at = t0.getTime(), round = 0; round < 6; round += 1, at += 600_000) {
+      const claimed = await claimTask(app, new Date(at));
+      if (claimed) seen.push(claimed.interrupted);
+      await requeueStaleTasks(app, new Date(at + 600_000));
+    }
+    expect(seen).toEqual([undefined, true, true]);
+    expect(await taskRow(id)).toMatchObject({ status: "failed", attempts: 3, last_error: TASK_INTERRUPTED });
+  });
+
+  it("a parada normal não pega tarefa que não vai rodar", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const seen: string[] = [];
+    const runner = await start([{ kind: "stop_work", run: async (task) => { seen.push(task.id); await held; } }]);
+    const [first, second] = [await enqueue("stop_work", t0), await enqueue("stop_work", t0)];
+    await until(() => Promise.resolve(seen.length === 1), "the first task to start");
+    const closing = runner.close();
+    release();
+    await closing;
+    const waiting = seen[0] === first ? second : first;
+    expect(seen).toHaveLength(1);
+    expect(await taskRow(waiting)).toMatchObject({ status: "queued", attempts: 0, last_error: null });
+  });
+
+  it("a tarefa largada pela versão que não gravava a hora da reivindicação volta sem a marca de interrompida", async () => {
+    const id = await enqueue("old_version_work", t0);
+    expect((await claimTask(app, t0))?.id).toBe(id);
+    await withSystem(app, (q) => q.exec("update tasks set claimed_at = null where id = $1", [id]));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 11 * 60_000));
+    expect(await taskRow(id)).toMatchObject({ status: "queued", last_error: null });
+    // Largada na última tentativa, ela também não rodou: ainda tem direito a uma.
+    await withSystem(app, (q) => q.exec("update tasks set status = 'running', attempts = 3, claimed_at = null where id = $1", [id]));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 22 * 60_000));
+    expect(await taskRow(id)).toMatchObject({ status: "queued", attempts: 2, last_error: null });
+  });
+
+  it("a transcrição que derruba o processo na última tentativa deixa o resumo na fila, uma vez", async () => {
+    const callId = await createCall(app, org, t0);
+    const id = await enqueue("transcribe_call", t0, callId);
+    const resumos = () => withSystem(app, (q) => q.many("select status, payload from tasks where kind = 'summarize_call' and call_id = $1", [callId]));
+    await withSystem(app, (q) => q.exec("update tasks set status = 'running', attempts = 3, claimed_at = $2 where id = $1", [id, t0]));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 11 * 60_000));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 22 * 60_000));
+    expect(await taskRow(id)).toMatchObject({ status: "failed" });
+    expect(await resumos()).toEqual([{ status: "queued", payload: {} }]);
   });
 
   it("na partida apaga tarefa concluída há mais de 7 dias, e só ela", async () => {

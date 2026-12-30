@@ -40,6 +40,8 @@ export const TASK_KIND_ON_SUSPENSION = {
   expire_approval: "keeps_running",
   // O fim do acesso de suporte vale com a organização suspensa: o suporte serve justamente a ela.
   end_support_access: "keeps_running",
+  // Suspensa, não fala com o CRM: entrega à equipe a escrita que ficou sem desfecho, para ela não sumir.
+  settle_agenda_write: "keeps_running",
   classify_call_outcome: "canceled",
   call_back: "canceled",
   deliver_crm_note: "canceled",
@@ -71,24 +73,86 @@ const ELIGIBLE = "(tasks.kind = any($1::text[]) or not exists (select 1 from org
  */
 export async function claimTask(db: Db, now: Date): Promise<ClaimedTask | null> {
   const row = await withSystem(db, (q) =>
-    q.one<{ id: string; organization_id: string; call_id: string | null; kind: string; payload: Record<string, unknown>; attempts: number }>(
-      `update tasks set status = 'running', attempts = attempts + 1
+    q.one<{ id: string; organization_id: string; call_id: string | null; kind: string; payload: Record<string, unknown>; attempts: number; last_error: string | null }>(
+      `update tasks set status = 'running', attempts = attempts + 1, claimed_at = $2
         where id = (select id from tasks where status = 'queued' and run_at <= $2 and ${ELIGIBLE}
                      order by run_at, created_at for update skip locked limit 1)
-        returning id, organization_id, call_id, kind, payload, attempts`,
+        returning id, organization_id, call_id, kind, payload, attempts, last_error`,
       [KEEPS_RUNNING_WHEN_SUSPENDED, now],
     ),
   );
-  return row && { id: row.id, organizationId: row.organization_id, callId: row.call_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
+  return (
+    row && {
+      id: row.id,
+      organizationId: row.organization_id,
+      callId: row.call_id,
+      kind: row.kind,
+      payload: row.payload,
+      attempts: row.attempts,
+      ...(row.last_error === TASK_INTERRUPTED && { interrupted: true as const }),
+    }
+  );
+}
+
+/** Uma tarefa `running` há mais que isto é de um processo que morreu. */
+const STALE_RUNNING_MINUTES = 10;
+// A reivindicada antes de a coluna existir não a tem: vale o `run_at`.
+const STALE_AT = `coalesce(claimed_at, run_at) + make_interval(mins => ${STALE_RUNNING_MINUTES})`;
+
+/** O `last_error` da tarefa largada por um processo que morreu. É o que `ClaimedTask.interrupted` lê. */
+export const TASK_INTERRUPTED = "the process stopped while running this task";
+
+/**
+ * Devolve à fila a tarefa que ficou `running` porque o processo dela morreu, e diz quantas. A que já gastou
+ * as tentativas fica `failed`: pode ser ela que derruba o processo. Quem a pega de novo sabe, por
+ * `interrupted`, que a vez anterior pode ter agido fora do banco.
+ *
+ * Sem `claimed_at`, quem a largou foi a versão anterior, que na parada reivindicava tarefa sem rodar: essa
+ * volta sem a marca, com direito a mais uma tentativa.
+ *
+ * A transcrição desistida deixa o resumo na fila, como o `catch` dela deixaria: sem ele, o aviso ao dono, a
+ * nota e o desfecho da ligação não saem.
+ */
+export async function requeueStaleTasks(db: Db, now: Date): Promise<{ queued: number; failed: number }> {
+  const rows = await withSystem(db, (q) =>
+    q.many<{ status: "queued" | "failed" }>(
+      `with stale as (
+         select id, claimed_at is not null as ran, claimed_at is not null and attempts >= $3 as spent
+           from tasks where status = 'running' and ${STALE_AT} <= $1::timestamptz
+            for update skip locked
+       ), returned as (
+         update tasks t set last_error = case when ran then $2 else last_error end,
+                attempts = case when ran then attempts else least(attempts, $3 - 1) end,
+                status = case when spent then 'failed' else 'queued' end,
+                run_at = case when spent then run_at else $1::timestamptz end
+           from stale where t.id = stale.id
+         returning t.status, t.kind, t.organization_id, t.call_id
+       ), summary as (
+         insert into tasks (organization_id, call_id, kind, payload, run_at)
+         select organization_id, call_id, 'summarize_call', '{}', $1::timestamptz
+           from returned where status = 'failed' and kind = 'transcribe_call' and call_id is not null
+       )
+       select status from returned`,
+      [now, TASK_INTERRUPTED, MAX_TASK_ATTEMPTS],
+    ),
+  );
+  const failed = rows.filter((row) => row.status === "failed").length;
+  return { queued: rows.length - failed, failed };
 }
 
 /**
  * Quando o consumidor da fila precisa acordar de novo: o `run_at` mais próximo entre as tarefas que
- * `claimTask` pegaria, ou `null` se nenhuma. Mesma regra de elegibilidade: com uma tarefa vencida
- * de organização suspensa na fila, uma conta sem o filtro acordaria em 0 ms para sempre.
+ * `claimTask` pegaria, ou a hora de devolver à fila a de um processo morto; `null` se nenhuma. Mesma
+ * regra de elegibilidade: com uma tarefa vencida de organização suspensa na fila, uma conta sem o filtro
+ * acordaria em 0 ms para sempre.
  */
 export async function nextTaskRunAt(db: Db): Promise<Date | null> {
-  const row = await withSystem(db, (q) => q.one<{ at: Date | null }>(`select min(run_at) as at from tasks where status = 'queued' and ${ELIGIBLE}`, [KEEPS_RUNNING_WHEN_SUSPENDED]));
+  const row = await withSystem(db, (q) =>
+    q.one<{ at: Date | null }>(
+      `select least((select min(run_at) from tasks where status = 'queued' and ${ELIGIBLE}), (select min(${STALE_AT}) from tasks where status = 'running')) as at`,
+      [KEEPS_RUNNING_WHEN_SUSPENDED],
+    ),
+  );
   return row?.at ?? null;
 }
 

@@ -1,4 +1,4 @@
-import { claimTask, completeTask, failTask, listenTasks, nextTaskRunAt, recordEvent, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
+import { claimTask, completeTask, failTask, listenTasks, nextTaskRunAt, recordEvent, requeueStaleTasks, resumeOpenAgendaWrites, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
 import type { Logger } from "./log";
 import { createOrganizationDeletions } from "./organization-deletions";
 import type { Routine, RoutineDeps } from "./types";
@@ -19,7 +19,6 @@ export interface Runner {
   close(): Promise<void>;
 }
 
-const STALE_RUNNING_MINUTES = 10;
 const DONE_RETENTION_DAYS = 7;
 const RETRY_AFTER_ERROR_MS = 5000;
 // Maior atraso que `setTimeout` aceita; tarefa mais distante que isso só rearma o timer.
@@ -87,7 +86,15 @@ export async function startRunner(options: RunnerOptions): Promise<Runner> {
         // A exclusão de organização com lápide (R8, fatia 9b): na partida e a cada volta, antes da
         // fila. A que parou (o WAHA fora do ar) só é tentada de novo em 1 minuto.
         const deletionIn = await deletions.run();
-        for (let task = await claimTask(db, clock.now()); task !== null && !closed; task = await claimTask(db, clock.now())) {
+        // Tarefa que ficou `running` porque o processo morreu no meio volta para a fila, também a de
+        // outro processo que morreu com este de pé.
+        const recovered = await requeueStaleTasks(db, clock.now());
+        if (recovered.queued > 0) log("info", "stale running tasks returned to the queue", { count: recovered.queued });
+        if (recovered.failed > 0) log("error", "stale running tasks given up after the last attempt", { count: recovered.failed });
+        // `closed` vem antes de reivindicar: a tarefa pega na parada ficaria presa, com uma tentativa a menos.
+        while (!closed) {
+          const task = await claimTask(db, clock.now());
+          if (task === null) break;
           await execute(task);
         }
         // Tarefa agendada e tarefa reagendada depois de falha não avisam quando a hora chega:
@@ -110,22 +117,15 @@ export async function startRunner(options: RunnerOptions): Promise<Runner> {
     });
   }
 
-  // Tarefa que ficou `running` porque o processo morreu no meio volta para a fila.
-  // Teto conhecido: `tasks` não guarda quando a tarefa foi reivindicada, então a idade é medida
-  // pelo `run_at`. Uma tarefa atrasada há mais de 10 minutos que outro runner acabou de pegar
-  // seria devolvida e rodaria duas vezes; por isso toda rotina precisa ser segura de repetir.
-  // O conserto de verdade é uma coluna `claimed_at` gravada pelo `claimTask`.
-  const recovered = await withSystem(db, (q) =>
-    q.exec(`update tasks set status = 'queued', run_at = $1 where status = 'running' and run_at < $1::timestamptz - make_interval(mins => $2)`, [clock.now(), STALE_RUNNING_MINUTES]),
-  );
-  if (recovered > 0) log("info", "stale running tasks returned to the queue", { count: recovered });
-
   // Faxina barata, uma vez por partida: tarefa concluída ou cancelada há mais de 7 dias não serve
   // mais a ninguém. A idade é medida pelo `run_at`, que é o que a tabela guarda.
   const purged = await withSystem(db, (q) =>
     q.exec(`delete from tasks where status in ('done', 'canceled') and run_at < $1::timestamptz - make_interval(days => $2)`, [clock.now(), DONE_RETENTION_DAYS]),
   );
   if (purged > 0) log("info", "old finished tasks deleted", { count: purged });
+
+  const resumed = await resumeOpenAgendaWrites(db);
+  if (resumed > 0) log("info", "open agenda writes without a task returned to the queue", { count: resumed });
 
   const stopListening = await listenTasks(db, wake, options.onFatal);
   wake();
