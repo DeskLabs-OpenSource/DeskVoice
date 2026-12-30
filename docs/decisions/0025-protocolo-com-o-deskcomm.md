@@ -30,6 +30,12 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
 4. **Escrita incerta pergunta antes de concluir.** `desklabs_get_receipt` com a chave: `applied` é sucesso;
    `not_applied` num estado terminal é recusa. Todo o resto (`unknown`, recibo de outra operação, resposta
    fora da forma, ferramenta que não existe, erro) segue pelo caminho da 0022, e nunca vira negativa.
+   **O recibo vale mais que o corpo da resposta:** um corpo de sucesso com recibo que não diz `applied` não é
+   sucesso, e o cliente consulta. **A repetição só é reenviada se houver base para crer que o CRM honra a
+   chave.** Com um CRM que já falou o protocolo, quem diz é o manifesto dele, pedido só na repetição; se ele
+   não declara `honored: true` para a ferramenta, o cliente consulta o recibo e não reenvia. Sem manifesto que
+   se leia, vale o que se sabe das versões, como antes: a marcação já honrava a chave na 1.127.0, e a
+   remarcação honra desde a 1.128.0.
 5. **A ausência do recibo só vira recusa com duas condições:** o CRM declara `absence_is_proof: true` e já
    tinha respondido, com `X-Request-Id` ou recibo, a toda tentativa da escrita. A ausência prova o instante da consulta. Uma escrita que
    ficou sem resposta pode estar a caminho e gravar depois dele. Nesse caso, a repetição mantém a chave.
@@ -58,7 +64,9 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
     ligação, não supre o que o recibo não diz. A mesma regra vale para a resposta do CRM: só
     `agenda_externa_nunca_lida: false`, da própria operação, permite dizer que está marcado, e o campo ausente
     é "não sei". A pessoa pode ouvir que falta confirmar um horário já confirmado; o contrário seria uma
-    promessa sem base. O que vale para as outras duas escritas está na 0022.
+    promessa sem base. **A remarcação provada só pelo recibo segue a mesma regra:** ela mantém a situação do
+    compromisso, que pode estar à espera da equipe, e o recibo dela não diz a situação. Nas outras duas, o que
+    vale está na 0022, e um `approval` do recibo que ainda não foi aprovado também é "a equipe ainda confirma".
 10. **A falha técnica diz o motivo ao operador** (`reason` no `tool_result`): credencial recusada, limite de
     chamadas, erro do outro sistema, prazo ou rede. É uma lista fechada, sem nada do que o CRM escreveu.
 11. **Toda escrita é gravada antes de sair, e uma rotina retoma sozinha a que ficou sem desfecho.** É o
@@ -97,6 +105,9 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
 
 ## O que falta
 
+- **A repetição de uma remarcação num CRM anterior à 1.128.0 não tem a proteção da chave.** O cliente não sabe a
+  versão de um CRM sem o protocolo. Lá, repetir para o horário em que o compromisso já está não muda nada
+  (lido no código da 1.127.0); se a equipe o moveu entre as duas tentativas, a repetição o move de volta.
 - A retomada (item 11) está provada com Postgres e com um CRM simulado por HTTP: a morte do processo da ligação
   antes e depois do envio e a do processo de rotinas no meio da consulta foram feitas matando processos de
   verdade. Com o código real do CRM, ela ainda não foi exercitada.

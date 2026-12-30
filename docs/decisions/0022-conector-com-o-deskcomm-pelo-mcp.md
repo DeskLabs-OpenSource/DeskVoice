@@ -109,13 +109,15 @@ marcar e para remarcar:
   Se o prazo inteiro foi gasto esperando a resposta, não há conferência, e a equipe confere.
 - Antes da leitura da agenda, o cliente consulta o recibo da operação no CRM (0025). Um CRM sem essa
   consulta segue pelo caminho acima.
+- Se o CRM fala o protocolo e o manifesto dele diz que não honra a chave, a repetição não é reenviada (0025).
 - Recusa na repetição de uma escrita incerta não é negativa: "horário ocupado" pode ser a própria marcação.
 
 **O que permite dizer "está marcado" (29/12/2026).** A resposta de `crm_find_and_book_appointment` com
 `agenda_externa_nunca_lida: false` e sem `aguarda_confirmacao`. Sem o campo, o CRM não sabe o que valia
 quando marcou, e a fala é "a equipe ainda confirma". `crm_book_appointment` e `crm_reschedule_appointment`
 não trazem o campo: ali só vale o mesmo horário, do mesmo atendimento, consultado na mesma ligação com a
-agenda conferida. Consulta de outro atendimento ou de outro horário não prova nada.
+agenda conferida. Consulta de outro atendimento ou de outro horário não prova nada. Na remarcação, a resposta
+precisa ainda dizer que o compromisso está `confirmed`: quando ele já estava no horário, o CRM devolve só o id.
 
 **O tamanho das respostas (29/12/2026).** Num serviço com salas, o CRM manda uma linha por horário da
 grade, livre ou não, fora do `limite`: com duas salas e grade de 30 minutos, 16 KB num dia e 75 KB em sete.

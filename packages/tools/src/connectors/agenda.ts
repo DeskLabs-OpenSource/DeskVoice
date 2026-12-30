@@ -29,6 +29,8 @@ export interface AgendaReceipt {
   /** `true`: o outro sistema reconheceu a repetição e não escreveu de novo. */
   deduplicated: boolean;
   occurredAt: string;
+  /** Presente: a escrita valeu, mas alguém da equipe do outro sistema ainda precisa aprovar. */
+  awaitingApproval?: true;
 }
 
 /**
