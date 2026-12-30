@@ -1,8 +1,10 @@
 import type { Clock } from "@deskvoice/core";
 import { describe, expect, it } from "vitest";
+import { contextoDaAgenda } from "../../test/agenda";
 import { fakeLookup } from "../../test/helpers";
 import { drippingPings, fakeMcp, type McpRpc, type Reply } from "../../test/mcp-server";
 import { AgendaError, type AgendaErrorKind, type AgendaRefusal } from "./agenda";
+import { createAgendaMarcarPedido } from "../tools/agenda_marcar_pedido";
 import { createDeskcommAgendaClient, type DeskcommAgendaConfig } from "./deskcomm-agenda";
 
 /** Terça, 17/11/2026, 12h em São Paulo. */
@@ -150,10 +152,10 @@ describe("cliente da agenda do DeskcommCRM", () => {
         hasMore: false,
         provisional: false,
       });
-      // Da terça 12h até a sexta 0h de São Paulo: três dias a partir de agora, e nunca um `dia` montado em UTC.
+      // Pede a quinta, e não os dias antes dela. O dia vem com folga, porque o fuso é o da agenda, e o filtro tira o que sobra.
       expect(crm.chamadas().map(({ tool, args }) => ({ tool, args }))).toEqual([
         { tool: "crm_list_event_types", args: {} },
-        { tool: "crm_find_free_slots", args: { event_type_slug: "consulta", dias_a_frente: 3, limite: 50 } },
+        { tool: "crm_find_free_slots", args: { event_type_slug: "consulta", dia: "2026-11-18", dias_a_frente: 2, limite: 50 } },
       ]);
       expect(crm.mcp.requests.every((request) => request.url === `${CRM}/api/mcp` && request.headers.authorization === "Bearer dsk_teste")).toBe(true);
     });
@@ -191,6 +193,14 @@ describe("cliente da agenda do DeskcommCRM", () => {
       expect(error.message).not.toContain("Pergunte");
     });
 
+    it("janela que começa já: os dias a partir de agora, sem `dia`", async () => {
+      const crm = crmFalso();
+
+      await cliente(crm).freeSlots({ ...JANELA, from: AGORA.toISOString() });
+
+      expect(crm.chamadas()[1]?.args).toEqual({ event_type_slug: "consulta", dias_a_frente: 3, limite: 50 });
+    });
+
     it("fuso suposto ou agenda externa nunca lida: horário provisório, e a marcação seguinte é dita como a equipe confirma", async () => {
       for (const marca of [{ fuso_suposto: true }, { agenda_externa_nunca_lida: true }]) {
         const crm = crmFalso({ tools: { crm_find_free_slots: () => ({ ...HORARIOS, ...marca }) } });
@@ -198,9 +208,29 @@ describe("cliente da agenda do DeskcommCRM", () => {
 
         expect((await agenda.freeSlots(JANELA)).provisional).toBe(true);
         expect((await agenda.book(MARCAR)).awaitingConfirmation).toBe(true);
-        // Outra ligação, sem consulta provisória, não herda a marca.
-        expect((await agenda.book({ ...MARCAR, callId: "call-2" })).awaitingConfirmation).toBe(false);
       }
+    });
+
+    it("só o mesmo horário do mesmo atendimento, conferido nesta ligação, diz que está reservado", async () => {
+      const crm = crmFalso();
+      const agenda = cliente(crm);
+      await agenda.freeSlots(JANELA);
+
+      expect((await agenda.book(MARCAR)).awaitingConfirmation).toBe(false);
+      for (const outro of [{ callId: "call-2" }, { serviceType: "Visita de Orçamento" }, { startsAt: "2026-11-19T15:00:00-03:00" }]) {
+        expect((await agenda.book({ ...MARCAR, ...outro })).awaitingConfirmation, JSON.stringify(outro)).toBe(true);
+      }
+    });
+
+    it("a consulta provisória de um horário vale mais que a conferência anterior dele", async () => {
+      let nuncaLida = false;
+      const crm = crmFalso({ tools: { crm_find_free_slots: () => ({ ...HORARIOS, agenda_externa_nunca_lida: nuncaLida }) } });
+      const agenda = cliente(crm);
+      await agenda.freeSlots(JANELA);
+      nuncaLida = true;
+      await agenda.freeSlots(JANELA);
+
+      expect((await agenda.book(MARCAR)).awaitingConfirmation).toBe(true);
     });
 
     it("ha_mais chega à ferramenta: lista cortada não é agenda cheia", async () => {
@@ -210,13 +240,138 @@ describe("cliente da agenda do DeskcommCRM", () => {
     });
   });
 
+  // O CRM manda, num serviço com salas, uma linha por horário da grade, livre ou não, fora do `limite`
+  // (`payloadDeHorarios`, CRM 1.179.0). O falso monta a resposta com os mesmos campos.
+  describe("horários de um serviço com salas", () => {
+    const DIA = 24 * 60 * 60 * 1000;
+    /** Grade das 9h às 18h de São Paulo, a cada `passo` minutos, e o recorte que o CRM faz com `dia` e `dias_a_frente`. */
+    function salas(passo: number, quantas: number) {
+      const bytes: number[] = [];
+      const responder = (args: Record<string, unknown>) => {
+        const dias = args.dias_a_frente as number;
+        const zero = args.dia === undefined ? null : Date.parse(`${String(args.dia)}T00:00:00Z`);
+        const de = zero === null ? AGORA.getTime() : Math.max(zero - 14 * 3600_000, AGORA.getTime());
+        const ate = zero === null ? de + dias * DIA : Math.max(de + dias * DIA, zero + 38 * 3600_000 + (dias - 1) * DIA);
+        const grade: number[] = [];
+        for (let dia = Date.parse("2026-11-17T12:00:00Z"); dia < ate; dia += DIA) for (let m = 0; m < 540; m += passo) if (dia + m * 60_000 >= de && dia + m * 60_000 < ate) grade.push(dia + m * 60_000);
+        const livres = grade.filter((at) => zero === null || at - 3 * 3600_000 >= zero);
+        // Espalhados pelos dias, como o CRM corta.
+        const escolhidos = livres.length <= (args.limite as number) ? livres : livres.filter((_, i) => i % Math.ceil(livres.length / (args.limite as number)) === 0);
+        const iso = (at: number) => new Date(at).toISOString();
+        const resposta = {
+          ...HORARIOS,
+          horarios: escolhidos.map((at) => ({ dia: iso(at).slice(0, 10), inicio: iso(at), fim: iso(at + passo * 60_000), quando: "Qui 19/11 às 14:00" })),
+          total_de_horarios: livres.length,
+          ha_mais: livres.length > escolhidos.length,
+          servico: {
+            modo: "individual",
+            revisao: 1,
+            horarios: grade.map((at) => ({
+              inicio: iso(at), fim: iso(at + passo * 60_000), disponivel: true, motivo: null, capacidade: 1, vagas: 1, duracao_minutos: passo, cobertura_verificada: true,
+              lugares_livres: Array.from({ length: quantas }, (_, i) => ({ id: CONTATO, nome: `Sala ${i + 1}` })),
+            })),
+            reserva: "nao_executada",
+          },
+        };
+        bytes.push(JSON.stringify(JSON.stringify(resposta)).length);
+        return resposta;
+      };
+      return { responder, bytes };
+    }
+    const consultas = (crm: ReturnType<typeof crmFalso>) => crm.chamadas().filter(({ tool }) => tool === "crm_find_free_slots").map(({ args }) => args);
+
+    it.each([
+      ["um dia", "2026-11-19T00:00:00-03:00", "2026-11-20T00:00:00-03:00"],
+      ["sete dias, o padrão", AGORA.toISOString(), "2026-11-24T15:00:00.000Z"],
+    ])("duas salas, %s: passa de 16 KB, cabe numa resposta e traz os horários", async (_label, from, to) => {
+      const { responder, bytes } = salas(30, 2);
+      const crm = crmFalso({ tools: { crm_find_free_slots: responder } });
+
+      const agenda = await cliente(crm).freeSlots({ ...JANELA, from, to });
+
+      expect(bytes).toHaveLength(1);
+      expect(bytes[0]).toBeGreaterThan(16 * 1024);
+      expect(agenda.slots.length).toBeGreaterThan(17);
+    });
+
+    it("um dia com salas: todos os horários do dia pedido, e só dele", async () => {
+      const crm = crmFalso({ tools: { crm_find_free_slots: salas(30, 2).responder } });
+
+      const { slots, hasMore } = await cliente(crm).freeSlots(JANELA);
+
+      expect(slots.map((slot) => slot.startsAt)).toEqual(Array.from({ length: 18 }, (_, i) => new Date(Date.parse("2026-11-19T12:00:00Z") + i * 30 * 60_000).toISOString()));
+      expect(hasMore).toBe(false);
+    });
+
+    it("acima do teto: pede menos dias, junta os pedaços e não perde horário", async () => {
+      // Três horários por dia e muitas salas: cada linha é grande, e sete dias não cabem.
+      const { responder, bytes } = salas(180, 90);
+      const crm = crmFalso({ tools: { crm_find_free_slots: responder } });
+
+      const { slots, hasMore } = await cliente(crm).freeSlots({ ...JANELA, from: AGORA.toISOString(), to: "2026-11-24T15:00:00.000Z" });
+
+      expect(bytes[0]).toBeGreaterThan(128 * 1024);
+      expect(consultas(crm).length).toBeGreaterThan(2);
+      // Três por dia: dois ainda na terça, seis dias inteiros e um na última manhã.
+      const esperados: string[] = [];
+      for (let dia = Date.parse("2026-11-17T12:00:00Z"); dia < Date.parse("2026-11-25T00:00:00Z"); dia += DIA)
+        for (const h of [0, 3, 6]) if (dia + h * 3600_000 >= AGORA.getTime() && dia + h * 3600_000 < Date.parse("2026-11-24T15:00:00Z")) esperados.push(new Date(dia + h * 3600_000).toISOString());
+      expect(slots.map((slot) => slot.startsAt)).toEqual(esperados);
+      expect(hasMore).toBe(false);
+    });
+
+    it("período longo acima do teto: para no limite de horários e diz que há mais", async () => {
+      const { responder, bytes } = salas(30, 2);
+      const crm = crmFalso({ tools: { crm_find_free_slots: responder } });
+
+      const { slots, hasMore } = await cliente(crm).freeSlots({ ...JANELA, from: AGORA.toISOString(), to: "2027-01-15T15:00:00.000Z" });
+
+      expect(bytes[0]).toBeGreaterThan(128 * 1024);
+      expect(slots.length).toBeGreaterThan(0);
+      expect(hasMore).toBe(true);
+      expect(consultas(crm).length).toBeLessThanOrEqual(6);
+    });
+
+    it("um pedaço seguinte falha: o que já veio vale, e a lista diz que não está completa", async () => {
+      const { responder } = salas(180, 90);
+      let pedidos = 0;
+      const crm = crmFalso({
+        tools: { crm_find_free_slots: responder },
+        quebra: (tool) => (tool === "crm_find_free_slots" && (pedidos += 1) === 3 ? json({}, 502) : undefined),
+      });
+
+      const { slots, hasMore } = await cliente(crm).freeSlots({ ...JANELA, from: AGORA.toISOString(), to: "2026-11-24T15:00:00.000Z" });
+
+      expect(slots.length).toBeGreaterThan(0);
+      expect(hasMore).toBe(true);
+    });
+
+    it("nem um dia cabe: indisponível, e nunca agenda vazia", async () => {
+      const crm = crmFalso({ tools: { crm_find_free_slots: salas(5, 40).responder } });
+
+      await rejeita(cliente(crm).freeSlots(JANELA), "unavailable");
+    });
+
+    it("horário pedido ocupado num serviço com salas: a lista do dia passa de 16 KB, e as alternativas chegam", async () => {
+      const { responder, bytes } = salas(30, 2);
+      const crm = crmFalso({
+        tools: { crm_find_and_book_appointment: () => ({ ...responder({ dia: "2026-11-19", dias_a_frente: 1, limite: 24 }), marcado: false, motivo: "horario_indisponivel", mensagem: "x" }) },
+      });
+
+      const result = await cliente(crm).bookAt({ serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" });
+
+      expect(bytes[0]).toBeGreaterThan(16 * 1024);
+      expect(result.booked === false && result.alternatives.length > 0).toBe(true);
+    });
+  });
+
   describe("marcar", () => {
     it("acha o contato de quem ligou, marca com a chave de idempotência e devolve o compromisso", async () => {
       const crm = crmFalso();
 
       const marcado = await cliente(crm).book(MARCAR);
 
-      expect(marcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-19T17:00:00+00:00", awaitingConfirmation: false });
+      expect(marcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-19T17:00:00+00:00", awaitingConfirmation: true });
       const chamadas = crm.chamadas();
       expect(chamadas.map(({ tool, args }) => ({ tool, args }))).toEqual([
         { tool: "crm_list_event_types", args: {} },
@@ -391,15 +546,37 @@ describe("cliente da agenda do DeskcommCRM", () => {
   });
 
   describe("remarcar", () => {
-    it("move o compromisso, sem chave de idempotência (o CRM não a repassa na remarcação)", async () => {
+    it("move o compromisso com a chave de idempotência no cabeçalho, e nunca como argumento", async () => {
       const crm = crmFalso();
 
       const remarcado = await cliente(crm).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" });
 
-      expect(remarcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-20T17:00:00+00:00", awaitingConfirmation: false });
+      expect(remarcado).toEqual({ id: COMPROMISSO, startsAt: "2026-11-20T17:00:00+00:00", awaitingConfirmation: true });
       const [chamada] = crm.chamadas();
-      expect(chamada).toMatchObject({ tool: "crm_reschedule_appointment", args: { appointment_id: COMPROMISSO, new_starts_at: "2026-11-20T14:00:00-03:00" } });
-      expect(chamada?.headers).not.toHaveProperty("idempotency-key");
+      // Só o cabeçalho: um CRM anterior à 1.128.0 o ignora, e um argumento novo é contrato que ele não tem.
+      expect(chamada?.args).toEqual({ appointment_id: COMPROMISSO, new_starts_at: "2026-11-20T14:00:00-03:00" });
+      expect(chamada?.headers["idempotency-key"]).toBe(CHAVE);
+    });
+
+    describe("a remarcação só é dita como certa com o horário conferido para o atendimento do compromisso", () => {
+      const QUINTA = { appointmentId: COMPROMISSO, startsAt: "2026-11-19T14:00:00-03:00", callId: "call-1" };
+      const comTipo = (slug: string) => ({ ...COMPROMISSOS, compromissos: COMPROMISSOS.compromissos.map((item) => ({ ...item, tipo: { id: CONTATO, slug, nome: slug } })) });
+
+      it.each<[string, Partial<CrmFalsoOptions>, boolean]>([
+        ["o mesmo atendimento", { tools: { crm_list_appointments: () => comTipo("consulta") } }, false],
+        ["outro atendimento", { tools: { crm_list_appointments: () => comTipo("visita-de-orcamento") } }, true],
+        ["CRM que não diz o atendimento", {}, true],
+        ["compromisso à espera da equipe", { tools: { crm_list_appointments: () => comTipo("consulta"), crm_reschedule_appointment: () => ({ remarcado: true, compromisso: { ...MARCADO.compromisso, status: "pending" } }) } }, true],
+        // A repetição num CRM anterior à 1.128.0: o compromisso já está no horário, e a resposta não diz a situação dele.
+        ["CRM que não diz a situação do compromisso", { tools: { crm_list_appointments: () => comTipo("consulta"), crm_reschedule_appointment: () => ({ remarcado: true, compromisso: { id: COMPROMISSO, inalterado: true } }) } }, true],
+        ["agenda externa nunca lida", { tools: { crm_list_appointments: () => comTipo("consulta"), crm_find_free_slots: () => ({ ...HORARIOS, agenda_externa_nunca_lida: true }) } }, true],
+      ])("%s", async (_label, options, awaiting) => {
+        const agenda = cliente(crmFalso(options));
+        await agenda.upcoming({ callerE164: QUEM_LIGOU, callId: "call-1" });
+        await agenda.freeSlots(JANELA);
+
+        expect((await agenda.reschedule(QUINTA)).awaitingConfirmation).toBe(awaiting);
+      });
     });
 
     it("remarcar para o mesmo horário: o CRM devolve só o id, e o horário é o pedido", async () => {
@@ -417,6 +594,135 @@ describe("cliente da agenda do DeskcommCRM", () => {
       ["resposta fora da forma", { tools: { crm_reschedule_appointment: () => ({ remarcado: true }) } }, "uncertain"],
     ])("%s: rejeita", async (_label, options, kind, refusal) => {
       await rejeita(cliente(crmFalso(options), { timeoutSeconds: 0.2 }).reschedule({ appointmentId: COMPROMISSO, startsAt: "2026-11-20T14:00:00-03:00", callId: "call-1" }), kind, refusal);
+    });
+  });
+
+  describe("resultado incerto: a mesma operação guarda a identidade", () => {
+    const SEXTA = "2026-11-20T14:00:00-03:00";
+    const SEXTA_EM_UTC = "2026-11-20T17:00:00Z";
+    const SEGUNDA = "2026-11-23T14:00:00-03:00";
+    const VAZIA = { compromissos: [], proximo: null };
+
+    /** Um cliente com uma chave nova por operação, para ver quando ela se repete. */
+    function comChaves(crm: ReturnType<typeof crmFalso>, timeoutSeconds?: number) {
+      let next = 0;
+      return createDeskcommAgendaClient(
+        { baseUrl: CRM, token: "dsk_teste", ...(timeoutSeconds !== undefined && { timeoutSeconds }) },
+        { clock: { now: () => AGORA }, net: { fetch: crm.fetch, lookup: fakeLookup() }, newIdempotencyKey: () => `chave-${(next += 1)}` },
+      );
+    }
+    const escritas = (crm: ReturnType<typeof crmFalso>, tool: string) =>
+      crm.chamadas().filter((chamada) => chamada.tool === tool).map((chamada) => ({ key: chamada.headers["idempotency-key"], args: chamada.args }));
+    const remarcar = (startsAt: string, callId = "call-1") => ({ appointmentId: COMPROMISSO, startsAt, callId });
+    const remarcado = (args: Record<string, unknown>) => ({ remarcado: true, compromisso: { ...MARCADO.compromisso, starts_at: args.new_starts_at } });
+    /** Falha com HTTP 502 nas primeiras `times` chamadas da ferramenta, e depois responde. */
+    const cai = (target: string, times: number) => {
+      let failed = 0;
+      return (tool: string): Reply | undefined => (tool === target && (failed += 1) <= times ? json({}, 502) : undefined);
+    };
+
+    it("repetir o pedido leva a mesma chave e o mesmo corpo, ainda que o instante venha escrito de outro jeito", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado, crm_list_appointments: () => VAZIA }, quebra: cai("crm_reschedule_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.reschedule(remarcar(SEXTA)), "uncertain");
+      await agenda.reschedule(remarcar(SEXTA_EM_UTC));
+
+      const args = { appointment_id: COMPROMISSO, new_starts_at: SEXTA };
+      expect(escritas(crm, "crm_reschedule_appointment")).toEqual([{ key: "chave-1", args }, { key: "chave-1", args }]);
+    });
+
+    it("mudar de ideia é outra operação: sexta, segunda e sexta de novo levam três chaves", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado } });
+      const agenda = comChaves(crm);
+
+      for (const quando of [SEXTA, SEGUNDA, SEXTA]) await agenda.reschedule(remarcar(quando));
+
+      expect(escritas(crm, "crm_reschedule_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-2", "chave-3"]);
+    });
+
+    it("incerto, outro horário gravado e o primeiro de novo: a chave antiga não volta", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado, crm_list_appointments: () => VAZIA }, quebra: cai("crm_reschedule_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.reschedule(remarcar(SEXTA)), "uncertain");
+      await agenda.reschedule(remarcar(SEGUNDA));
+      await agenda.reschedule(remarcar(SEXTA));
+
+      expect(escritas(crm, "crm_reschedule_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-2", "chave-3"]);
+    });
+
+    it("outra ligação não herda a operação incerta", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: remarcado, crm_list_appointments: () => VAZIA }, quebra: cai("crm_reschedule_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.reschedule(remarcar(SEXTA)), "uncertain");
+      await agenda.reschedule(remarcar(SEXTA, "call-2"));
+
+      expect(escritas(crm, "crm_reschedule_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-2"]);
+    });
+
+    it("a resposta se perdeu e a agenda já mostra o horário novo: remarcado, sem segunda escrita", async () => {
+      const [compromisso] = COMPROMISSOS.compromissos;
+      const crm = crmFalso({
+        tools: { crm_list_appointments: () => ({ compromissos: [{ ...compromisso, id: COMPROMISSO, inicio: SEXTA_EM_UTC, situacao: "confirmed" }], proximo: null }) },
+        quebra: cai("crm_reschedule_appointment", 99),
+      });
+
+      expect(await comChaves(crm).reschedule(remarcar(SEXTA))).toEqual({ id: COMPROMISSO, startsAt: SEXTA_EM_UTC, awaitingConfirmation: true });
+
+      expect(crm.chamadas().map((chamada) => chamada.tool)).toEqual(["crm_reschedule_appointment", "crm_list_appointments"]);
+      expect(crm.chamadas()[1]?.args).toEqual({ de: "2026-11-20T17:00:00.000Z", ate: "2026-11-20T17:01:00.000Z", limite: 50 });
+    });
+
+    it.each<[string, () => unknown]>([
+      ["o compromisso não está no horário novo", () => VAZIA],
+      ["está lá outro compromisso", () => ({ compromissos: [{ ...COMPROMISSOS.compromissos[0], id: OUTRO_CONTATO, inicio: SEXTA_EM_UTC }], proximo: null })],
+      ["a conferência também falha", () => ({ motivo: "erro_interno" })],
+    ])("a conferência não prova a remarcação (%s): continua incerto, e nunca vira negativa", async (_label, listar) => {
+      const crm = crmFalso({ tools: { crm_list_appointments: listar }, quebra: cai("crm_reschedule_appointment", 99) });
+
+      await rejeita(comChaves(crm).reschedule(remarcar(SEXTA)), "uncertain");
+    });
+
+    it("recusa é resposta: não há o que conferir", async () => {
+      const crm = crmFalso({ tools: { crm_reschedule_appointment: () => ({ remarcado: false, motivo: "horario_indisponivel" }) } });
+
+      await rejeita(comChaves(crm).reschedule(remarcar(SEXTA)), "refused", "slot_unavailable");
+      expect(crm.chamadas().map((chamada) => chamada.tool)).toEqual(["crm_reschedule_appointment"]);
+    });
+
+    it("marcar de novo depois de um resultado incerto leva a mesma chave; depois de marcado, uma nova", async () => {
+      const crm = crmFalso({ quebra: cai("crm_book_appointment", 1) });
+      const agenda = comChaves(crm);
+
+      await rejeita(agenda.book(MARCAR), "uncertain");
+      await agenda.book(MARCAR);
+      await agenda.book(MARCAR);
+
+      expect(escritas(crm, "crm_book_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-1", "chave-2"]);
+    });
+
+    it("marcar o dia e a hora ditos, de novo, depois de um resultado incerto: a mesma chave", async () => {
+      const crm = crmFalso({ quebra: cai("crm_find_and_book_appointment", 1) });
+      const agenda = comChaves(crm);
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      await agenda.bookAt(pedido);
+
+      expect(escritas(crm, "crm_find_and_book_appointment").map((escrita) => escrita.key)).toEqual(["chave-1", "chave-1"]);
+    });
+
+    it("\"ocupado\" na repetição pode ser a própria marcação: continua incerto, e não oferece outro horário", async () => {
+      const ocupado = { marcado: false, motivo: "horario_indisponivel", horarios: [], fuso_da_regra: "America/Sao_Paulo", fuso_suposto: false, agenda_externa_nunca_lida: false };
+      const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ocupado }, quebra: cai("crm_find_and_book_appointment", 1) });
+      const agenda = comChaves(crm);
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1" };
+
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      expect(await agenda.bookAt({ ...pedido, time: "15:00" })).toMatchObject({ booked: false });
     });
   });
 
@@ -510,10 +816,43 @@ describe("cliente da agenda do DeskcommCRM", () => {
       expect(marcado.awaitingConfirmation).toBe(true);
     });
 
-    it("agenda externa nunca lida: a marcação é dita como a equipe confirma", async () => {
-      const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ({ ...MARCADO, agenda_externa_nunca_lida: true }) } });
+    it.each<[string, Record<string, unknown>, boolean]>([
+      ["agenda conferida", { agenda_externa_nunca_lida: false }, false],
+      ["agenda externa nunca lida", { agenda_externa_nunca_lida: true }, true],
+      ["o CRM não sabe, e omite o campo", {}, true],
+      ["conferida, mas o atendimento pede aprovação", { agenda_externa_nunca_lida: false, aguarda_confirmacao: true }, true],
+    ])("%s: a fala da marcação", async (_label, campos, awaiting) => {
+      const crm = crmFalso({ tools: { crm_find_and_book_appointment: () => ({ ...MARCADO, ...campos }) } });
 
-      expect(await cliente(crm).bookAt(PEDIDO)).toMatchObject({ booked: true, appointment: { awaitingConfirmation: true } });
+      expect(await cliente(crm).bookAt(PEDIDO)).toMatchObject({ booked: true, appointment: { awaitingConfirmation: awaiting } });
+    });
+
+    it.each<[string, Record<string, unknown>, RegExp, RegExp]>([
+      ["com a mesma ressalva", { agenda_externa_nunca_lida: true }, /a equipe ainda confirma/, /Horário marcado/],
+      ["sem o campo (marcação gravada por um CRM anterior)", {}, /a equipe ainda confirma/, /Horário marcado/],
+      ["com a agenda conferida", { agenda_externa_nunca_lida: false }, /Horário marcado/, /a equipe ainda confirma/],
+    ])("a resposta se perde e o pedido repetido volta %s: o mesmo compromisso e o texto certo ao agente", async (_label, campos, diz, naoDiz) => {
+      let vezes = 0;
+      const crm = crmFalso({
+        tools: { crm_find_and_book_appointment: () => ({ ...MARCADO, ...campos }) },
+        quebra: (tool) => (tool === "crm_find_and_book_appointment" && (vezes += 1) === 1 ? json({}, 502) : undefined),
+      });
+      const agenda = cliente(crm);
+      // Outro horário consultado e conferido na mesma ligação não serve de prova para este.
+      await agenda.freeSlots({ ...JANELA, serviceType: "consulta" });
+      const marcarPedido = createAgendaMarcarPedido({ agenda });
+      const ctx = { ...contextoDaAgenda(), callId: "call-1" };
+      const input = { service_type: PEDIDO.serviceType, day: PEDIDO.day, time: PEDIDO.time, confirmed: true };
+
+      const primeira = await marcarPedido.run(input, ctx);
+      expect(primeira).toMatchObject({ ok: false, outcome: "unknown" });
+      const segunda = await marcarPedido.run(input, ctx);
+
+      expect(segunda).toMatchObject({ ok: true, data: { appointmentId: COMPROMISSO } });
+      expect(segunda.message).toMatch(diz);
+      expect(segunda.message).not.toMatch(naoDiz);
+      const escritas = crm.chamadas().filter(({ tool }) => tool === "crm_find_and_book_appointment");
+      expect(new Set(escritas.map(({ headers }) => headers["idempotency-key"])).size).toBe(1);
     });
 
     it.each<[string, Partial<CrmFalsoOptions>, AgendaErrorKind, AgendaRefusal?]>([

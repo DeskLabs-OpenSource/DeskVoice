@@ -89,8 +89,33 @@ continua como a 0001 descreve.
 - **O CRM precisa ser alcançado por endereço público.** O `safeFetch` recusa destino privado, e esta
   decisão não o afrouxa. Um CRM no mesmo servidor, por endereço privado, volta a ser pergunta.
 - **O que falta no CRM fica com o CRM:** nota de conversa por token (resumo da ligação), origem do
-  contato por token, criação de contato sem afirmar WhatsApp, e a chave de idempotência também na
-  remarcação. O DeskVoice não contorna nenhuma dessas faltas.
+  contato por token e criação de contato sem afirmar WhatsApp. O DeskVoice não contorna nenhuma
+  dessas faltas. A chave de idempotência na remarcação, que estava nesta lista, chegou no CRM 1.128.0.
+
+**Resultado incerto (29/12/2026).** Quando o pedido de escrita sai e a resposta não volta, vale para
+marcar e para remarcar:
+
+- Repetir o mesmo pedido, na mesma ligação, leva a mesma `Idempotency-Key` e o mesmo corpo. Depois de
+  gravado, ou se o pedido muda, a chave é nova: voltar a um horário anterior é outra intenção.
+- A chave vai só no cabeçalho. Um CRM anterior à 1.128.0 a ignora na remarcação, e por isso o cliente
+  nunca repete uma escrita por conta própria.
+- Na remarcação, o cliente confere a agenda por leitura com o que sobrou do prazo. Achou o compromisso
+  no horário novo: remarcado. Não achou: continua incerto, porque a escrita pode ainda estar correndo.
+  Se o prazo inteiro foi gasto esperando a resposta, não há conferência, e a equipe confere.
+- "Horário ocupado" na repetição de uma marcação incerta não é recusa: pode ser a própria marcação.
+
+**O que permite dizer "está marcado" (29/12/2026).** A resposta de `crm_find_and_book_appointment` com
+`agenda_externa_nunca_lida: false` e sem `aguarda_confirmacao`. Sem o campo, o CRM não sabe o que valia
+quando marcou, e a fala é "a equipe ainda confirma". `crm_book_appointment` e `crm_reschedule_appointment`
+não trazem o campo: ali só vale o mesmo horário, do mesmo atendimento, consultado na mesma ligação com a
+agenda conferida. Consulta de outro atendimento ou de outro horário não prova nada. Na remarcação, a resposta
+precisa ainda dizer que o compromisso está `confirmed`: quando ele já estava no horário, o CRM devolve só o id.
+
+**O tamanho das respostas (29/12/2026).** Num serviço com salas, o CRM manda uma linha por horário da
+grade, livre ou não, fora do `limite`: com duas salas e grade de 30 minutos, 16 KB num dia e 75 KB em sete.
+O cliente da agenda lê até 128 KB por resposta (o teto geral segue em 16 KB), pede a partir do dia em que a
+janela começa e, se não couber, pede menos dias e junta os pedaços, em até seis pedidos. O que ficar de fora
+sai como "há mais horários", nunca como agenda cheia. Um dia só que passe de 128 KB continua sem resposta.
 
 **Fatias:** a ordem e o que cada uma entrega estão na issue
 [#330](https://github.com/DeskLabs-OpenSource/DeskVoice/issues/330). Este registro só fixa a porta e

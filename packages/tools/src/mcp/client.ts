@@ -25,7 +25,10 @@ import { MCP_DEFAULT_HEADER, type RegisteredMcpServer } from "./servers";
 export type McpEndpoint = Pick<RegisteredMcpServer, "slug" | "url" | "headerName" | "secret" | "timeoutSeconds">;
 
 /** O que o cliente aceita de fora: em teste, `fetch`, `lookup` e o prazo falsos. */
-export type McpNet = Pick<SafeFetchOptions, "fetch" | "lookup" | "timeoutMs">;
+export type McpNet = Pick<SafeFetchOptions, "fetch" | "lookup" | "timeoutMs"> & {
+  /** O teto de bytes de cada resposta, para quem conhece o tamanho do que pede. Ausente: o da `safeFetch`. */
+  maxBytes?: number;
+};
 
 /** O teto de bytes de `tools/list`, somado em todas as páginas. */
 export const MCP_LIST_MAX_BYTES = 256 * 1024;
@@ -48,6 +51,11 @@ export class McpProtocolError extends Error {
   ) {
     super(message);
   }
+}
+
+/** A resposta passou do teto de bytes: o servidor respondeu, e quem chama pode pedir menos. */
+export class McpResponseTooLargeError extends McpProtocolError {
+  override name = "McpResponseTooLargeError";
 }
 
 /** O servidor respondeu com HTTP de erro. */
@@ -199,7 +207,7 @@ class Session {
     const response = await this.post({ id, method, params }, maxBytes, id);
     if (!response.ok) throw new McpHttpError(response.status, response.headers?.["www-authenticate"]);
     // Nunca se lê JSON pela metade.
-    if (response.truncated) throw new McpProtocolError(`MCP response to ${method} is larger than the limit`);
+    if (response.truncated) throw new McpResponseTooLargeError(`MCP response to ${method} is larger than the limit`);
     const sse = (response.headers?.["content-type"] ?? "").toLowerCase().startsWith("text/event-stream");
     let raw: unknown;
     if (sse) {

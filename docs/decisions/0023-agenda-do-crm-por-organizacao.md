@@ -27,8 +27,8 @@ organizações, o que a 0022 proíbe.
    `crmUrl`, ou com outro conector, a organização não tem agenda, e nada muda para ela.
 2. **A sessão resolve o cliente pelo `OrgQuery` da ligação**, uma vez por ligação, e o entrega à
    ferramenta por `ToolContext.agenda`. A ferramenta usa `ctx.agenda ?? deps.agenda`: o segundo fica
-   para o teste. Um cliente por ligação, e não um cache por organização, porque o cliente guarda se a
-   última consulta da ligação veio provisória, e a marcação que vem dela é dita como "a equipe confirma".
+   para o teste. Um cliente por ligação, e não um cache por organização, porque o cliente guarda os
+   horários que a ligação consultou com a agenda conferida, e só a marcação de um deles é dita como certa.
 3. **A disponibilidade da agenda é decidida por organização.** As ferramentas de agenda declaram
    `needsAgenda: true`. A sessão as oferece ao motor quando a organização tem agenda, mesmo com
    `available: false` no processo; a tela (`GET /api/v1/tools`) as lista para marcar nas mesmas
