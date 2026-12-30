@@ -105,17 +105,34 @@ export const TASK_INTERRUPTED = "the process stopped while running this task";
 /**
  * Devolve à fila a tarefa que ficou `running` porque o processo dela morreu, e diz quantas. A que já gastou
  * as tentativas fica `failed`: pode ser ela que derruba o processo. Quem a pega de novo sabe, por
- * `interrupted`, que a vez anterior pode ter agido fora do banco. Sem `claimed_at`, quem a largou foi a
- * versão anterior, que na parada reivindicava tarefa sem rodar: essa volta sem a marca, como sempre voltou.
+ * `interrupted`, que a vez anterior pode ter agido fora do banco.
+ *
+ * Sem `claimed_at`, quem a largou foi a versão anterior, que na parada reivindicava tarefa sem rodar: essa
+ * volta sem a marca, com direito a mais uma tentativa.
+ *
+ * A transcrição desistida deixa o resumo na fila, como o `catch` dela deixaria: sem ele, o aviso ao dono, a
+ * nota e o desfecho da ligação não saem.
  */
 export async function requeueStaleTasks(db: Db, now: Date): Promise<{ queued: number; failed: number }> {
   const rows = await withSystem(db, (q) =>
     q.many<{ status: "queued" | "failed" }>(
-      `update tasks set last_error = case when claimed_at is null and attempts < $3 then last_error else $2 end,
-              status = case when attempts >= $3 then 'failed' else 'queued' end,
-              run_at = case when attempts >= $3 then run_at else $1::timestamptz end
-        where status = 'running' and ${STALE_AT} <= $1::timestamptz
-        returning status`,
+      `with stale as (
+         select id, claimed_at is not null as ran, claimed_at is not null and attempts >= $3 as spent
+           from tasks where status = 'running' and ${STALE_AT} <= $1::timestamptz
+            for update skip locked
+       ), returned as (
+         update tasks t set last_error = case when ran then $2 else last_error end,
+                attempts = case when ran then attempts else least(attempts, $3 - 1) end,
+                status = case when spent then 'failed' else 'queued' end,
+                run_at = case when spent then run_at else $1::timestamptz end
+           from stale where t.id = stale.id
+         returning t.status, t.kind, t.organization_id, t.call_id
+       ), summary as (
+         insert into tasks (organization_id, call_id, kind, payload, run_at)
+         select organization_id, call_id, 'summarize_call', '{}', $1::timestamptz
+           from returned where status = 'failed' and kind = 'transcribe_call' and call_id is not null
+       )
+       select status from returned`,
       [now, TASK_INTERRUPTED, MAX_TASK_ATTEMPTS],
     ),
   );
