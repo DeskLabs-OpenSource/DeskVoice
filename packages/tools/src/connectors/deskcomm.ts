@@ -80,11 +80,14 @@ const message = z.looseObject({
   }),
 });
 const SENT = new Set(["sent", "delivered", "read"]);
+/** Os `error_code` que o CRM grava, com `failed`, antes de falar com o canal e sem a marca de recusa definitiva. */
+const BLOCKED_BEFORE_SENDING = new Set(["channel_archived", "channel_disabled", "missing_phone_number", "pre_go_live", "pre_go_live_indisponivel"]);
 
 /**
  * O que o CRM diz da mensagem que aceitou. `failed` só prova que não saiu quando o CRM marca a recusa
- * como definitiva; sem a marca, pode ser o prazo do canal vencido depois de a mensagem sair. `queued`,
- * `sending`, status que esta versão não conhece e corpo fora da forma também não são envio confirmado.
+ * como definitiva ou diz que a barrou antes do canal; fora isso, pode ser o prazo do canal vencido
+ * depois de a mensagem sair. `queued`, `sending`, status que esta versão não conhece e corpo fora da
+ * forma também não são envio confirmado.
  */
 function assertSent(body: string): void {
   let parsed: ReturnType<typeof message.safeParse> | undefined;
@@ -97,7 +100,8 @@ function assertSent(body: string): void {
   const { status, error_code, metadata, resultado_incerto } = parsed.data.data;
   if (SENT.has(status)) return;
   const said = `${LABEL} accepted the message with status ${JSON.stringify(status.slice(0, 40))}${error_code ? ` (${error_code.slice(0, 80)})` : ""}`;
-  if (status === "failed" && resultado_incerto !== true && metadata?.falha_de_envio?.natureza === "permanente") throw new Error(said);
+  const refused = metadata?.falha_de_envio?.natureza === "permanente" || (error_code != null && BLOCKED_BEFORE_SENDING.has(error_code));
+  if (status === "failed" && resultado_incerto !== true && refused) throw new Error(said);
   throw new UncertainSendError(said);
 }
 
