@@ -118,7 +118,8 @@ services:
     <<: *app
     image: ${DESKVOICE_IMAGE_PREFIX:-localhost}/deskvoice-routines:${DESKVOICE_VERSION:-dev}
     build: { context: .., target: routines, args: { APP_VERSION: "${DESKVOICE_VERSION:-dev}" } }
-    # Na atualização, a rotina em curso termina antes de o processo sair. O padrão de 10 s a mataria no meio.
+    # Na parada, a rotina em curso costuma terminar antes de o processo sair; o padrão de 10 s a mataria no
+    # meio. Transcrição lenta pode passar disso e volta pela fila; o install/update.sh espera mais.
     stop_grace_period: 90s
     # A entrega dos avisos por WhatsApp (`deliver_notification`) roda neste processo.
     environment:
