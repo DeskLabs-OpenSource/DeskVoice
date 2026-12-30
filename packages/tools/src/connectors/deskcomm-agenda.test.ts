@@ -567,6 +567,8 @@ describe("cliente da agenda do DeskcommCRM", () => {
         ["outro atendimento", { tools: { crm_list_appointments: () => comTipo("visita-de-orcamento") } }, true],
         ["CRM que não diz o atendimento", {}, true],
         ["compromisso à espera da equipe", { tools: { crm_list_appointments: () => comTipo("consulta"), crm_reschedule_appointment: () => ({ remarcado: true, compromisso: { ...MARCADO.compromisso, status: "pending" } }) } }, true],
+        // A repetição num CRM anterior à 1.128.0: o compromisso já está no horário, e a resposta não diz a situação dele.
+        ["CRM que não diz a situação do compromisso", { tools: { crm_list_appointments: () => comTipo("consulta"), crm_reschedule_appointment: () => ({ remarcado: true, compromisso: { id: COMPROMISSO, inalterado: true } }) } }, true],
         ["agenda externa nunca lida", { tools: { crm_list_appointments: () => comTipo("consulta"), crm_find_free_slots: () => ({ ...HORARIOS, agenda_externa_nunca_lida: true }) } }, true],
       ])("%s", async (_label, options, awaiting) => {
         const agenda = cliente(crmFalso(options));

@@ -527,7 +527,8 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
             if (!parsed.success) throw refusalOf("crm_reschedule_appointment", payload, true);
             const appointment = parsed.data.compromisso;
             const startsAt = "starts_at" in appointment && typeof appointment.starts_at === "string" ? appointment.starts_at : request.startsAt;
-            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status === "pending" || !rescheduleChecked(request) };
+            // Sem a situação do compromisso (`inalterado`), não se sabe se a equipe já o confirmou.
+            return { id: appointment.id, startsAt, awaitingConfirmation: appointment.status !== "confirmed" || !rescheduleChecked(request) };
           },
         );
       } catch (error) {
