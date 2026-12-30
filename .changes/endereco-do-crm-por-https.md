@@ -4,7 +4,7 @@ section: changed
 title: O endereço do CRM precisa começar com https
 ---
 
-O conector do DeskcommCRM leva um token de acesso, e por isso a tela só aceita endereço novo que comece com `https://`. Quem já tinha um endereço em `http://` gravado não perde nada: as mensagens e a agenda continuam funcionando, dá para trocar o canal, e a tela do WhatsApp e a Saúde passam a mostrar um aviso. Crédito: @melgarafael.
+O conector do DeskcommCRM leva um token de acesso, e por isso a tela só aceita endereço novo que comece com `https://`. Quem já tinha um endereço em `http://` gravado não perde nada: as mensagens e a agenda continuam funcionando, dá para trocar o canal, e a tela do WhatsApp passa a mostrar um aviso. Com a agenda do CRM ligada, a Saúde também avisa. Crédito: @melgarafael.
 
 ## Requer atenção
 
