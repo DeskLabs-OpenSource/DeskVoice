@@ -122,6 +122,10 @@ describe("review_call: os quatro casos", () => {
     await expectOpened(await scene("review transfer failed", [["tool_called", { name: "transfer_to_human", args: {} }], toolResult("transfer_to_human", false)]), "transfer_failed");
   });
 
+  it.each(["unconfirmed_send", "settle_agenda_write"])("2. a pendência que a conferência abriu sozinha (%s) não esconde a transferência que falhou", async (source) => {
+    await expectOpened(await scene(`review transfer failed ${source}`, [toolResult("transfer_to_human", false), ["follow_up_created", { followUpId: "x", source }]]), "transfer_failed");
+  });
+
   it("3. quem ligou desligou com uma aprovação pedida e não decidida", async () => {
     const s = await scene(
       "review hangup approval",

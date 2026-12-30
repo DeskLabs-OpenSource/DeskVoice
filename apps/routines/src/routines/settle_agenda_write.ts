@@ -113,7 +113,7 @@ const routine: Routine = {
     const now = deps.clock.now();
     const claimed = await withOrg(deps.db, task.organizationId, async (q) => {
       const write = await claimAgendaWrite(q, idempotencyKey, now);
-      if (write === null || (write.outcome !== null && (await dropToldAgendaWrite(q, write)))) return null;
+      if (write === null || (await dropToldAgendaWrite(q, write))) return null;
       const policy = await q.one<{ timezone: string }>("select timezone from outbound_policy where organization_id = $1", [task.organizationId]);
       return { write, timezone: policy?.timezone ?? "America/Sao_Paulo" };
     });
