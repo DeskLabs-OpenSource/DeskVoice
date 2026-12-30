@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { enqueueTask, withOrg, type OrgQuery } from "@deskvoice/core";
-import { checkDeskcomm, loadWhatsAppConnector, sendWhatsApp, type DeskcommCheck } from "@deskvoice/tools/whatsapp";
+import { checkDeskcomm, loadWhatsAppConnector, sendWhatsApp, UncertainSendError, type DeskcommCheck } from "@deskvoice/tools/whatsapp";
 import { WahaError, sendViaWaha, wahaEnsureSession, wahaGetQr, wahaGetSession, wahaLogoutSession, wahaSessionName, wahaStartSession, wahaStopSession, type WahaSession } from "@deskvoice/tools/waha";
 import { z } from "zod";
 import en from "../i18n/en/whatsapp";
@@ -88,6 +89,7 @@ async function waha<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
+    if (error instanceof UncertainSendError) throw new ApiError(502, "whatsapp_unconfirmed", error.message);
     if (!(error instanceof WahaError)) throw error;
     if (error.code === "not_configured") throw new ApiError(409, "whatsapp_unavailable", error.message);
     if (error.code === "session_not_working") throw new ApiError(409, "whatsapp_not_connected", error.message);
@@ -303,9 +305,10 @@ export async function sendTest(deps: ServerDeps, session: Session, to: string | 
   const connector = await withOrg(deps.db, session.organizationId, (q) => loadWhatsAppConnector(q, deps.secretKey));
   if (connector !== null && connector.type !== "waha") {
     try {
-      const { addressVerified } = await sendWhatsApp(connector, { to, text }, { fetch: deps.fetch, lookup: deps.lookup });
+      const { addressVerified } = await sendWhatsApp(connector, { to, text, idempotencyKey: randomUUID() }, { fetch: deps.fetch, lookup: deps.lookup });
       return { to, addressVerified };
     } catch (error) {
+      if (error instanceof UncertainSendError) throw new ApiError(502, "whatsapp_unconfirmed", error.message);
       // Recusa do destino é frase da tela; o detalhe técnico vai junto e fica no log.
       throw new ApiError(502, "whatsapp_connector_refused", error instanceof Error ? error.message : String(error));
     }

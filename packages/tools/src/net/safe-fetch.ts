@@ -61,6 +61,33 @@ export class SafeFetchTimeoutError extends Error {
   override name = "SafeFetchTimeoutError";
 }
 
+/**
+ * O pedido pode ter surtido efeito do outro lado, e quem chama não tem como saber: passou do prazo, a
+ * conexão caiu depois de aberta, ou a resposta não diz o que aconteceu. Não é falha: repetir às cegas
+ * pode fazer o efeito duas vezes.
+ */
+export class UncertainSendError extends Error {
+  override name = "UncertainSendError";
+}
+
+// Falhas que só existem antes de a conexão ficar pronta: nenhum byte do pedido saiu.
+const BEFORE_CONNECTING = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|ERR_TLS_CERT_ALTNAME_INVALID|CERT_\w+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_\w+)$/;
+
+/** A conexão nem chegou a abrir (recusada, nome que não resolve, certificado que não confere). */
+export function neverConnected(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { code, syscall } = error as NodeJS.ErrnoException;
+  return syscall === "connect" || (typeof code === "string" && BEFORE_CONNECTING.test(code)) || neverConnected(error.cause);
+}
+
+const unsent = new WeakSet<Error>();
+
+/**
+ * O erro que o `safeFetch` lançou prova que o pedido não saiu. Falso na dúvida: prazo, conexão cortada
+ * e qualquer falha depois de o destino responder com um redirecionamento.
+ */
+export const provenUnsent = (error: unknown): boolean => error instanceof Error && unsent.has(error);
+
 /** O destino respondeu com redirecionamento a um pedido feito com `redirect: "error"`. */
 export class SafeFetchRedirectError extends Error {
   override name = "SafeFetchRedirectError";
@@ -170,23 +197,31 @@ export async function safeFetch(target: string, request: SafeRequest = {}, optio
   const agent = options.fetch ? undefined : new Agent({ connect: { lookup: guardedLookup(lookup) } });
   // O `Response` do undici tem a mesma forma do global nas partes usadas aqui.
   const doFetch: Fetch = options.fetch ?? ((url, init) => undiciFetch(url, { ...init, dispatcher: agent }) as unknown as Promise<Response>);
+  const progress: Progress = { requested: false, answered: false };
   try {
-    return await follow(target, request, doFetch, lookup, options);
-  } catch (error) {
+    return await follow(target, request, doFetch, lookup, options, progress);
+  } catch (caught) {
     // O undici embrulha a falha de conexão em "fetch failed"; quem chama precisa do motivo real.
-    if (error instanceof Error && error.cause instanceof UnsafeDestinationError) throw error.cause;
+    const error: unknown = caught instanceof Error && caught.cause instanceof UnsafeDestinationError ? caught.cause : caught;
+    if (error instanceof Error && !progress.answered && (!progress.requested || error instanceof UnsafeDestinationError || neverConnected(error))) unsent.add(error);
     throw error;
   } finally {
     await agent?.destroy();
   }
 }
 
-async function follow(target: string, request: SafeRequest, doFetch: Fetch, lookup: HostLookup, options: SafeFetchOptions): Promise<SafeResponse> {
+/** Até onde o pedido foi, para saber se a falha prova que nada saiu. */
+interface Progress {
+  requested: boolean;
+  answered: boolean;
+}
+
+async function follow(target: string, request: SafeRequest, doFetch: Fetch, lookup: HostLookup, options: SafeFetchOptions, progress: Progress): Promise<SafeResponse> {
   // Um prazo só para a operação inteira, saltos e leitura do corpo incluídos.
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   const signal = AbortSignal.timeout(timeoutMs);
   try {
-    return await followWithin(target, request, doFetch, lookup, options, signal);
+    return await followWithin(target, request, doFetch, lookup, options, signal, progress);
   } catch (error) {
     // Destino recusado pela guarda continua recusado, mesmo que o prazo tenha passado no meio.
     const unsafe = error instanceof UnsafeDestinationError || (error instanceof Error && error.cause instanceof UnsafeDestinationError);
@@ -195,13 +230,15 @@ async function follow(target: string, request: SafeRequest, doFetch: Fetch, look
   }
 }
 
-async function followWithin(target: string, request: SafeRequest, doFetch: Fetch, lookup: HostLookup, options: SafeFetchOptions, signal: AbortSignal): Promise<SafeResponse> {
+async function followWithin(target: string, request: SafeRequest, doFetch: Fetch, lookup: HostLookup, options: SafeFetchOptions, signal: AbortSignal, progress: Progress): Promise<SafeResponse> {
   let url = target;
   let { method = "GET", headers = {}, body } = request;
 
   for (let hop = 0; ; hop++) {
     await assertPublicDestination(url, lookup);
+    progress.requested = true;
     const response = await doFetch(url, { method, headers, body, redirect: "manual", signal });
+    progress.answered = true;
     const location = response.headers.get("location");
     if (response.status < 300 || response.status >= 400 || location === null) {
       return { status: response.status, ok: response.ok, ...(await readLimited(response, options.maxBytes ?? MAX_BYTES, options.stopWhen)), ...pickHeaders(response, options.responseHeaders) };

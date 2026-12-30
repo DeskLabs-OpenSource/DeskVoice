@@ -1,5 +1,5 @@
-import { MAX_TASK_ATTEMPTS, toE164, withOrg, type NotificationAudience, type OrgQuery } from "@deskvoice/core";
-import { loadAllowedWebhooks, loadWhatsAppConnector, postToWebhook, sendWhatsApp } from "@deskvoice/tools";
+import { MAX_TASK_ATTEMPTS, sendSettled, toE164, watchSend, withOrg, type NotificationAudience, type OrgQuery } from "@deskvoice/core";
+import { deliver, loadAllowedWebhooks, loadWhatsAppConnector, postToWebhook, sendWhatsApp, UncertainSendError } from "@deskvoice/tools";
 import { z } from "zod";
 import type { Routine, RoutineDeps } from "../types";
 import { recordCallerMessageResult } from "./review_call";
@@ -67,12 +67,39 @@ async function prepare(q: OrgQuery, notification: NotificationRow, deps: Routine
   const hook = (await loadAllowedWebhooks(q, deps.secretKey)).find((candidate) => candidate.name === target);
   if (!hook) throw new Error(`Webhook ${JSON.stringify(target)} is not registered (setting webhooks.allowed)`);
   return async () => {
-    const response = await postToWebhook(hook, { notificationId: notification.id, callId: notification.call_id, body: notification.body }, deps);
-    if (!response.ok) throw new Error(`Webhook ${hook.name} answered HTTP ${response.status}`);
+    await deliver(`Webhook ${hook.name}`, () => postToWebhook(hook, { notificationId: notification.id, callId: notification.call_id, body: notification.body }, deps, notification.id));
     return null;
   };
 }
 
+/**
+ * O envio do aviso ficou sem confirmação: não é reenviado, e uma pessoa fica sabendo. A mensagem para
+ * quem ligou abre a pendência na ligação; o aviso à equipe deixa outro no painel, na mesma transação.
+ * Só vale para o aviso ainda em envio, então repetir não avisa duas vezes.
+ */
+export async function markUncertain(q: OrgQuery, notificationId: string, error: string, now: Date): Promise<void> {
+  const row = await q.one<{ call_id: string | null; channel: string; target: string | null; audience: NotificationAudience }>(
+    "update notifications set status = 'uncertain', error = $2 where id = $1 and status = 'sending' returning call_id, channel, target, audience",
+    [notificationId, error],
+  );
+  if (!row) return;
+  if (row.audience === "caller") {
+    if (row.call_id !== null) await recordCallerMessageResult(q, row.call_id, "whatsapp_uncertain", now);
+    return;
+  }
+  const where = row.channel === "whatsapp" ? `por WhatsApp para ${row.target}` : `ao sistema externo ${row.target}`;
+  await q.exec("insert into notifications (organization_id, call_id, channel, body, status, created_at) values ($1, $2, 'panel', $3, 'sent', $4)", [
+    q.organizationId,
+    row.call_id,
+    `Um aviso ${where} pode não ter chegado: o destino não confirmou o envio, e o sistema não repete sozinho para não mandar duas vezes. Confira se ele chegou.`,
+    now,
+  ]);
+}
+
+/**
+ * Entrega um aviso. A falha em que é certo que nada saiu volta à fila (até `MAX_TASK_ATTEMPTS`), com a
+ * mesma chave, o id do aviso; o envio sem confirmação fica `uncertain` e não volta.
+ */
 const routine: Routine = {
   kind: "deliver_notification",
   async run(task, deps) {
@@ -85,15 +112,18 @@ const routine: Routine = {
     // seção 3.5): o resultado vai para a linha do tempo da ligação original, e a que não saiu abre a
     // pendência de reserva. "Não saiu" é a última tentativa da fila falhar: antes dela, a fila tenta de novo.
     const callerCall = notification.audience === "caller" ? notification.call_id : null;
+    let watch: string | null = null;
     const mark = (status: "sent" | "failed", error: string | null): Promise<void> =>
       withOrg(deps.db, task.organizationId, async (q) => {
+        if (watch !== null) await sendSettled(q, watch);
         await q.exec("update notifications set status = $2, error = $3 where id = $1", [notificationId, status, error]);
         if (callerCall === null) return;
         if (status === "sent") await recordCallerMessageResult(q, callerCall, "whatsapp_sent", deps.clock.now());
         else if (task.attempts >= MAX_TASK_ATTEMPTS) await recordCallerMessageResult(q, callerCall, "whatsapp_failed", deps.clock.now());
       });
-    // Nova tentativa de uma tarefa cujo envio já tinha saído: não manda duas vezes.
-    if (notification.status === "sent") return;
+    // Tarefa reentregue: o envio já saiu, já ficou em dúvida, ou outro processo o pediu e não disse o
+    // desfecho. Nos três, não manda duas vezes; o último é resolvido pela conferência na fila (`settle_send`).
+    if (["sent", "uncertain", "sending"].includes(notification.status)) return;
 
     // A lista de não ligar é conferida de novo na hora do envio (revisão fria da 0.50.0): a revisão
     // confere ao enfileirar, mas o número pode entrar na lista antes da entrega, ou entre uma tentativa
@@ -114,9 +144,26 @@ const routine: Routine = {
     let note: string | null;
     try {
       const send = await withOrg(deps.db, task.organizationId, (q) => prepare(q, notification, deps));
+      if (notification.channel !== "panel") {
+        // A reserva e a conferência são gravadas antes de o pedido sair. De dois processos com o mesmo
+        // aviso, só um passa daqui; e, se este morrer no meio, a conferência conta a alguém.
+        watch = await withOrg(deps.db, task.organizationId, async (q) => {
+          if ((await q.exec("update notifications set status = 'sending', error = null where id = $1 and status in ('pending', 'failed')", [notificationId])) === 0) return null;
+          return watchSend(q, { callId: notification.call_id, payload: { notificationId } }, deps.clock.now());
+        });
+        if (watch === null) return;
+      }
       note = await send();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof UncertainSendError) {
+        const said = notification.audience === "caller" ? withoutCallerNumber(message, notification.target) : message;
+        await withOrg(deps.db, task.organizationId, async (q) => {
+          if (watch !== null) await sendSettled(q, watch);
+          await markUncertain(q, notificationId, said, deps.clock.now());
+        });
+        return;
+      }
       if (notification.audience !== "caller") {
         await mark("failed", message);
         throw error;

@@ -288,6 +288,13 @@ describe("linha do tempo", () => {
       for (const dict of [ptBR, enTimeline, esTimeline]) expect(dict.events.drop_follow_up_result.whatsapp_do_not_call).toMatch(/\S/);
     });
 
+    it("a mensagem sem confirmação tem a frase própria, e não a da falha nem a do envio", () => {
+      const html = render("drop_follow_up_result", { action: "whatsapp_uncertain" });
+      expect(html).toContain(r.whatsapp_uncertain);
+      expect(html).not.toContain(r.whatsapp_failed);
+      expect(html).not.toContain(r.whatsapp_sent);
+    });
+
     it("a tentativa que saiu diz isso, com o link para a religação", () => {
       const html = render("drop_follow_up_result", { action: "call_back_placed", attempt: 1, callId: CALL_BACK });
       expect(html).toContain("A religação saiu (tentativa 1).");

@@ -19,6 +19,11 @@ export async function enqueueTask(q: OrgQuery, task: { kind: string; payload: ob
   return row.id;
 }
 
+/** Tira da fila uma tarefa que ainda não rodou e deixou de ser necessária. A que já rodou fica como está. */
+export async function cancelTask(q: OrgQuery, taskId: string): Promise<void> {
+  await q.exec("update tasks set status = 'canceled' where id = $1 and status = 'queued'", [taskId]);
+}
+
 /**
  * O que a suspensão de uma organização faz com cada tipo de tarefa (seção 3.3 do desenho do R8).
  * Uma constante só, lida pela fila (`claimTask`, `nextTaskRunAt`, `queueHealth`) e pela suspensão
@@ -40,6 +45,8 @@ export const TASK_KIND_ON_SUSPENSION = {
   expire_approval: "keeps_running",
   // O fim do acesso de suporte vale com a organização suspensa: o suporte serve justamente a ela.
   end_support_access: "keeps_running",
+  // Só abre a pendência do envio que ficou sem confirmação: não envia nada.
+  settle_send: "keeps_running",
   // Suspensa, não fala com o CRM: entrega à equipe a escrita que ficou sem desfecho, para ela não sumir.
   settle_agenda_write: "keeps_running",
   classify_call_outcome: "canceled",

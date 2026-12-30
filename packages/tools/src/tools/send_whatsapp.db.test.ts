@@ -55,7 +55,7 @@ describe("send_whatsapp", () => {
       {
         url: "https://wa.example.com/send",
         method: "POST",
-        headers: { authorization: "Bearer wa-token", "content-type": "application/json" },
+        headers: { authorization: "Bearer wa-token", "content-type": "application/json", "idempotency-key": expect.stringMatching(/^[0-9a-f-]{36}$/) as string },
         body: { to: CALLER, text: "Seu horário é amanhã às 10h.", callId: ctx.callId },
       },
     ]);
@@ -165,9 +165,9 @@ describe("send_whatsapp", () => {
 
   it("recusa do conector vira falha dizível, com o motivo só na linha do tempo, e não conta no limite", async () => {
     const ctx = await fixture("whatsapp recusado", { trust: true });
-    const result = await runTool(tool(fakeFetch(() => new Response("nope", { status: 503 }))), { text: "Oi" }, ctx);
+    const result = await runTool(tool(fakeFetch(() => new Response("nope", { status: 403 }))), { text: "Oi" }, ctx);
     expect(result).toEqual({ ok: false, message: expect.stringMatching(/^Não consegui concluir/) });
-    expect((await eventsOf(app, ctx.callId)).at(-1)?.payload.error).toBe("WhatsApp connector (webhook) answered HTTP 503");
+    expect((await eventsOf(app, ctx.callId)).at(-1)?.payload.error).toBe("WhatsApp connector (webhook) answered HTTP 403");
   });
 
   it("não envia para conector que aponta para a rede interna", async () => {

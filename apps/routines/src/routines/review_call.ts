@@ -52,6 +52,10 @@ export const callerMessageFailedTitle = (caller: string): string => `Retornar pa
 export const CALLER_MESSAGE_FAILED_DETAILS =
   "Aberta pelo supervisor de regras fixas: a ligação caiu, e a mensagem no WhatsApp para quem ligou não saiu. Veja a linha do tempo da ligação.";
 
+export const callerMessageUncertainTitle = (caller: string): string => `Conferir com ${caller}: a mensagem para quem ligou pode não ter saído`;
+export const CALLER_MESSAGE_UNCERTAIN_DETAILS =
+  "Aberta pelo supervisor de regras fixas: a ligação caiu, e o serviço de WhatsApp não confirmou o envio da mensagem para quem ligou. O sistema não repete sozinho, para não mandar duas vezes. Confira na conversa se ela chegou.";
+
 /** Uma mensagem para quem ligou por número a cada 24 horas, na organização (seção 3.3 do desenho). */
 export const CALLER_MESSAGE_EVERY_MS = 24 * 60 * 60 * 1000;
 /** O teto da organização (`CALLER_MESSAGE_ORG_PER_HOUR` e `_PER_DAY`, no núcleo) conta em 60 minutos corridos. */
@@ -83,6 +87,8 @@ export interface ReviewEvent {
   name: string | null;
   /** `payload.ok` de `tool_result`. */
   ok: boolean | null;
+  /** `payload.outcome` de `tool_result`: `unknown` é o envio sem confirmação, que tem a própria pendência. */
+  outcome?: string | null;
   /** `payload.reason` de `call_refused` (um código, como `engine_not_configured`). */
   reason: string | null;
   /** `payload.approvalId` de `approval_requested` e `approval_decided`. */
@@ -128,7 +134,7 @@ export function hungUpAfterAsk(events: readonly TurnEvent[]): boolean {
  */
 function failedWithoutFollowUp(events: readonly ReviewEvent[], tool: string, kinds: readonly string[], retried = false): boolean {
   const closes = (event: ReviewEvent): boolean => kinds.includes(event.kind) || (retried && event.kind === "tool_result" && event.name === tool && event.ok === true);
-  return events.some((event, index) => event.kind === "tool_result" && event.name === tool && event.ok === false && !events.slice(index + 1).some(closes));
+  return events.some((event, index) => event.kind === "tool_result" && event.name === tool && event.ok === false && event.outcome !== "unknown" && !events.slice(index + 1).some(closes));
 }
 
 /**
@@ -152,7 +158,7 @@ export function reviewCaseOf(events: readonly ReviewEvent[], endReason: string |
     if (events.some((event) => event.kind === "approval_requested" && (event.approvalId === null || !decided.has(event.approvalId)))) return "caller_hung_up_waiting";
   }
 
-  // 4. O WhatsApp foi recusado ou não confirmado (`ok: false`), e depois nem uma pendência foi
+  // 4. O WhatsApp foi recusado (`ok: false`; o envio em dúvida já tem a pendência dele), e depois nem uma pendência foi
   // criada nem uma nova tentativa saiu (a recusa do `to` inválido pede para chamar de novo).
   if (failedWithoutFollowUp(events, "send_whatsapp", ["follow_up_created"], true)) return "whatsapp_not_sent";
 
@@ -201,9 +207,10 @@ export type DropFollowUpSkip = "do_not_call" | "mode_unavailable" | "recent_foll
 /**
  * O payload de `drop_follow_up_result` do WhatsApp. O da religação é `CallBackResultPayload`, no núcleo.
  * `whatsapp_do_not_call`: a mensagem não saiu porque o número entrou na lista de não ligar antes do envio.
+ * `whatsapp_uncertain`: o serviço não confirmou, e ela pode ter saído; não é reenviada.
  */
 export interface DropFollowUpResultPayload {
-  action: "whatsapp_sent" | "whatsapp_failed" | "whatsapp_do_not_call";
+  action: "whatsapp_sent" | "whatsapp_failed" | "whatsapp_uncertain" | "whatsapp_do_not_call";
 }
 
 /**
@@ -375,6 +382,7 @@ export async function reviewCall(q: OrgQuery, callId: string, now: Date): Promis
     `select kind,
             case when kind = 'tool_result' then payload->>'name' end as name,
             case when kind = 'tool_result' and jsonb_typeof(payload->'ok') = 'boolean' then (payload->>'ok')::boolean end as ok,
+            case when kind = 'tool_result' then payload->>'outcome' end as outcome,
             case when kind = 'call_refused' then payload->>'reason' end as reason,
             case when kind in ('approval_requested', 'approval_decided') then payload->>'approvalId' end as "approvalId"
        from call_events
@@ -487,7 +495,7 @@ export async function reviewCall(q: OrgQuery, callId: string, now: Date): Promis
 
 /**
  * A entrega da mensagem para quem ligou (`notifications.audience = 'caller'`) terminou: grava o
- * resultado na ligação original (`drop_follow_up_result`, seção 3.7) e, se ela não saiu, abre a
+ * resultado na ligação original (`drop_follow_up_result`, seção 3.7) e, se ela não saiu ou ficou sem confirmação, abre a
  * pendência de reserva, a mesma do supervisor (`source = 'review_call'`, uma por ligação). Chamada por
  * `deliver_notification` no envio que sai e na última tentativa que falha, na transação de `q`.
  *
@@ -498,13 +506,20 @@ export async function recordCallerMessageResult(q: OrgQuery, callId: string, act
   const { erased } = await lockCall(q, callId);
   if (await q.one("select 1 from call_events where call_id = $1 and kind = 'drop_follow_up_result'", [callId])) return;
   await recordEvent(q, callId, "drop_follow_up_result", { action } satisfies DropFollowUpResultPayload, now);
-  if (action !== "whatsapp_failed" || erased) return;
+  if ((action !== "whatsapp_failed" && action !== "whatsapp_uncertain") || erased) return;
   const call = await q.one<{ agent_id: string | null; caller: string | null }>("select agent_id, from_e164 as caller from calls where id = $1", [callId]);
   if (!call?.caller) return;
   if (await q.one("select 1 from follow_ups where call_id = $1 and source = 'review_call'", [callId])) return;
   await createFollowUp(
     q,
-    { callId, agentId: call.agent_id, title: callerMessageFailedTitle(call.caller), details: CALLER_MESSAGE_FAILED_DETAILS, dueAt: now, origin: { source: "review_call", case: "caller_message_failed" } },
+    {
+      callId,
+      agentId: call.agent_id,
+      dueAt: now,
+      ...(action === "whatsapp_failed"
+        ? { title: callerMessageFailedTitle(call.caller), details: CALLER_MESSAGE_FAILED_DETAILS, origin: { source: "review_call", case: "caller_message_failed" } }
+        : { title: callerMessageUncertainTitle(call.caller), details: CALLER_MESSAGE_UNCERTAIN_DETAILS, origin: { source: "review_call", case: "caller_message_uncertain" } }),
+    },
     now,
   );
 }

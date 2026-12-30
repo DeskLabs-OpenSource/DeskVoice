@@ -110,6 +110,7 @@ const timeline: TimelineDictionary = {
     review_call: "Supervisor review",
     classify_call_outcome: "Call outcome",
     deliver_notification: "Notice delivery",
+    settle_send: "Check of an unconfirmed send",
     deliver_crm_note: "Call summary to the CRM",
     deliver_webhook: "Delivery to an external system",
     follow_up: "Follow-up task",
@@ -416,6 +417,7 @@ const timeline: TimelineDictionary = {
     drop_follow_up_result: {
       whatsapp_sent: "The WhatsApp message to the caller went out.",
       whatsapp_failed: "The WhatsApp message to the caller did not go out.",
+      whatsapp_uncertain: "WhatsApp did not confirm whether the message to the caller went out. It is not sent again, and the team checks it.",
       whatsapp_do_not_call: "The WhatsApp message to the caller did not go out: the number was added to the do-not-call list before sending.",
       call_back_placed: "The call-back went out (attempt {attempt}).",
       call_back_refused: "The call-back did not go out (attempt {attempt}): {reason}.",
