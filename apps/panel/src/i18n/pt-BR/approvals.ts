@@ -12,6 +12,8 @@ const approvals = {
   },
   onTheLine: "Na linha",
   agent: "Agente",
+  details: "Dados da ação",
+  why: "Ver por que o agente pediu",
   openCall: "Ver a ligação",
   bannerWaiting: "Há uma pessoa na linha esperando esta resposta.",
   bannerMore: "Ver todos os pedidos ({n})",

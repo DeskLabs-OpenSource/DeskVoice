@@ -54,6 +54,22 @@ describe("expire_approval", () => {
     expect(await rowOf(expiredByTool)).toEqual({ status: "expired", decided_at: null });
   });
 
+  it("no prazo, os dados da ação saem do pedido, decidido ou não, e o resto dele fica", async () => {
+    const org = await createOrganization(app, "expire details");
+    const callId = await createCall(app, org, t0);
+    const contextOf = (id: string) => withSystem(app, (q) => q.one<{ context: unknown }>("select context from approvals where id = $1", [id]));
+    for (const [status, at, left] of [
+      ["pending", -1000, { text: "Por quê" }],
+      ["approved", -1000, { text: "Por quê" }],
+      ["pending", 1000, { text: "Por quê", details: "{}" }],
+    ] as const) {
+      const id = await createApproval(org, callId, new Date(t0.getTime() + at), status);
+      await withSystem(app, (q) => q.exec(`update approvals set context = '{"text": "Por quê", "details": "{}"}' where id = $1`, [id]));
+      await run(org, id);
+      expect(await contextOf(id)).toEqual({ context: left });
+    }
+  });
+
   it("não vence pedido cujo prazo ainda não chegou nem pedido de outra organização", async () => {
     const org = await createOrganization(app, "expire early");
     const other = await createOrganization(app, "expire foreign");

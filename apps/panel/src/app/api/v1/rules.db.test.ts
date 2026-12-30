@@ -404,6 +404,35 @@ describe("secrets", () => {
     expect(await before()).toEqual(crm);
   });
 
+  it("asks for https on the CRM address, and keeps an installation already saved with http working", async () => {
+    const params = { key: "whatsapp.connector" };
+    const put = (value: unknown) => call(putSetting, { method: "PUT", cookie: owner, params, body: { value } });
+    const row = () => stored<Record<string, string>>("select value from settings where key = $1", [params.key]);
+    const http = "http://crm.example.test";
+    const https = "https://crm.example.test";
+    await put({ type: "deskcomm", url: https, crmUrl: https, token: "t" });
+    const before = await row();
+    for (const value of [
+      { type: "deskcomm", url: http, crmUrl: http, token: "t" },
+      { type: "deskcomm", url: https, crmUrl: http, token: "t" },
+      { type: "deskcomm", url: http, token: "t" },
+    ]) {
+      expect(refusalOf(await put(value))).toEqual([400, "https_required"]);
+    }
+    expect(await row()).toEqual(before);
+
+    // Gravado em http antes desta regra: trocar o canal no mesmo endereço continua valendo.
+    await withSystem(panel.app, (q) =>
+      q.exec("update settings set value = value || jsonb_build_object('url', $1::text, 'crmUrl', $1::text) where key = 'whatsapp.connector' and value->>'crmUrl' = $2", [http, https]),
+    );
+    const channel = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c77";
+    expect((await put({ type: "deskcomm", url: http, crmUrl: http, channelSessionId: channel })).status).toBe(200);
+    // Uma credencial nova já não entra por http.
+    expect(refusalOf(await put({ type: "deskcomm", url: http, crmUrl: http, token: "novo" }))).toEqual([400, "https_required"]);
+    expect((await row())?.value).toMatchObject({ crmUrl: http, channelSessionId: channel, token: before?.value?.token });
+    expect((await put({ type: "deskcomm", url: https, crmUrl: https, token: "novo" })).status).toBe(200);
+  });
+
   it("refuses the CRM fields where they do not belong", async () => {
     const params = { key: "whatsapp.connector" };
     const put = (value: unknown) => call(putSetting, { method: "PUT", cookie: owner, params, body: { value } });

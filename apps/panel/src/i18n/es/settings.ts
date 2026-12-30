@@ -132,6 +132,7 @@ const settings: SettingsDictionary = {
   crmModeLegacy: "Por una dirección propia (formato antiguo)",
   crmUrl: "Dirección del CRM",
   crmUrlHint: "Solo el comienzo de la dirección, como https://crm.tuempresa.com. El mensaje sale por la ruta de mensajes del CRM.",
+  crmUrlInsecure: "La dirección del CRM guardada usa http, y el token viaja sin cifrar. Sigue funcionando, pero cámbiala por la que empieza con https:// y pega el token de nuevo, en Avanzado. También conviene cambiar el token en el CRM.",
   crmLegacyHint: "La dirección recibe { to, text, callId }, como antes. Usa este formato solo si tienes un intermediario propio entre la central y el CRM.",
   crmTokenHint: "Usa un token del CRM con lectura y escritura (mcp:read y mcp:write), con el rol ai_operator y que no sea solo-MCP. Es el rol más bajo que agenda y reprograma. Si la pantalla del CRM todavía no ofrece ese rol, marca la opción de tratar el token como gerente. Sin ninguno de los dos, el agente consulta la agenda y no puede agendar. La agenda va por el MCP del CRM, pero el mensaje y la creación del contacto van por la REST, que rechaza el token solo-MCP.",
   crmTitle: "CRM del conector",

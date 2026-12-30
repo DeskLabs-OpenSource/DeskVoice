@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { SETTLE_SEND_TASK, sendSettled, toE164, watchSend } from "@deskvoice/core";
 import { z } from "zod";
-import { askApproval } from "../approval";
+import { askApproval, useApproval } from "../approval";
 import { WahaError } from "../connectors/waha";
 import { loadWhatsAppConnector, sendWhatsApp, TRUST_CALLER_ID_KEY, UncertainSendError } from "../connectors/whatsapp";
 import { defineTool } from "../define-tool";
@@ -169,9 +169,10 @@ export function createSendWhatsApp(deps: ToolDeps = {}) {
             );
           }
           sends.asked += 1;
+          const action = { tool: "send_whatsapp", content: { to, text: input.text } };
           const answer = await askApproval(ctx, {
             question: `Posso enviar esta mensagem de WhatsApp para ${to}, o número exibido nesta ligação?\n\n${input.text}`,
-            tool: "send_whatsapp",
+            action,
             context: "O número exibido numa ligação pode ser forjado. Aprove só se fizer sentido enviar exatamente este texto a este número.",
             defaultOnTimeout: "denied",
             timeoutSeconds: CONFIRMATION_TIMEOUT_SECONDS,
@@ -183,6 +184,9 @@ export function createSendWhatsApp(deps: ToolDeps = {}) {
               message: `${answer.outcome === "denied" ? "O responsável não autorizou o envio" : "Ninguém confirmou o envio a tempo"}, e nada foi enviado. Diga à pessoa que não conseguiu enviar a mensagem agora, passe a informação por voz e, se for preciso, anote para a equipe enviar depois (create_task). Não tente enviar de novo.`,
               data: answer,
             };
+          }
+          if (!(await useApproval(ctx, answer.approvalId, action))) {
+            return refused("A confirmação do responsável não vale mais para esta mensagem, e nada foi enviado. Passe a informação por voz e, se for preciso, anote para a equipe enviar depois (create_task). Não tente enviar de novo.");
           }
         }
 

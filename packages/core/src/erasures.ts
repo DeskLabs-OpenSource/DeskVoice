@@ -228,7 +228,7 @@ export async function eraseCaller(q: OrgQuery, options: { dir: string; phoneE164
   await q.exec("update tasks set payload = payload - 'fingerprint' where call_id = any($1::uuid[]) and kind = 'settle_send'", [ids]);
   // A nota é o que a pessoa disse: sai inteira, e não trocada por marcador (como no prazo da memória).
   const notes = await q.exec(`delete from caller_notes where ${NOTES_WHERE}`, [phoneE164, ids]);
-  const approvals = await q.exec(`update approvals set question = $2, context = ${ERASED} where call_id = any($1::uuid[])`, [ids, ERASED_TEXT]);
+  const approvals = await q.exec(`update approvals set question = $2, context = ${ERASED}, action_hash = null where call_id = any($1::uuid[])`, [ids, ERASED_TEXT]);
   // A escrita na agenda ainda sem desfecho leva o contato e o compromisso (cifrados), e a chave chega à pessoa no CRM.
   await q.exec("delete from agenda_writes where call_id = any($1::uuid[])", [ids]);
   // A religação guarda o número de quem ligou (`call_backs.to_e164`): sai, e a que ainda não saiu fica

@@ -38,8 +38,8 @@ async function fixture(label: string, options: { connector?: "webhook" | "deskco
 const approvalsOf = (ctx: FakeContext): Promise<{ id: string; question: string; context: unknown; status: string; default_on_timeout: string; expires_at: Date }[]> =>
   withSystem(app, (q) => q.many("select id, question, context, status, default_on_timeout, expires_at from approvals where call_id = $1", [ctx.callId]));
 /** Um humano decide pelo painel enquanto a ferramenta espera. */
-const humanDecides = (decision: "approved" | "denied"): Wait => async (approvalId) => {
-  await withSystem(app, (q) => q.exec("update approvals set status = $2 where id = $1", [approvalId, decision]));
+const humanDecides = (decision: "approved" | "denied"): Wait => async (approvalId, ctx) => {
+  await withSystem(app, (q) => q.exec("update approvals set status = $2, decided_at = $3 where id = $1", [approvalId, decision, ctx.clock.now()]));
   return decision;
 };
 
@@ -213,6 +213,25 @@ describe("send_whatsapp", () => {
       const net = fakeFetch();
       expect((await runTool(tool(net), { to: "(31) 99999-8888", text: "Oi" }, ctx)).ok).toBe(false);
       expect(ctx.waits).toHaveLength(1);
+      expect(net.requests).toEqual([]);
+    });
+
+    it.each([
+      ["de outro texto ou destino", "action_hash = repeat('0', 64)"],
+      ["já usada", "consumed_at = decided_at"],
+      ["dada depois do prazo", "expires_at = decided_at - interval '1 second'"],
+    ])("aprovação %s não envia", async (label, sql) => {
+      const ctx = await fixture(`whatsapp aprovacao ${label}`, {
+        onWait: async (approvalId, fixtureCtx) => {
+          await humanDecides("approved")(approvalId, fixtureCtx);
+          await withSystem(app, (q) => q.exec(`update approvals set ${sql} where id = $1`, [approvalId]));
+          return "approved";
+        },
+      });
+      const net = fakeFetch();
+      const result = await runTool(tool(net), { text: "Oi" }, ctx);
+      expect(result.ok).toBe(false);
+      expect(result.message).toMatch(/nada foi enviado/);
       expect(net.requests).toEqual([]);
     });
 

@@ -769,6 +769,18 @@ describe("cliente da agenda do DeskcommCRM", () => {
       expect(await agenda.bookAt({ ...pedido, time: "15:00" })).toMatchObject({ booked: false });
     });
 
+    it("\"9:00\" e \"09:00\" são o mesmo pedido: a repetição sai com a mesma chave e o mesmo corpo", async () => {
+      const crm = crmFalso({ quebra: cai("crm_find_and_book_appointment", 1) });
+      const agenda = comChaves(crm);
+      const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "9:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };
+
+      await rejeita(agenda.bookAt(pedido), "uncertain");
+      await agenda.bookAt({ ...pedido, time: "09:00" });
+
+      const [primeira, segunda] = escritas(crm, "crm_find_and_book_appointment");
+      expect(segunda).toEqual(primeira);
+    });
+
     // A escrita caiu sem resposta, e o CRM parou de vez: a repetição nem chega à escrita.
     it.each(["crm_list_event_types", "crm_search_contacts"])("a repetição que falha em %s, antes da escrita, não desfaz a dúvida da primeira", async (leitura) => {
       const pedido = { serviceType: "Consulta", day: "2026-11-19", time: "14:00", callerE164: QUEM_LIGOU, callId: "call-1", agentId: AGENTE };

@@ -1,7 +1,8 @@
 import { withSystem, type ApprovalOutcome } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { openTestDbs } from "../../../core/test/helpers";
+import { createCall, openTestDbs } from "../../../core/test/helpers";
 import { createFixture, createUser, eventsOf, notificationsOf, putSetting, putWhatsAppConnector, t0, tasksOf, type FakeContext } from "../../test/helpers";
+import { APPROVAL_USE_WINDOW_MS, askApproval, useApproval } from "../approval";
 import { MAX_REQUEST_APPROVAL_PER_CALL, runTool } from "../run-tool";
 import requestApproval from "./request_approval";
 
@@ -66,9 +67,61 @@ describe("request_approval", () => {
     expect(events[1]).toEqual({
       kind: "approval_requested",
       at: t0,
-      payload: { approvalId, question: args.question, context: args.context, defaultOnTimeout: "denied", expiresAt: "2030-05-10T12:00:45.000Z" },
+      payload: { approvalId, question: args.question, context: args.context, defaultOnTimeout: "denied", expiresAt: "2030-05-10T12:00:45.000Z", tool: "request_approval" },
     });
     expect(events[2]).toEqual({ kind: "approval_decided", at: new Date(t0.getTime() + 20_000), payload: { approvalId, outcome: "approved", decision: "approved" } });
+  });
+
+  it("a aprovação é da pergunta feita, sai marcada como usada e não serve a outra ação, a outra ligação nem duas vezes", async () => {
+    const ctx = await createFixture(app, "approval bound", { onWait: humanDecides("approved") });
+    // Outra ligação da mesma organização: aqui quem segura é a conferência, e não o isolamento do banco.
+    const other = { ...ctx, callId: await createCall(app, ctx.organizationId, t0) };
+    const action = { tool: "crm__cancelar", content: { b: 1, a: { d: 2, c: 3 } } };
+    const ask = () => askApproval(ctx, { question: "Pode?", context: "Contexto.", defaultOnTimeout: "denied", timeoutSeconds: 45, say: "Um instante.", action });
+
+    const { approvalId } = await ask();
+    expect(await useApproval(ctx, approvalId, { ...action, tool: "crm__criar" })).toBe(false);
+    expect(await useApproval(ctx, approvalId, { ...action, content: { b: 2, a: { d: 2, c: 3 } } })).toBe(false);
+    expect(await useApproval(other, approvalId, action)).toBe(false);
+    // A ordem das chaves não muda a ação. De dois usos ao mesmo tempo, passa um.
+    const same = { tool: action.tool, content: { a: { c: 3, d: 2 }, b: 1 } };
+    expect((await Promise.all([useApproval(ctx, approvalId, same), useApproval(ctx, approvalId, same)])).sort()).toEqual([false, true]);
+    expect(await useApproval(ctx, approvalId, action)).toBe(false);
+
+    // Vale um minuto depois da decisão, e não mais.
+    const late = await ask();
+    ctx.advance(APPROVAL_USE_WINDOW_MS + 1);
+    expect(await useApproval(ctx, late.approvalId, action)).toBe(false);
+    const inTime = await ask();
+    ctx.advance(APPROVAL_USE_WINDOW_MS);
+    expect(await useApproval(ctx, inTime.approvalId, action)).toBe(true);
+
+    await runTool(requestApproval, args, ctx);
+    const row = await withSystem(app, (q) => q.one<{ tool: string; consumed_at: Date | null }>("select tool, consumed_at from approvals where id = $1", [ctx.waits.at(-1)?.approvalId]));
+    expect(row).toEqual({ tool: "request_approval", consumed_at: ctx.clock.now() });
+  });
+
+  it("quem aprova vê o caractere invisível, e a aprovação continua sendo do conteúdo como ele é", async () => {
+    const ctx = await createFixture(app, "approval unseen", { onWait: humanDecides("approved") });
+    const action = { tool: "crm__pagar", content: { texto: "Pagar \u202e001" } };
+    const { approvalId } = await askApproval(ctx, { question: "Pode \u202e?", context: "Para\u200b Ana.", details: "Pagar \u202e001", defaultOnTimeout: "denied", timeoutSeconds: 45, say: "Um instante.", action });
+    expect(await approvalRow(approvalId)).toMatchObject({ question: "Pode <U+202E>?", context: { text: "Para<U+200B> Ana.", details: "Pagar <U+202E>001" } });
+    expect(await useApproval(ctx, approvalId, { ...action, content: { texto: "Pagar 001" } })).toBe(false);
+    expect(await useApproval(ctx, approvalId, action)).toBe(true);
+  });
+
+  it("aprovação que não vale mais na hora de entregar ao modelo vira recusa", async () => {
+    const ctx = await createFixture(app, "approval stale", {
+      onWait: async (approvalId, fixture) => {
+        await humanDecides("approved")(approvalId, fixture);
+        fixture.advance(10 * 60_000);
+        return "approved";
+      },
+    });
+    const result = await runTool(requestApproval, args, ctx);
+    expect(result).toMatchObject({ data: { decision: "denied" } });
+    expect(result.message).toMatch(/NÃO prossiga/);
+    expect(result.message).not.toMatch(/APROVOU/);
   });
 
   it("devolve a negação com instrução de não prosseguir", async () => {

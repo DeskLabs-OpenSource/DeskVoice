@@ -1,6 +1,6 @@
 import type { ApprovalOutcome } from "@deskvoice/core";
 import { z } from "zod";
-import { askApproval, operatorDefaultOnTimeout } from "../approval";
+import { askApproval, operatorDefaultOnTimeout, useApproval } from "../approval";
 import { defineTool } from "../define-tool";
 import { TEXT_MAX, tooLong } from "../text-limits";
 
@@ -19,6 +19,9 @@ const MESSAGES: Record<ApprovalOutcome, Record<"approved" | "denied", string>> =
       "Ninguém respondeu no prazo, e a regra para esse caso é tratar como NEGADO. NÃO prossiga com o que foi pedido. Diga à pessoa que não conseguiu a confirmação agora e que a equipe vai retornar.",
   },
 };
+
+const ONLY_THIS = " A aprovação vale só para esta pergunta, uma vez: outra ação ou outro valor pede um pedido novo.";
+const STALE = "A aprovação não vale mais: o prazo dela passou. NÃO prossiga com o que foi pedido. Diga à pessoa que não conseguiu a confirmação agora e que a equipe vai retornar.";
 
 const MIN_TIMEOUT_SECONDS = 30;
 const MAX_TIMEOUT_SECONDS = 300;
@@ -39,13 +42,19 @@ export default defineTool({
     // justamente o que alguém pediria para a resposta "ninguém respondeu" chegar logo.
     const timeoutSeconds = Math.min(MAX_TIMEOUT_SECONDS, Math.max(MIN_TIMEOUT_SECONDS, Math.round(input.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS)));
     const defaultOnTimeout = await operatorDefaultOnTimeout(ctx);
+    const action = { tool: "request_approval", content: { question: input.question, context: input.context } };
     const answer = await askApproval(ctx, {
+      action,
       question: input.question,
       context: input.context,
       defaultOnTimeout,
       timeoutSeconds,
       say: "Um instante, por favor. Vou conferir isso com um responsável.",
     });
-    return { ok: true, message: MESSAGES[answer.outcome][defaultOnTimeout], data: answer };
+    const message = MESSAGES[answer.outcome][defaultOnTimeout];
+    if (answer.decision !== "approved") return { ok: true, message, data: answer };
+    // Aqui o efeito é a resposta ao modelo: ela é entregue uma vez, e só enquanto a aprovação vale.
+    if (!(await useApproval(ctx, answer.approvalId, action))) return { ok: true, message: STALE, data: { ...answer, decision: "denied" } };
+    return { ok: true, message: message + ONLY_THIS, data: answer };
   },
 });

@@ -699,7 +699,8 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
 
     async bookAt(request: BookAtRequest): Promise<BookAtResult> {
       const deadline = startOperation();
-      const when = `${request.day}|${request.time}`;
+      // "9:00" e "09:00" são o mesmo pedido: a repetição precisa achar a chave da primeira.
+      const when = `${request.day}|${request.time.padStart(5, "0")}`;
       const { service, contactId } = await beforeBooking(deadline, "crm_find_and_book_appointment", when, request);
       // A consulta e a marcação são uma chamada só do lado do CRM: daqui em diante é escrita.
       return write<BookAtResult>(

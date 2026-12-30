@@ -14,6 +14,8 @@ const approvals: ApprovalsDictionary = {
   },
   onTheLine: "En la línea",
   agent: "Agente",
+  details: "Datos de la acción",
+  why: "Ver por qué lo pidió el agente",
   openCall: "Ver la llamada",
   bannerWaiting: "Hay una persona en la línea esperando esta respuesta.",
   bannerMore: "Ver todos los pedidos ({n})",

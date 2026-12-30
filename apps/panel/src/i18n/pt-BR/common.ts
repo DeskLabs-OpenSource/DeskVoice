@@ -123,6 +123,7 @@ const common = {
     password_required: "Ao mudar o provedor ou o usuário, informe a senha de novo.",
     deskcomm_crm_not_configured: "Salve antes o conector DeskcommCRM com o endereço do CRM.",
     token_required: "Ao mudar o endereço ou o tipo do conector, informe o token de novo.",
+    https_required: "O endereço do CRM precisa começar com https://, porque o token de acesso vai para ele.",
     endpoint_required: "A chave da classificação pertence a um endpoint: informe o endpoint também.",
     endpoint_key_required: "Ao mudar o endpoint da classificação, informe a chave dele de novo.",
     classify_model_unmeasured: "O modelo da classificação sem endpoint iria ao provedor do motor, que cobra por ele, e o projeto não conhece o preço desse modelo. Informe o endpoint do provedor, ou deixe o modelo em branco para usar o modelo do motor, que tem preço medido.",

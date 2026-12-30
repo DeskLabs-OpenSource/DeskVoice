@@ -451,8 +451,19 @@ describe("linha do tempo", () => {
     expect(html).toContain(ptBR.events.tool_trace);
     expect(html).toContain("chave-1");
     expect(html).toContain("compromisso-1");
+    // Aberto, o dado longo quebra: sem isto, um link alarga a página inteira.
+    expect(html).toMatch(/<pre class="[^"]*wrap-anywhere/);
     expect(render()).not.toContain(ptBR.events.tool_trace);
     expect(new Set([ptBR, enTimeline, esTimeline].map((dict) => dict.events.tool_trace)).size).toBe(3);
+  });
+
+  it("ferramenta sem resposta: na ligação em curso está em execução; na que terminou, diz que a resposta não veio", () => {
+    const render = (live: boolean) =>
+      renderToStaticMarkup(createElement(Timeline, { events: [{ id: "1", kind: "tool_called", at: "2026-12-09T12:00:00.000Z", payload: { name: "agenda_remarcar", args: {} } }], live, agentName: "Ana" }));
+    expect(render(true)).toContain(ptBR.events.tool_running);
+    expect(render(false)).toContain(ptBR.events.tool_no_answer);
+    expect(render(false)).not.toContain(ptBR.events.tool_running);
+    expect(render(false)).not.toContain("agenda_remarcar");
   });
 
   it("a ferramenta de fora mostra quem respondeu e quanto levou: o número que diz a espera de quem liga", () => {

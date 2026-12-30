@@ -124,7 +124,8 @@ export const GET = handlePublic({}, async ({ request, deps }) => {
     if (await org(hasOrgAgenda)) {
       try {
         await org((q) => loadOrgAgenda(q, deps.secretKey, { clock: deps.clock }));
-        lines.crm_agenda = crmAgendaLine("ready");
+        const insecure = await org((q) => q.one("select 1 from settings where key = 'whatsapp.connector' and value->>'crmUrl' ilike 'http:%'"));
+        lines.crm_agenda = crmAgendaLine(insecure === null ? "ready" : "insecure");
       } catch (error) {
         // Só o token que não abre pede para colar o token de novo. O resto fica registrado aqui, porque
         // a linha não tem como dizer o motivo sem expor a configuração.

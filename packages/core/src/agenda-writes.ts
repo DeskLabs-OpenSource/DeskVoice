@@ -129,12 +129,15 @@ export async function claimAgendaWrite(q: OrgQuery, idempotencyKey: string, now:
   };
 }
 
-/** A ligação registrou este desfecho no `tool_result`? Então quem estava na linha já ouviu, e a linha sai. */
+/**
+ * A ligação registrou este desfecho no `tool_result`? Então quem estava na linha já ouviu, e a linha sai. Sem
+ * desfecho na linha (a gravação dele falhou), só o `ok: true` prova: a recusa sem prova continua em aberto.
+ */
 export async function dropToldAgendaWrite(q: OrgQuery, write: ClaimedAgendaWrite): Promise<boolean> {
   const told = await q.one(
     `select 1 from call_events where call_id = $1 and kind = 'tool_result' and payload->'trace'->>'idempotencyKey' = $2
         and (payload->>'ok')::boolean = $3 and payload->>'outcome' is distinct from 'unknown'`,
-    [write.callId, write.idempotencyKey, write.outcome === "applied"],
+    [write.callId, write.idempotencyKey, write.outcome !== "not_applied"],
   );
   // A marcação que achou o horário ocupado também é `not_applied`, e o `tool_result` dela é `ok: false`.
   if (!told) return false;

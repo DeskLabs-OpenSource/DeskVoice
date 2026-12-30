@@ -192,6 +192,14 @@ describe("a retomada", () => {
     expect(crm.state.lookups).toEqual([]);
   });
 
+  it("nem quando a gravação do desfecho falhou: o que a ligação registrou é a prova", async () => {
+    const at = await scene("agenda-desfecho-perdido");
+    expect(await (await phoneCall(at)).tool()).toMatchObject({ ok: true });
+    await withOrg(app, at.organizationId, (q) => q.exec("update agenda_writes set outcome = null"));
+    await resume(at.organizationId, await keyOf(at.organizationId), minutes(1));
+    expect([await rows(at.organizationId), await followUps(at.organizationId), crm.state.lookups]).toEqual([[], [], []]);
+  });
+
   it("a recusa que a ligação ouviu também não", async () => {
     const at = await scene("agenda-recusa");
     crm.state.write = "not_applied";

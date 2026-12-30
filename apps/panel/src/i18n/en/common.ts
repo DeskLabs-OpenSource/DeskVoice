@@ -121,6 +121,7 @@ const common: CommonDictionary = {
     password_required: "When the provider or the user changes, enter the password again.",
     deskcomm_crm_not_configured: "Save the DeskcommCRM connector with the CRM address first.",
     token_required: "When the connector address or type changes, enter the token again.",
+    https_required: "The CRM address must start with https://, because the access token goes to it.",
     endpoint_required: "The classification key belongs to an endpoint: enter the endpoint too.",
     endpoint_key_required: "When the classification endpoint changes, enter its key again.",
     classify_model_unmeasured: "Without an endpoint the classification goes to the engine's own provider, which charges for it, and the project does not know this model's price. Enter the provider's endpoint, or leave the model empty to use the engine's priced model.",

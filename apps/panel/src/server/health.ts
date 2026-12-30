@@ -234,10 +234,12 @@ export function whatsappCallsLine(
  * ligação segue sem as ferramentas de agenda, como a regra 4 da 0023 manda. Sem esta linha, quem
  * marcou as ferramentas na tela não tem como saber que elas não vão para a ligação. `unchecked`:
  * outra falha impediu a conferência (configuração malformada, banco); a rota registra o motivo, e a
- * linha não manda colar o token, porque o token pode estar certo.
+ * linha não manda colar o token, porque o token pode estar certo. `insecure`: funciona, mas o endereço
+ * foi gravado em http antes de a tela exigir https, e o token viaja sem cifra.
  */
-export function crmAgendaLine(state: "ready" | "unreadable" | "unchecked"): HealthCheck {
+export function crmAgendaLine(state: "ready" | "insecure" | "unreadable" | "unchecked"): HealthCheck {
   if (state === "ready") return ok("crm_agenda_ready");
+  if (state === "insecure") return warn("crm_agenda_insecure");
   return state === "unreadable" ? warn("crm_agenda_unreadable") : warn("crm_agenda_unchecked");
 }
 

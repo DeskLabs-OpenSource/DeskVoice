@@ -133,7 +133,7 @@ export function hungUpAfterAsk(events: readonly TurnEvent[]): boolean {
  * chamada da mesma ferramenta que deu certo depois da falha também fecha o caso.
  */
 function failedWithoutFollowUp(events: readonly ReviewEvent[], tool: string, kinds: readonly string[], retried = false): boolean {
-  const closes = (event: ReviewEvent): boolean => kinds.includes(event.kind) || (retried && event.kind === "tool_result" && event.name === tool && event.ok === true);
+  const closes = (event: ReviewEvent): boolean => kinds.includes(event.kind) || (retried && event.kind === "tool_result" && event.name === tool && (event.ok === true || event.outcome === "unknown"));
   return events.some((event, index) => event.kind === "tool_result" && event.name === tool && event.ok === false && event.outcome !== "unknown" && !events.slice(index + 1).some(closes));
 }
 
@@ -159,7 +159,7 @@ export function reviewCaseOf(events: readonly ReviewEvent[], endReason: string |
   }
 
   // 4. O WhatsApp foi recusado (`ok: false`; o envio em dúvida já tem a pendência dele), e depois nem uma pendência foi
-  // criada nem uma nova tentativa saiu (a recusa do `to` inválido pede para chamar de novo).
+  // criada nem uma nova tentativa saiu ou ficou em dúvida (a recusa do `to` inválido pede para chamar de novo).
   if (failedWithoutFollowUp(events, "send_whatsapp", ["follow_up_created"], true)) return "whatsapp_not_sent";
 
   // 5. A ligação recebida e atendida caiu, e ninguém ficou com o próximo passo na própria ligação.
@@ -378,6 +378,8 @@ export async function reviewCall(q: OrgQuery, callId: string, now: Date): Promis
   // ligar): o evento é o que marca a revisão feita, e repetir a tarefa não manda a segunda mensagem.
   if (await q.one("select 1 from call_events where call_id = $1 and kind = 'drop_follow_up'", [callId])) return "already_reviewed";
 
+  // A pendência da conferência (envio ou agenda) nasce sozinha, durante ou depois da ligação, e trata só da
+  // dúvida dela: não é o próximo passo de uma transferência que falhou nem de uma ligação que caiu.
   const events = await q.many<ReviewEvent>(
     `select kind,
             case when kind = 'tool_result' then payload->>'name' end as name,
@@ -387,6 +389,7 @@ export async function reviewCall(q: OrgQuery, callId: string, now: Date): Promis
             case when kind in ('approval_requested', 'approval_decided') then payload->>'approvalId' end as "approvalId"
        from call_events
       where call_id = $1 and kind in ('engine_failed', 'call_refused', 'voicemail_left', 'tool_result', 'follow_up_created', 'human_notified', 'approval_requested', 'approval_decided', 'transfer_started', 'call_answered')
+        and not (kind = 'follow_up_created' and coalesce(payload->>'source', '') in ('unconfirmed_send', 'settle_agenda_write'))
       order by id`,
     [callId],
   );

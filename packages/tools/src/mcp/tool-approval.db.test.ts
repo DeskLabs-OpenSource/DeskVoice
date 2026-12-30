@@ -9,7 +9,7 @@ import requestApproval from "../tools/request_approval";
 import type { Tool } from "../types";
 import { mcpToolFingerprint } from "./client";
 import { loadMcpServers, MCP_SERVERS_KEY, type McpToolSnapshot } from "./servers";
-import { MAX_MCP_APPROVALS_PER_CALL, MAX_MCP_WRITES_PER_CALL, MCP_APPROVAL_BUDGET, MCP_APPROVAL_CAP_LINES, MCP_APPROVAL_TIMEOUT_SECONDS, MCP_APPROVAL_WAIT_LINES, mcpTools } from "./tool";
+import { MAX_MCP_APPROVALS_PER_CALL, MAX_MCP_WRITES_PER_CALL, MCP_APPROVAL_ARGS_MAX, MCP_APPROVAL_BUDGET, MCP_APPROVAL_CAP_LINES, MCP_APPROVAL_TIMEOUT_SECONDS, MCP_APPROVAL_WAIT_LINES, mcpTools } from "./tool";
 
 // Fatia 8c do item 8: a aprovação humana opcional por ferramenta MCP (spec 2026-11-22, 5.5).
 
@@ -84,7 +84,7 @@ async function lastResult(ctx: FakeContext): Promise<Record<string, unknown>> {
 }
 
 const approvalRow = (id: string) =>
-  withSystem(app, (q) => q.one<{ status: string; question: string; default_on_timeout: string; expires_at: Date }>("select status, question, default_on_timeout, expires_at from approvals where id = $1", [id]));
+  withSystem(app, (q) => q.one<{ status: string; question: string; context: Record<string, unknown>; default_on_timeout: string; expires_at: Date }>("select status, question, context, default_on_timeout, expires_at from approvals where id = $1", [id]));
 
 describe("ferramenta MCP com aprovação ligada", () => {
   it("negada: noEffect, a vaga volta, o servidor não recebe tools/call e há frase para quem está na linha", async () => {
@@ -114,7 +114,7 @@ describe("ferramenta MCP com aprovação ligada", () => {
     const row = await approvalRow(ctx.waits[0]?.approvalId ?? "");
     expect(row?.question).toContain('"abrir_chamado"');
     expect(row?.question).toContain('"ERP da loja"');
-    expect(row?.question).toContain('{"pedido":"1234"}');
+    expect(JSON.parse(String(row?.context.details))).toEqual({ pedido: "1234" });
     expect(JSON.stringify(requested?.payload)).not.toContain("na-url");
     expect(row?.question).not.toContain("na-url");
     expect(ctx.waits[0]?.timeoutMs).toBe(MCP_APPROVAL_TIMEOUT_SECONDS * 1000);
@@ -192,6 +192,66 @@ describe("ferramenta MCP com aprovação ligada", () => {
     const { ctx, get } = await setup(`mcp aprov idioma ${language}`, humanDecides("denied"), undefined, language);
     await runTool(get("erp__abrir_chamado"), { pedido: "1" }, ctx);
     expect(ctx.said).toEqual([MCP_APPROVAL_WAIT_LINES[spoken]]);
+  });
+});
+
+describe("quem aprova vê tudo, e só o pedido leva os dados", () => {
+  it("dados longos vão inteiros no pedido, e não na pergunta, no evento nem no aviso", async () => {
+    const { ctx, get } = await setup("mcp aprov dados inteiros", humanDecides("denied"));
+    const pedido = `inicio ${"x".repeat(2000)} fim-dos-dados`;
+    await runTool(get("erp__abrir_chamado"), { pedido }, ctx);
+
+    const row = await approvalRow(ctx.waits[0]?.approvalId ?? "");
+    expect(JSON.parse(String(row?.context.details))).toEqual({ pedido });
+    // Quem recebe o aviso sabe que há dados a conferir, e onde.
+    expect(String(row?.context.text)).toMatch(/Aprovações/);
+    const elsewhere = JSON.stringify([row?.question, await eventsOf(app, ctx.callId), await notificationsOf(app, ctx.organizationId)]);
+    expect(elsewhere).not.toContain("inicio xxx");
+    expect(elsewhere).not.toContain("fim-dos-dados");
+    expect(elsewhere).toMatch(/Aprovações/);
+  });
+
+  it("o que passa do teto não vira pedido: é recusado sem perguntar, sem chamar o servidor e sem gastar vaga", async () => {
+    const { ctx, fake, get } = await setup("mcp aprov grande demais", humanDecides("approved"));
+    const result = await runTool(get("erp__abrir_chamado"), { pedido: "x".repeat(MCP_APPROVAL_ARGS_MAX) }, ctx);
+    expect(result).toMatchObject({ ok: false, noEffect: true });
+    expect(result.message).toMatch(/NÃO foi chamado/);
+    expect(ctx.waits).toHaveLength(0);
+    expect(calls(fake)).toBe(0);
+    for (let i = 0; i < MAX_MCP_APPROVALS_PER_CALL; i += 1) expect(await runTool(get("erp__abrir_chamado"), { pedido: String(i) }, ctx)).toMatchObject({ ok: true });
+  });
+});
+
+describe("a aprovação vale para a ação que foi pedida", () => {
+  const approveThen =
+    (sql: string, advanceMs = 0): Wait =>
+    async (approvalId, ctx) => {
+      await humanDecides("approved")(approvalId, ctx);
+      if (sql) await withSystem(app, (q) => q.exec(`update approvals set ${sql} where id = $1`, [approvalId]));
+      ctx.advance(advanceMs);
+      return "approved";
+    };
+
+  it("aprovada e usada: o pedido guarda a ferramenta e o resumo da ação, e fica marcado como usado", async () => {
+    const { ctx, get } = await setup("mcp acao usada", humanDecides("approved"));
+    await runTool(get("erp__abrir_chamado"), { pedido: "1234" }, ctx);
+    const row = await withSystem(app, (q) => q.one<{ tool: string; action_hash: string; consumed_at: Date | null }>("select tool, action_hash, consumed_at from approvals where call_id = $1", [ctx.callId]));
+    expect(row).toEqual({ tool: "erp__abrir_chamado", action_hash: expect.stringMatching(/^[0-9a-f]{64}$/), consumed_at: ctx.clock.now() });
+  });
+
+  it.each([
+    ["de outra ferramenta", "tool = 'erp__agendar'", 0],
+    ["de outros dados", "action_hash = repeat('0', 64)", 0],
+    ["já usada", "consumed_at = decided_at", 0],
+    ["dada depois do prazo", "expires_at = decided_at - interval '1 second'", 0],
+    ["dada há tempo demais", "", 10 * 60_000],
+  ])("aprovação %s: o servidor não é chamado e a vaga volta", async (_label, sql, advanceMs) => {
+    const { ctx, fake, get } = await setup(`mcp acao ${_label}`, approveThen(sql, advanceMs));
+    const result = await runTool(get("erp__abrir_chamado"), { pedido: "1234" }, ctx);
+    expect(result).toMatchObject({ ok: false, noEffect: true });
+    expect(result.message).toMatch(/NÃO foi chamado/);
+    expect(calls(fake)).toBe(0);
+    expect(await lastResult(ctx)).not.toHaveProperty("spent");
   });
 });
 
