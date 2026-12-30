@@ -45,4 +45,4 @@ grant select, insert, update, delete on agenda_writes to deskvoice_app, deskvoic
 
 -- A pendência que a rotina abre diz de onde veio.
 alter table follow_ups drop constraint follow_ups_source_check;
-alter table follow_ups add constraint follow_ups_source_check check (source in ('review_call', 'settle_agenda_write'));
+alter table follow_ups add constraint follow_ups_source_check check (source in ('review_call', 'unconfirmed_send', 'settle_agenda_write'));
