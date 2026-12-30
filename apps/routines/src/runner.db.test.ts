@@ -228,6 +228,21 @@ describe("runner", () => {
     await withSystem(app, (q) => q.exec("update tasks set claimed_at = null where id = $1", [id]));
     await requeueStaleTasks(app, new Date(t0.getTime() + 11 * 60_000));
     expect(await taskRow(id)).toMatchObject({ status: "queued", last_error: null });
+    // Largada na última tentativa, ela também não rodou: ainda tem direito a uma.
+    await withSystem(app, (q) => q.exec("update tasks set status = 'running', attempts = 3, claimed_at = null where id = $1", [id]));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 22 * 60_000));
+    expect(await taskRow(id)).toMatchObject({ status: "queued", attempts: 2, last_error: null });
+  });
+
+  it("a transcrição que derruba o processo na última tentativa deixa o resumo na fila, uma vez", async () => {
+    const callId = await createCall(app, org, t0);
+    const id = await enqueue("transcribe_call", t0, callId);
+    const resumos = () => withSystem(app, (q) => q.many("select status, payload from tasks where kind = 'summarize_call' and call_id = $1", [callId]));
+    await withSystem(app, (q) => q.exec("update tasks set status = 'running', attempts = 3, claimed_at = $2 where id = $1", [id, t0]));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 11 * 60_000));
+    await requeueStaleTasks(app, new Date(t0.getTime() + 22 * 60_000));
+    expect(await taskRow(id)).toMatchObject({ status: "failed" });
+    expect(await resumos()).toEqual([{ status: "queued", payload: {} }]);
   });
 
   it("na partida apaga tarefa concluída há mais de 7 dias, e só ela", async () => {
