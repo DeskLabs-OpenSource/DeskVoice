@@ -21,7 +21,7 @@ const actionHash = (action: ApprovalAction): string => createHash("sha256").upda
  * manda não desenhar. O primeiro grupo é o uso legítimo, dentro de um emoji, e fica como está.
  */
 const UNSEEN =
-  /((?<=\p{Extended_Pictographic})\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic}))|(?![\n\t])[\p{Cc}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u2028\u2029\u2800]/gu;
+  /((?<=\p{Extended_Pictographic})\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic}))|(?![\n\t]|\r\n)[\ufff9-\ufffb\p{Cc}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u2028\u2029\u2800]/gu;
 
 /** O texto como quem aprova precisa vê-lo: o caractere que não aparece vira o código dele, como `<U+202E>`. */
 export const showUnseen = (text: string): string =>
