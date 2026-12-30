@@ -16,11 +16,16 @@ export const APPROVAL_USE_WINDOW_MS = 60_000;
 
 const actionHash = (action: ApprovalAction): string => createHash("sha256").update(canonicalJson({ tool: action.tool, content: action.content })).digest("hex");
 
-/** Controle, inversão de direção e largura zero: mudam o que se lê sem aparecer. Ficam de fora a quebra de linha, a tabulação e o U+200C/U+200D, que emoji e outros alfabetos usam. */
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+/**
+ * O que muda a leitura sem aparecer: controle, inversão de direção, largura zero e o resto que o Unicode
+ * manda não desenhar. O primeiro grupo é o uso legítimo, dentro de um emoji, e fica como está.
+ */
+const UNSEEN =
+  /((?<=\p{Extended_Pictographic})\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d(?=\p{Extended_Pictographic}))|(?![\n\t])[\p{Cc}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u2028\u2029\u2800]/gu;
 
 /** O texto como quem aprova precisa vê-lo: o caractere que não aparece vira o código dele, como `<U+202E>`. */
-export const showUnseen = (text: string): string => text.replace(UNSEEN, (char) => `<U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
+export const showUnseen = (text: string): string =>
+  text.replace(UNSEEN, (char, inEmoji?: string) => inEmoji ?? `<U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
 
 export interface ApprovalRequest {
   question: string;
