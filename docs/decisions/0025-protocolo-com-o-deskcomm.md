@@ -76,6 +76,9 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
       pedido não sai, e o agente diz que não foi marcado.
     - **A tarefa que retoma entra na fila antes da linha**, marcada para um minuto depois. O processo que morre
       em qualquer ponto não deixa operação sem quem a retome.
+    - **Na partida, a operação em aberto que ficou sem tarefa volta à fila.** É o que acontece depois de voltar a uma
+      versão anterior a esta e atualizar de novo: a anterior não conhece a rotina e desiste da tarefa. Enquanto ela
+      estiver no ar, as dúvidas em aberto ficam paradas; a que passar de 24 horas vai para a equipe como expirada.
     - **`settle_agenda_write` só pergunta pelo recibo; nunca envia a escrita de novo.** Pergunta 1, 5, 15 e 60
       minutos depois do envio. Com prova, ou quando não há mais a quem perguntar, grava `agenda_write_settled`
       na linha do tempo e abre uma pendência para a equipe, porque ninguém disse o desfecho à pessoa. Aqui a
@@ -85,7 +88,10 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
       tempo que o CRM guarda o recibo. A pendência diz o que foi pedido e por que não há desfecho.
     - **Dois consumidores não resolvem a mesma operação duas vezes:** a vez é reivindicada na linha, e a próxima
       já fica na fila na mesma transação. A tarefa que um processo morto deixou `running` volta à fila 10 minutos
-      depois de reivindicada (`tasks.claimed_at`), sem esperar outra partida. Isso vale para toda rotina.
+      depois de reivindicada (`tasks.claimed_at`), sem esperar outra partida. Isso vale para toda rotina, até o
+      limite de três tentativas; depois dele, a tarefa fica `failed`.
+    - **A rotina sabe que a vez anterior foi interrompida** (`ClaimedTask.interrupted`), e a que escreve noutro
+      sistema sem chave de repetição não escreve de novo: a nota no CRM (`deliver_crm_note`) fica como incerta.
     - **Cada operação é uma linha, achada só pela chave.** Uma ligação nova que peça o mesmo abre outra. A
       repetição na mesma ligação continua sendo a mesma operação, e recomeça a contagem.
     - **A linha sai quando o desfecho está registrado.** Sem prova, ela fica como incerta, sem os argumentos, até o
@@ -113,7 +119,9 @@ pedido, um recibo na resposta e uma consulta do recibo pela chave.
   verdade. Com o código real do CRM, ela ainda não foi exercitada.
 - Os horários das consultas (1, 5, 15 e 60 minutos) são proposta. A pendência não some se, depois dela, a mesma
   ligação repetir o pedido e conseguir: a linha do tempo mostra as duas coisas.
-- A criação do contato, a mensagem e a nota não passam por esta gravação.
+- A criação do contato, a mensagem e a nota não passam por esta gravação. O aviso por WhatsApp
+  (`deliver_notification`) não olha `interrupted`: a proteção dele é a reserva gravada antes do envio, da mudança do
+  envio sem confirmação, e as duas precisam sair na mesma versão.
 - O limite de chamadas que o CRM responde dentro do MCP a uma leitura vem sem código, só com texto: a linha
   do tempo fica sem o motivo. No HTTP 429 e no recibo da escrita, ele aparece.
 - As leituras, a criação do contato pela REST, a mensagem e a nota não levam contexto.

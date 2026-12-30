@@ -1,4 +1,4 @@
-import { claimTask, enqueueTask, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
+import { claimTask, enqueueTask, requeueStaleTasks, TASK_INTERRUPTED, withOrg, withSystem, type ClaimedTask } from "@deskvoice/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createCall, createOrganization, eventsOf, openTestDbs, secretKey, until } from "../test/helpers";
 import { startRunner, type Runner, type Schedule } from "./runner";
@@ -192,6 +192,19 @@ describe("runner", () => {
     expect(await taskRow(stale)).toMatchObject({ status: "done", attempts: 2 });
     expect(await taskRow(recent)).toMatchObject({ status: "running", attempts: 1 });
     await withSystem(app, (q) => q.exec("delete from tasks where id = $1", [recent]));
+  });
+
+  it("a tarefa que derruba o processo para no limite de tentativas, e a rotina sabe que a vez anterior foi interrompida", async () => {
+    const id = await enqueue("greet", t0);
+    const seen: (true | undefined)[] = [];
+    // Cada volta: um processo a reivindica e morre, e 10 minutos depois outro devolve o que ficou.
+    for (let at = t0.getTime(), round = 0; round < 6; round += 1, at += 600_000) {
+      const claimed = await claimTask(app, new Date(at));
+      if (claimed) seen.push(claimed.interrupted);
+      await requeueStaleTasks(app, new Date(at + 600_000));
+    }
+    expect(seen).toEqual([undefined, true, true]);
+    expect(await taskRow(id)).toMatchObject({ status: "failed", attempts: 3, last_error: TASK_INTERRUPTED });
   });
 
   it("na partida apaga tarefa concluída há mais de 7 dias, e só ela", async () => {
