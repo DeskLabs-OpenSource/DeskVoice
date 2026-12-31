@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import brain, { LOCAL_ID_PREFIX, SKIP_SIGNATURE, isTextModel, priceOf, responseOf, usageOf } from "./gemini";
 import anthropic from "./anthropic";
+import aiapiNetwork from "./aiapi-network";
 import deepseek from "./deepseek";
 import openai from "./openai";
 import openrouter from "./openrouter";
@@ -817,6 +818,7 @@ describe("providerState: os outros cinco cérebros não emitem e ignoram", () =>
     ["openai", openai, completions],
     ["openrouter", openrouter, completions],
     ["trustedrouter", trustedrouter, completions],
+    ["aiapi-network", aiapiNetwork, completions],
     ["deepseek", deepseek, completions],
     ["anthropic", anthropic, messages],
   ] as const)("%s: o toolCall sai sem providerState, e o campo recebido não vai no corpo", async (_id, target, pieces) => {

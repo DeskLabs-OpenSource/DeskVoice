@@ -23,14 +23,14 @@ export default {
 describe("loadBrains", () => {
   it("descobre os cérebros da pasta", async () => {
     const brains = await loadBrains();
-    expect([...brains.keys()].sort()).toEqual(["anthropic", "deepseek", "gemini", "openai", "openrouter", "trustedrouter"]);
+    expect([...brains.keys()].sort()).toEqual(["aiapi-network", "anthropic", "deepseek", "gemini", "openai", "openrouter", "trustedrouter"]);
     for (const brain of brains.values()) expect(brain.keyUrl).toMatch(/^https:\/\//);
   });
 
-  it("`chat` é opcional: os seis cérebros da pasta conversam, e um cérebro sem `chat` continua válido", async () => {
+  it("`chat` é opcional: os sete cérebros da pasta conversam, e um cérebro sem `chat` continua válido", async () => {
     const brains = await loadBrains();
     const talking = [...brains.values()].filter((brain) => typeof brain.chat === "function").map((brain) => brain.id);
-    expect(talking.sort()).toEqual(["anthropic", "deepseek", "gemini", "openai", "openrouter", "trustedrouter"]);
+    expect(talking.sort()).toEqual(["aiapi-network", "anthropic", "deepseek", "gemini", "openai", "openrouter", "trustedrouter"]);
     dir = await mkdtemp(join(tmpdir(), "deskvoice-brains-"));
     await writeFile(join(dir, "quiet.ts"), fixtureBrain("quiet"));
     const quiet = await loadBrains(dir);

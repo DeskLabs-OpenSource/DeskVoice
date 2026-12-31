@@ -4,6 +4,7 @@
  *
  *   # export BANCADA_OPENAI_API_KEY=...  BANCADA_OPENROUTER_API_KEY=...  BANCADA_DEEPSEEK_API_KEY=...
  *   # export BANCADA_ANTHROPIC_API_KEY=...  BANCADA_GEMINI_API_KEY=...  BANCADA_TRUSTEDROUTER_API_KEY=...
+ *   # export BANCADA_AIAPI_NETWORK_API_KEY=...
  *   pnpm exec tsx scripts/bancada-de-voz/cerebro-primeiro-texto.ts [--modelo openai=gpt-4.1-mini] [--limite 30]
  *
  * O que ela mede, e como:
@@ -21,6 +22,7 @@
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { Brain, BrainChatRequest } from "../../packages/voice-engine/src/brain";
+import aiapiNetwork from "../../packages/voice-engine/src/brains/aiapi-network";
 import anthropic from "../../packages/voice-engine/src/brains/anthropic";
 import deepseek from "../../packages/voice-engine/src/brains/deepseek";
 import gemini from "../../packages/voice-engine/src/brains/gemini";
@@ -36,6 +38,7 @@ export const CEREBROS: readonly { brain: Brain; variavel: string; modelo: string
   { brain: openai, variavel: "BANCADA_OPENAI_API_KEY", modelo: "gpt-4.1-mini" },
   { brain: openrouter, variavel: "BANCADA_OPENROUTER_API_KEY", modelo: "openai/gpt-4.1-mini" },
   { brain: trustedrouter, variavel: "BANCADA_TRUSTEDROUTER_API_KEY", modelo: "openai/gpt-4.1-mini" },
+  { brain: aiapiNetwork, variavel: "BANCADA_AIAPI_NETWORK_API_KEY", modelo: "deepseek-v4.1-flash" },
   { brain: deepseek, variavel: "BANCADA_DEEPSEEK_API_KEY", modelo: "deepseek-chat" },
   // O mais barato da tabela `PRICES` de `brains/anthropic.ts` (US$ 1 e US$ 5 por milhão).
   { brain: anthropic, variavel: "BANCADA_ANTHROPIC_API_KEY", modelo: "claude-haiku-4-5-20251001" },
