@@ -77,7 +77,7 @@ export function parseEach<T extends { id: string }>(items: readonly unknown[], r
   return out;
 }
 
-// `/chat/completions`, na forma da OpenAI, que OpenRouter e TrustedRouter também seguem: `choices[].message.content`
+// `/chat/completions`, na forma da OpenAI, que OpenRouter, TrustedRouter e AI API também seguem: `choices[].message.content`
 // e `usage` com `prompt_tokens`, `completion_tokens` e `prompt_tokens_details.cached_tokens`.
 const chatBody = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string().nullish() }) })).min(1),
@@ -141,7 +141,7 @@ export async function chatCompletionJson(
 // a estimativa pelo Jev e o "nunca lança". O **formato** (`ChatFormat`) é de cada API: monta o corpo e
 // lê cada `data:`, devolvendo texto, ferramentas, consumo declarado, fim ou falha.
 //
-// O formato `/chat/completions` (`chatStream`), na forma da OpenAI, que OpenRouter, TrustedRouter e DeepSeek seguem:
+// O formato `/chat/completions` (`chatStream`), na forma da OpenAI, que OpenRouter, TrustedRouter, AI API e DeepSeek seguem:
 // `POST` com `stream: true`, eventos SSE `data: {chunk}`, um por linha, terminados por `data: [DONE]`.
 // Cada pedaço traz `choices[0].delta.content` (texto) e `choices[0].delta.tool_calls[]` (ferramentas aos
 // pedaços, pelo `index`: o primeiro pedaço de cada chamada traz `id` e `function.name`, os seguintes só
@@ -257,7 +257,7 @@ export interface ChatStreamOptions {
   usageOf: (chunk: unknown) => Usage;
   /**
    * O nome do campo do teto de saída (`BrainChatRequest.maxTokens`) no provedor: `max_completion_tokens`
-   * na OpenAI (onde `max_tokens` está obsoleto), `max_tokens` no DeepSeek, no OpenRouter e no TrustedRouter.
+   * na OpenAI (onde `max_tokens` está obsoleto), `max_tokens` no DeepSeek, no OpenRouter, no TrustedRouter e na AI API.
    */
   maxTokensField: "max_completion_tokens" | "max_tokens";
 }

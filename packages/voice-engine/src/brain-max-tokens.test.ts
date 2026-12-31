@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Brain, BrainChatRequest, BrainJsonRequest } from "./brain";
 import anthropic, { anthropicSchema } from "./brains/anthropic";
+import aiapiNetwork from "./brains/aiapi-network";
 import deepseek, { promptWithSchema } from "./brains/deepseek";
 import gemini from "./brains/gemini";
 import openai from "./brains/openai";
@@ -121,6 +122,12 @@ describe("o teto de saída no `chat` de cada cérebro (3b-2)", () => {
     expect(body).not.toHaveProperty("max_completion_tokens");
   });
 
+  it("AI API (aiapi.network): `max_tokens`", async () => {
+    const body = await chatBody(aiapiNetwork, "deepseek-v4.1-flash");
+    expect(body.max_tokens).toBe(MAX);
+    expect(body).not.toHaveProperty("max_completion_tokens");
+  });
+
   it("Anthropic: `max_tokens` do pedido, no lugar dos 16 000 fixos", async () => {
     const body = await chatBody(anthropic, "claude-haiku-4-5-20251001");
     expect(body.max_tokens).toBe(MAX);
@@ -149,6 +156,10 @@ describe("o `completeJson` (análise e desfecho) manda o mesmo corpo de antes, s
 
   it("TrustedRouter", async () => {
     expect((await completeJsonBody(trustedrouter, "openai/gpt-5-nano")).body).toEqual(openaiShape("openai/gpt-5-nano"));
+  });
+
+  it("AI API (aiapi.network)", async () => {
+    expect((await completeJsonBody(aiapiNetwork, "deepseek-v4.1-flash")).body).toEqual(openaiShape("deepseek-v4.1-flash"));
   });
 
   it("DeepSeek", async () => {

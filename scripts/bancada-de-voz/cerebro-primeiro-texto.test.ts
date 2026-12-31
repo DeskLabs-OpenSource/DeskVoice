@@ -122,6 +122,7 @@ describe("bancada do cérebro: pedido → primeiro texto", () => {
     expect(texto).toContain("- openai (gpt-4.1-mini): não medido (chave não entregue: BANCADA_OPENAI_API_KEY)");
     expect(texto).toContain("não medido (chave não entregue: BANCADA_OPENROUTER_API_KEY)");
     expect(texto).toContain("- trustedrouter (openai/gpt-4.1-mini): não medido (chave não entregue: BANCADA_TRUSTEDROUTER_API_KEY)");
+    expect(texto).toContain("- aiapi-network (deepseek-v4.1-flash): não medido (chave não entregue: BANCADA_AIAPI_NETWORK_API_KEY)");
     expect(texto).toContain("não medido (chave não entregue: BANCADA_DEEPSEEK_API_KEY)");
     expect(texto).toContain("- anthropic (claude-haiku-4-5-20251001): não medido (chave não entregue: BANCADA_ANTHROPIC_API_KEY)");
   });
